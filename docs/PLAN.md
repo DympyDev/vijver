@@ -154,7 +154,15 @@ vijver/
 - Not ported yet: minimap drag-and-drop (windows between workspaces, reordering workspaces) needs LeopardWM move-window/workspace-by-id; "+" only switches workspace until the launcher exists (Phase 4); battery click (popup) is Phase 3.
 - Memory (dev): sidebar + popup 347 MB, about +25–30 MB for the second window.
 
-**Phase 3: Panels.** Audio → Battery/power mode → Wi-Fi → Bluetooth (in rising order of difficulty).
+**Phase 3: Panels. DONE (2026-11-21), partly unverified (see below).** Audio → Battery/power mode → Wi-Fi → Bluetooth.
+- Rust services: `audio` (Core Audio: devices, default, volume/mute, IMMNotificationClient + IAudioEndpointVolumeCallback for live updates; default switch via undocumented IPolicyConfig), `power` (+ WinRT battery report for rate and time estimates; power mode = Windows overlay scheme via powrprof, resolved at runtime because the SDK import lib lacks it), `wifi` (wlanapi thread: scan/list/connect/disconnect/forget, temporary profile deleted after a failed join, ACM notifications; radio via Windows.Devices.Radios; internet/wired via NetworkInformation; `locationBlocked` for 24H2+), `bluetooth` (WinRT: paired classic + LE with live status, dual-mode duplicates merged, DeviceWatcher discovery, custom pairing with PIN confirmation, unpair, radio).
+- Panels live in the shared popup window. Wi-Fi/Sound/Bluetooth are anchored to the bottom like Pond, calendar/battery to the top. The popup remembers the previously focused window and gives focus back on close.
+- Pond controls ported: rolling-ball Toggle, Slider (inline value + bubble, muted look), password Field.
+- IPC added: `panel <name>`, `volume increase|decrease|muteOutput|muteInput` (5% steps, like Pond), `media playPause|next|previous`.
+- **Verified live:** each panel opens from its button and closes with Escape, and focus returns to the app; audio panel with the real device and live volume updates (IPC step 40→45→40); Wi-Fi list with real networks, signal, lock, Disconnect; Bluetooth paired list (phone, mouse), deduplicated; battery popup with real level, rate, time to full and power mode.
+- **Not verified (would disrupt the machine or needs hardware):** joining/disconnecting/forgetting Wi-Fi, Wi-Fi/Bluetooth radio toggles, power-mode switching, Bluetooth pairing + PIN flow, switching the default audio device (only one output present), location-blocked state.
+- Deviations: no floating close button (Pond's hangs outside the panel; an acrylic window can't have that notch, so Escape/click-away/the button close it); the Settings button opens Bluetooth until the Settings window exists (Phase 6); connecting/disconnecting a paired *classic* Bluetooth device opens Windows Settings (no public API; the known workaround toggles driver services and could disturb a real headset); enterprise Wi-Fi and "Add a network" go to Windows Settings; no page-slide animation between panel pages yet.
+- Bug fixed during testing: hiding the popup through Win32 behind tao's back made every later `show()` a no-op (focused but invisible).
 
 **Phase 4: Launcher.** App index + icons, fuzzy search, keyboard nav, hotkey, minimap "+" → switch workspace then open launcher, calculator.
 

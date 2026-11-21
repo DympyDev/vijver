@@ -43,8 +43,32 @@ const store: Record<string, any> = {
     visible: true, playing: true, title: "A fairly long track title that scrolls", subtitle: "Album • Artist",
     app: "Spotify", canPlayPause: true, canNext: true, canPrevious: true, artKey: null,
   },
-  battery: { present: true, percentage: 64, charging: false },
+  battery: {
+    present: true, percentage: 64, charging: false, status: "discharging", rateWatts: -9.4,
+    timeToEmpty: 14_400, timeToFull: null, profile: "balanced",
+  },
   popup: { name: null, monitor: null },
+  audio: {
+    output: {
+      available: true, volume: 0.42, muted: false, defaultId: "a",
+      devices: [{ id: "a", name: "Speakers (Realtek Audio)" }, { id: "b", name: "Headphones (WH-1000XM5)" }],
+    },
+    input: { available: true, volume: 0.8, muted: false, defaultId: "c", devices: [{ id: "c", name: "Microphone Array" }] },
+  },
+  wifi: {
+    available: true, enabled: true, locationBlocked: false, connected: "Vijver", wired: null, internet: true,
+    phase: "idle", statusText: "",
+    networks: [
+      { ssid: "Vijver", signal: 90, bars: 3, secure: true, known: true, connected: true, auth: "psk" },
+      { ssid: "Neighbours 5G", signal: 55, bars: 2, secure: true, known: false, connected: false, auth: "sae" },
+      { ssid: "Cafe", signal: 20, bars: 1, secure: false, known: false, connected: false, auth: "open" },
+    ],
+  },
+  bluetooth: {
+    available: true, enabled: true, discovering: false, busy: [], failed: [], pairing: null, errorText: "",
+    paired: [{ id: "x", name: "WH-1000XM5", icon: "headphone", connected: true }, { id: "y", name: "MX Keys", icon: "keyboard", connected: false }],
+    nearby: [{ id: "z", name: "JBL Flip 6", icon: "speaker", connected: false }],
+  },
 };
 
 function publish(name: string, value: any) {
@@ -72,6 +96,22 @@ const commands: Record<string, (args: any) => any> = {
   popup_toggle: ({ name }) => publish("popup", { name: store.popup.name === name ? null : name, monitor: "MOCK" }),
   popup_close: () => publish("popup", { name: null, monitor: null }),
   popup_resize: () => {},
+  open_settings: () => {},
+  audio_set_volume: ({ kind, volume }) => publish("audio", { ...store.audio, [kind]: { ...store.audio[kind], volume } }),
+  audio_set_mute: () => {},
+  audio_set_default: ({ id }) => publish("audio", { ...store.audio, output: { ...store.audio.output, defaultId: id } }),
+  power_set_profile: ({ name }) => publish("battery", { ...store.battery, profile: name }),
+  wifi_scan: () => {},
+  wifi_set_enabled: ({ enabled }) => publish("wifi", { ...store.wifi, enabled }),
+  wifi_connect: ({ ssid }) => publish("wifi", { ...store.wifi, phase: "connecting", statusText: `Connecting to ${ssid}…` }),
+  wifi_disconnect: () => {},
+  wifi_forget: () => {},
+  bt_set_enabled: ({ enabled }) => publish("bluetooth", { ...store.bluetooth, enabled }),
+  bt_discover: ({ on }) => publish("bluetooth", { ...store.bluetooth, discovering: on }),
+  bt_pair: () => {},
+  bt_pair_confirm: () => {},
+  bt_unpair: () => {},
+  bt_open_settings: () => {},
 };
 
 export const mock = {

@@ -42,8 +42,55 @@ export type Media = {
   artKey: string | null;
 };
 
-export type Battery = { present: boolean; percentage: number; charging: boolean };
+export type Battery = {
+  present: boolean;
+  percentage: number;
+  charging: boolean;
+  status: "charging" | "charged" | "discharging" | "unknown";
+  rateWatts: number;
+  timeToEmpty: number | null;
+  timeToFull: number | null;
+  profile: "eco" | "balanced" | "performance" | null;
+};
 export type Popup = { name: string | null; monitor: string | null };
+
+export type AudioDevice = { id: string; name: string };
+export type AudioEndpoint = { available: boolean; devices: AudioDevice[]; defaultId: string | null; volume: number; muted: boolean };
+export type Audio = { output: AudioEndpoint; input: AudioEndpoint };
+
+export type WifiNetwork = {
+  ssid: string;
+  signal: number;
+  bars: number;
+  secure: boolean;
+  known: boolean;
+  connected: boolean;
+  auth: "open" | "psk" | "sae" | "owe" | "wep" | "enterprise";
+};
+export type Wifi = {
+  available: boolean;
+  enabled: boolean;
+  locationBlocked: boolean;
+  networks: WifiNetwork[];
+  connected: string | null;
+  wired: { name: string } | null;
+  internet: boolean;
+  phase: "idle" | "connecting" | "connected" | "failed";
+  statusText: string;
+};
+
+export type BtDevice = { id: string; name: string; icon: string; connected: boolean };
+export type Bluetooth = {
+  available: boolean;
+  enabled: boolean;
+  discovering: boolean;
+  paired: BtDevice[];
+  nearby: BtDevice[];
+  busy: string[];
+  failed: string[];
+  pairing: { id: string; name: string; pin: string } | null;
+  errorText: string;
+};
 
 export const config = new ServiceState<Config>("config");
 export const theme = new ServiceState<Theme>("theme");
@@ -53,3 +100,6 @@ export const workspaces = new ServiceState<Workspaces>("workspaces");
 export const media = new ServiceState<Media>("media");
 export const battery = new ServiceState<Battery>("battery");
 export const popup = new ServiceState<Popup>("popup");
+export const audio = new ServiceState<Audio>("audio");
+export const wifi = new ServiceState<Wifi>("wifi");
+export const bluetooth = new ServiceState<Bluetooth>("bluetooth");

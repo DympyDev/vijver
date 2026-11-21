@@ -2,7 +2,13 @@
 
 A Windows port of the [Butterfly Pond](https://github.com/bflycomputer/pond-interface) shell's sidebar, meant to run next to LeopardWM (a niri-style scrolling tiler for Windows). Tauri 2 + Svelte 5 + Rust. *Vijver* is Dutch for pond.
 
-Status: **Phase 2 (core cards)**. The sidebar reserves the left edge and collapses like Pond's. It has the clock with a calendar popup, the LeopardWM workspaces minimap with app icons, and the media player. Notifications is still a placeholder. The roadmap is in [docs/PLAN.md](docs/PLAN.md).
+Status: **Phase 3 (panels)**. The sidebar reserves the left edge and collapses like Pond's. It has:
+- the clock, with calendar and battery/power-mode popups
+- the LeopardWM workspaces minimap with app icons
+- the media player
+- Wi-Fi, Sound and Bluetooth panels
+
+Notifications is still a placeholder. The roadmap is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Develop
 
@@ -34,6 +40,9 @@ Like Pond's `qs ipc call`, a second `vijver.exe` forwards its arguments to the r
 
 ```text
 vijver ipc sidebar toggle|expand|collapse
+vijver ipc panel wifi|audio|bluetooth|calendar|battery
+vijver ipc volume increase|decrease|muteOutput|muteInput
+vijver ipc media playPause|next|previous
 vijver ipc theme set <id>
 vijver ipc config reload
 vijver ipc app quit

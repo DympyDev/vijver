@@ -10,9 +10,28 @@
   import { registry } from "$lib/cards/registry";
   import BottomControls from "$lib/sidebar/BottomControls.svelte";
   import { provideSidebar } from "$lib/sidebar/context.svelte";
+  import { popup, wifi } from "$lib/services";
+  import wifiIcon from "../../assets/pond/wifi.svg";
+  import noInternetIcon from "../../assets/pond/wifi/no-internet.svg";
+  import disconnectedIcon from "../../assets/pond/wifi/disconnected.svg";
+  import ethernetIcon from "../../assets/pond/wifi/ethernet.svg";
+  import ethernetNoInternetIcon from "../../assets/pond/wifi/ethernet-no-internet.svg";
 
   useTheme();
-  provideSidebar();
+  const ctx = provideSidebar();
+
+  // A panel counts as open (button highlighted) only if it was opened from this sidebar.
+  const openHere = $derived(popup.value?.monitor === ctx.label ? popup.value?.name : null);
+  const toggle = (name: string) => call("popup_toggle", { name }).catch(console.warn);
+
+  // Pond wifi/State.qml statusIcon.
+  const networkIcon = $derived.by(() => {
+    const w = wifi.value;
+    if (!w) return { src: wifiIcon, w: 13.9972, h: 10.2141 };
+    if (w.wired) return { src: w.internet ? ethernetIcon : ethernetNoInternetIcon, w: 14, h: 14 };
+    if (w.connected) return w.internet ? { src: wifiIcon, w: 13.9972, h: 10.2141 } : { src: noInternetIcon, w: 14, h: 14 };
+    return { src: disconnectedIcon, w: 14, h: 14 };
+  });
   const backdrop = new BackdropState();
 
   // 0 = expanded, 1 = collapsed (Pond's collapseProgress).
@@ -50,7 +69,15 @@
     {/each}
   </div>
   <div class="stack">
-    <BottomControls progress={progress.current} onCollapse={() => call("sidebar_toggle")} />
+    <BottomControls
+      progress={progress.current}
+      {networkIcon}
+      selected={{ wifi: openHere === "wifi", sound: openHere === "audio", settings: openHere === "bluetooth" }}
+      onWifi={() => toggle("wifi")}
+      onSound={() => toggle("audio")}
+      onSettings={() => toggle("bluetooth")}
+      onCollapse={() => call("sidebar_toggle")}
+    />
   </div>
 </main>
 

@@ -46,6 +46,7 @@
   let timeHover = $state(false);
   let batteryHover = $state(false);
   const openCalendar = () => call("popup_toggle", { name: "calendar" }).catch(console.warn);
+  const openBattery = () => call("popup_toggle", { name: "battery" }).catch(console.warn);
 </script>
 
 <Card width={lerp(156, 48, wp)} {height} radius={lerp(12, 16, wp)}>
@@ -75,6 +76,7 @@
           class:low
           style:height="{low ? 57 : 17}px"
           aria-label="Battery {level}%{b?.charging ? ', charging' : ''}"
+          onclick={openBattery}
           onpointerenter={() => (batteryHover = true)}
           onpointerleave={() => (batteryHover = false)}
         >

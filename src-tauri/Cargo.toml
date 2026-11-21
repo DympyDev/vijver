@@ -24,22 +24,37 @@ toml_edit = "0.22"
 notify = "8"
 base64 = "0.22"
 png = "0.18"
+# Needed directly by windows-rs' #[implement]/#[interface] macros and WinRT collections.
+windows-core = "0.62"
+windows-collections = "0.3"
 window-vibrancy = "0.8"
 
 [dependencies.windows]
 version = "0.62"
 features = [
+  "Devices_Bluetooth",
+  "Devices_Enumeration",
+  "Devices_Power",
+  "Devices_Radios",
   "Foundation",
   "Foundation_Collections",
   "Media_Control",
+  "Networking_Connectivity",
   "Storage_Streams",
+  "System_Power",
+  "Win32_Devices_FunctionDiscovery",
   "Win32_Foundation",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_NetworkManagement_WiFi",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_Storage_EnhancedStorage",
   "Win32_Storage_Packaging_Appx",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
+  "Win32_System_LibraryLoader",
   "Win32_System_Power",
   "Win32_System_Threading",
   "Win32_System_Variant",

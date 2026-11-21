@@ -6,13 +6,21 @@
   import { popup, theme } from "$lib/services";
   import { useTheme } from "$lib/theme/apply.svelte";
   import Calendar from "$lib/popups/Calendar.svelte";
+  import AudioPanel from "$lib/panels/AudioPanel.svelte";
+  import BatteryPanel from "$lib/panels/BatteryPanel.svelte";
+  import WifiPanel from "$lib/panels/WifiPanel.svelte";
+  import BluetoothPanel from "$lib/panels/BluetoothPanel.svelte";
 
   useTheme();
 
   const name = $derived(popup.value?.name ?? null);
   const t = $derived(theme.value);
-  // Pond PanelBackground: a theme gradient if it has one, else the panel surface.
-  const gradient = $derived(t?.tokens["calendar-gradient"] && t.tokens["calendar-gradient"] !== "none" ? String(t.tokens["calendar-gradient"]) : null);
+  // Pond PanelBackground: a theme gradient if it has one (the calendar has its own
+  // token), else the panel surface.
+  const gradient = $derived.by(() => {
+    const g = t?.tokens[name === "calendar" ? "calendar-gradient" : "panel-gradient"];
+    return g && g !== "none" ? String(g) : null;
+  });
 
   let width = $state(0);
   let height = $state(0);
@@ -35,6 +43,14 @@
   >
     {#if name === "calendar"}
       <Calendar />
+    {:else if name === "battery"}
+      <BatteryPanel />
+    {:else if name === "audio"}
+      <AudioPanel />
+    {:else if name === "wifi"}
+      <WifiPanel />
+    {:else if name === "bluetooth"}
+      <BluetoothPanel />
     {/if}
   </div>
 {/if}

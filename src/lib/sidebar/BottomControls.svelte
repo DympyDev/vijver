@@ -13,6 +13,7 @@
 
   let {
     progress,
+    networkIcon,
     selected = {},
     onWifi,
     onSound,
@@ -20,6 +21,8 @@
     onCollapse,
   }: {
     progress: number;
+    /** Connection-state glyph for the first button (Pond: wifi/State.qml statusIcon). */
+    networkIcon?: { src: string; w: number; h: number };
     selected?: { wifi?: boolean; sound?: boolean; settings?: boolean };
     onWifi?: () => void;
     onSound?: () => void;
@@ -34,12 +37,13 @@
   const collapsed = $derived(progress >= 0.56);
   const translucent = $derived(theme.value?.translucent ?? true);
 
-  const slots = [
-    { name: "Wi-Fi", icon: wifiIcon, w: 13.9972, h: 10.2141 },
+  const slots = $derived([
+    { name: "Wi-Fi", icon: networkIcon?.src ?? wifiIcon, w: networkIcon?.w ?? 13.9972, h: networkIcon?.h ?? 10.2141 },
     { name: "Sound", icon: soundIcon, w: 14, h: 14 },
-    { name: "Settings", icon: settingsIcon, w: 13.6667, h: 11.9167 },
+    // Opens Bluetooth until the Settings window exists (Phase 6); Pond reaches Bluetooth via Settings.
+    { name: "Bluetooth (Settings comes later)", icon: settingsIcon, w: 13.6667, h: 11.9167 },
     { name: "Collapse", icon: "", w: 10.1572, h: 12.3327 },
-  ];
+  ]);
 
   let hovered = $state(-1);
 

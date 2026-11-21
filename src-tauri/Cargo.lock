@@ -4550,6 +4550,8 @@ dependencies = [
  "toml_edit 0.22.27",
  "window-vibrancy",
  "windows",
+ "windows-collections",
+ "windows-core",
 ]
 
 [[package]]

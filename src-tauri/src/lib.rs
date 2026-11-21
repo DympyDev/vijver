@@ -46,6 +46,22 @@ pub fn run() {
             services::media::media_next,
             services::media::media_previous,
             services::media::media_art,
+            services::open_settings,
+            services::audio::audio_set_volume,
+            services::audio::audio_set_mute,
+            services::audio::audio_set_default,
+            services::power::power_set_profile,
+            services::wifi::wifi_scan,
+            services::wifi::wifi_set_enabled,
+            services::wifi::wifi_connect,
+            services::wifi::wifi_disconnect,
+            services::wifi::wifi_forget,
+            services::bluetooth::bt_set_enabled,
+            services::bluetooth::bt_discover,
+            services::bluetooth::bt_pair,
+            services::bluetooth::bt_pair_confirm,
+            services::bluetooth::bt_unpair,
+            services::bluetooth::bt_open_settings,
         ])
         .setup(move |app| {
             if ipc_call.is_some() {
@@ -57,6 +73,9 @@ pub fn run() {
             services::leopard::init(handle);
             services::media::init(handle);
             services::power::init(handle);
+            services::audio::init(handle);
+            services::wifi::init(handle);
+            services::bluetooth::init(handle);
             shell::init(handle)?;
             log::info!("vijver started; config in {}", paths::config_dir().display());
             Ok(())

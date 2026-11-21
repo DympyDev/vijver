@@ -1,6 +1,9 @@
 //! External control, like Pond's `qs -c pond-shell ipc call <target> <fn>`:
 //!
 //!   vijver ipc sidebar toggle|expand|collapse
+//!   vijver ipc panel wifi|audio|bluetooth|calendar|battery   (toggle, on the first sidebar)
+//!   vijver ipc volume increase|decrease|muteOutput|muteInput
+//!   vijver ipc media playPause|next|previous
 //!   vijver ipc theme set <id>
 //!   vijver ipc config reload
 //!   vijver ipc app quit
@@ -8,8 +11,9 @@
 //! The second `vijver` process hands its arguments to the running one through
 //! tauri-plugin-single-instance and exits. Bind these from LeopardWM, AutoHotkey, etc.
 
+use crate::services::{audio, media};
 use crate::{config, shell, theme};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 /// `Some(args after "ipc")` if this command line is an IPC call.
 pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Option<Vec<String>> {
@@ -24,6 +28,20 @@ pub fn dispatch(app: &AppHandle, args: &[String]) {
         ["sidebar", "toggle"] => Ok(shell::sidebar_toggle(app.clone())),
         ["sidebar", "expand"] => Ok(shell::set_expanded(app, true)),
         ["sidebar", "collapse"] => Ok(shell::set_expanded(app, false)),
+        ["panel", name @ ("wifi" | "audio" | "bluetooth" | "calendar" | "battery")] => {
+            match app.get_webview_window("sidebar-0") {
+                Some(sidebar) => shell::popup::toggle(app, &sidebar, name),
+                None => Err("no sidebar".into()),
+            }
+        }
+        // Pond steps 5% per key press.
+        ["volume", "increase"] => audio::step("output", 0.05),
+        ["volume", "decrease"] => audio::step("output", -0.05),
+        ["volume", "muteOutput"] => audio::toggle_mute("output"),
+        ["volume", "muteInput"] => audio::toggle_mute("input"),
+        ["media", "playPause"] => media::media_play_pause(),
+        ["media", "next"] => media::media_next(),
+        ["media", "previous"] => media::media_previous(),
         ["theme", "set", id] => theme::theme_set(app.clone(), id.to_string()),
         ["config", "reload"] => Ok(config::reload(app)),
         ["app", "quit"] => Ok(app.exit(0)),
