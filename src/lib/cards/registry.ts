@@ -2,23 +2,21 @@
 // Future widgets become new entries here (first built-in, later loaded from a folder).
 import type { Component } from "svelte";
 import ClockCard from "./ClockCard.svelte";
+import MediaCard from "./MediaCard.svelte";
+import MinimapCard from "./MinimapCard.svelte";
 import PlaceholderCard from "./PlaceholderCard.svelte";
 
 export type CardEntry = { component: Component<any>; props?: Record<string, unknown> };
 
 export const registry: Record<string, CardEntry | null> = {
   clock: { component: ClockCard },
-  // Pond's minimap grid: 3 rows of 40 px controls + padding = 160 px minimum.
-  workspaces: {
-    component: PlaceholderCard,
-    props: { label: "Workspaces", note: "Phase 2 · LeopardWM", height: 160, collapsedHeight: 136 },
-  },
+  workspaces: { component: MinimapCard },
+  // Hidden while nothing has played for 10 minutes (Pond).
+  media: { component: MediaCard },
   notifications: {
     component: PlaceholderCard,
     props: { label: "Notifications", note: "Phase 5", height: 48 },
   },
-  // Pond hides these while idle (nothing playing / no installs), so until their
-  // phases land they simply don't render.
-  media: null,
+  // Pond hides this while no installs run; it lands in Phase 7.
   installs: null,
 };

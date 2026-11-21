@@ -1,6 +1,7 @@
 //! Shell windows. Phase 1: one sidebar per monitor (Pond's `Variants { model: screens }`).
 
 pub mod appbar;
+pub mod popup;
 pub mod wallpaper;
 
 use crate::{config, state};
@@ -79,7 +80,14 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         window.show()?;
         log::info!("sidebar-{i} on {:?} ({}x{} @ {scale})", monitor.name(), size.width, size.height);
     }
+    popup::init(app)?;
     Ok(())
+}
+
+/// The LeopardWM monitor device name (e.g. `\\.\DISPLAY1`) a sidebar sits on.
+#[tauri::command]
+pub fn sidebar_monitor(window: WebviewWindow) -> Option<String> {
+    window.current_monitor().ok().flatten().and_then(|m| m.name().cloned())
 }
 
 /// Expanding reserves the wide strip immediately so the cards have room to animate;
@@ -95,6 +103,7 @@ pub fn set_expanded(app: &AppHandle, expanded: bool) {
         s.expanded = expanded;
     }
     state::publish(app, "sidebar", &SidebarState { expanded });
+    popup::close(app); // it's positioned against the old card width
     if expanded {
         for w in sidebars(app) {
             if let Some(h) = hwnd(&w) {

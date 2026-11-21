@@ -15,6 +15,36 @@ const store: Record<string, any> = {
   theme: { ...daylight, userCss: "", available: [{ id: "daylight", label: "Daylight" }] },
   sidebar: { expanded: true },
   wallpaper: { path: "", revision: 1 },
+  workspaces: {
+    available: true,
+    focusedMonitor: "MOCK",
+    focusedWindow: 3,
+    monitors: [
+      {
+        device: "MOCK",
+        active: 0,
+        workspaces: Array.from({ length: 9 }, (_, index) => ({
+          index,
+          name: ["Main", "Client", "Personal"][index] ?? null,
+          activeWindow: index === 0 ? 3 : null,
+          windows:
+            index === 0
+              ? ["Telegram", "Slack", "Terminal", "Chrome", "Claude"].map((app, i) => ({
+                  hwnd: i + 1, title: app, app, iconKey: "", floating: false,
+                }))
+              : index === 1
+                ? [{ hwnd: 9, title: "Terminal", app: "Terminal", iconKey: "", floating: false }]
+                : [],
+        })),
+      },
+    ],
+  },
+  media: {
+    visible: true, playing: true, title: "A fairly long track title that scrolls", subtitle: "Album • Artist",
+    app: "Spotify", canPlayPause: true, canNext: true, canPrevious: true, artKey: null,
+  },
+  battery: { present: true, percentage: 64, charging: false },
+  popup: { name: null, monitor: null },
 };
 
 function publish(name: string, value: any) {
@@ -28,6 +58,20 @@ const commands: Record<string, (args: any) => any> = {
   sidebar_settled: () => {},
   wallpaper_data: () => null,
   theme_set: ({ id }) => publish("config", { ...store.config, theme: id }),
+  sidebar_monitor: () => "MOCK",
+  app_icon: () => null,
+  wm_focus_workspace: ({ index }) => {
+    const m = store.workspaces.monitors[0];
+    publish("workspaces", { ...store.workspaces, monitors: [{ ...m, active: index }] });
+  },
+  wm_focus_window: () => true,
+  media_play_pause: () => publish("media", { ...store.media, playing: !store.media.playing }),
+  media_next: () => {},
+  media_previous: () => {},
+  media_art: () => null,
+  popup_toggle: ({ name }) => publish("popup", { name: store.popup.name === name ? null : name, monitor: "MOCK" }),
+  popup_close: () => publish("popup", { name: null, monitor: null }),
+  popup_resize: () => {},
 };
 
 export const mock = {

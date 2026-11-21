@@ -1,0 +1,125 @@
+//! App icons for the minimap, as PNG data URLs, cached by key.
+//!
+//! Keys come from `win::identity`: "aumid:<AppUserModelID>" resolves through
+//! `shell:AppsFolder` (UWP apps, PWAs, apps that set an AUMID), "exe:<path>" through the
+//! executable. Shell image APIs want an STA thread, so all work happens on one.
+
+use base64::Engine;
+use std::collections::HashMap;
+use std::mem::size_of;
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Mutex, OnceLock};
+use windows::core::HSTRING;
+use windows::Win32::Foundation::SIZE;
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, DIB_RGB_COLORS, HBITMAP, HGDIOBJ,
+};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::UI::Shell::{
+    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+};
+
+const SIZE_PX: i32 = 48;
+
+type Reply = Sender<Option<String>>;
+static WORKER: OnceLock<Mutex<Sender<(String, Reply)>>> = OnceLock::new();
+
+fn worker() -> &'static Mutex<Sender<(String, Reply)>> {
+    WORKER.get_or_init(|| {
+        let (tx, rx) = channel::<(String, Reply)>();
+        std::thread::spawn(move || {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            }
+            let mut cache: HashMap<String, Option<String>> = HashMap::new();
+            for (key, reply) in rx {
+                let value = cache.entry(key.clone()).or_insert_with(|| load(&key)).clone();
+                let _ = reply.send(value);
+            }
+        });
+        Mutex::new(tx)
+    })
+}
+
+fn load(key: &str) -> Option<String> {
+    let path = if let Some(aumid) = key.strip_prefix("aumid:") {
+        format!("shell:AppsFolder\\{aumid}")
+    } else {
+        key.strip_prefix("exe:")?.to_string()
+    };
+    match render(&path) {
+        Ok(png) => Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))),
+        Err(e) => {
+            log::debug!("icon {key}: {e}");
+            None
+        }
+    }
+}
+
+fn render(path: &str) -> Result<Vec<u8>, String> {
+    unsafe {
+        let factory: IShellItemImageFactory =
+            SHCreateItemFromParsingName(&HSTRING::from(path), None).map_err(|e| e.to_string())?;
+        let bitmap = factory
+            .GetImage(SIZE { cx: SIZE_PX, cy: SIZE_PX }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+            .map_err(|e| e.to_string())?;
+        let result = to_png(bitmap);
+        let _ = DeleteObject(HGDIOBJ(bitmap.0));
+        result
+    }
+}
+
+unsafe fn to_png(bitmap: HBITMAP) -> Result<Vec<u8>, String> {
+    unsafe {
+        let mut info = BITMAP::default();
+        if GetObjectW(HGDIOBJ(bitmap.0), size_of::<BITMAP>() as i32, Some(&mut info as *mut _ as *mut _)) == 0 {
+            return Err("GetObject failed".into());
+        }
+        let (w, h) = (info.bmWidth, info.bmHeight.abs());
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h, // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        let dc = CreateCompatibleDC(None);
+        let rows = GetDIBits(dc, bitmap, 0, h as u32, Some(pixels.as_mut_ptr().cast()), &mut bmi, DIB_RGB_COLORS);
+        let _ = DeleteDC(dc);
+        if rows == 0 {
+            return Err("GetDIBits failed".into());
+        }
+        // BGRA (premultiplied) -> RGBA (straight).
+        for px in pixels.chunks_exact_mut(4) {
+            let a = px[3] as u32;
+            let un = |c: u8| if a == 0 { 0 } else { ((c as u32 * 255 + a / 2) / a).min(255) as u8 };
+            let (b, g, r) = (px[0], px[1], px[2]);
+            px[0] = un(r);
+            px[1] = un(g);
+            px[2] = un(b);
+        }
+        let mut out = Vec::new();
+        let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(&pixels).map_err(|e| e.to_string())?;
+        writer.finish().map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+}
+
+/// PNG data URL for an icon key from the `workspaces` state, or None.
+#[tauri::command]
+pub async fn app_icon(key: String) -> Option<String> {
+    let (tx, rx) = channel();
+    worker().lock().unwrap().send((key, tx)).ok()?;
+    tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten()).await.ok().flatten()
+}

@@ -145,7 +145,14 @@ vijver/
 - **Memory (release, one sidebar):** 249 MB private: `vijver.exe` 7 MB, six WebView2 processes 242 MB (dev mode: ~320–345 MB). Above the §5 estimate, which was meant for *all* windows. Extra windows share WebView2's browser/GPU processes and add a renderer each, so measure again when the flyout and launcher land (Phases 3–4). Levers if needed: `ICoreWebView2_19::MemoryUsageTargetLevel = Low` for hidden windows; WebView2 browser args (e.g. disable unused features); keep hidden windows few.
 - Release binary: 5.6 MB (`pnpm tauri build --no-bundle`).
 
-**Phase 2: Core cards.** Clock + calendar popup, workspaces minimap (LeopardWM), media player, bottom controls.
+**Phase 2: Core cards. DONE (2026-11-21).** Clock + calendar popup, workspaces minimap (LeopardWM), media player, bottom controls.
+- Rust services: `leopard` (snapshot + `subscribe`, column order from `layout_changed` seeded by LeopardWM's `workspace-state.json`, per-workspace last-focused window), `icons` (AUMID → `shell:AppsFolder`, else exe; STA worker; PNG data URLs, cached; handles UWP frames and PWAs), `media` (GSMTC, event-driven + 5 s safety poll, art fetched by key), `power` (battery for the clock).
+- Shared `popup` window: one activatable window that moves beside the calling sidebar, DWM acrylic + 8 px DWM rounded corners (Pond uses 16 px; DWM can't round larger with antialiasing), closes on blur/Escape. Phase 3 panels reuse it.
+- Verified live: real app icons in the minimap; carousel keeps the focused window in view; workspace numbers in the gutter on hover; clicking an icon focuses that window even though the sidebar never activates; calendar opens/pages/closes and returns focus; collapsed layout (stacked clock + battery glyph, active workspace's windows listed vertically, app-tinted dots on others).
+- Media card verified only against the browser mock (layout, marquee, hover controls): no media session was active during testing. **Check with real playback.**
+- Deliberate deviations: clock follows the system 12/24 h setting; calendar month/weekday names follow the system language; the minimap shows LeopardWM's used workspaces + one spare row (niri has dynamic workspaces, LeopardWM a fixed 9).
+- Not ported yet: minimap drag-and-drop (windows between workspaces, reordering workspaces) needs LeopardWM move-window/workspace-by-id; "+" only switches workspace until the launcher exists (Phase 4); battery click (popup) is Phase 3.
+- Memory (dev): sidebar + popup 347 MB, about +25–30 MB for the second window.
 
 **Phase 3: Panels.** Audio → Battery/power mode → Wi-Fi → Bluetooth (in rising order of difficulty).
 

@@ -2,7 +2,7 @@
 
 A Windows port of the [Butterfly Pond](https://github.com/bflycomputer/pond-interface) shell's sidebar, meant to run next to LeopardWM (a niri-style scrolling tiler for Windows). Tauri 2 + Svelte 5 + Rust. *Vijver* is Dutch for pond.
 
-Status: **Phase 1 (skeleton)**. The sidebar reserves the left edge, collapses like Pond's, and follows the theme and config. Cards other than the clock are placeholders. The roadmap is in [docs/PLAN.md](docs/PLAN.md).
+Status: **Phase 2 (core cards)**. The sidebar reserves the left edge and collapses like Pond's. It has the clock with a calendar popup, the LeopardWM workspaces minimap with app icons, and the media player. Notifications is still a placeholder. The roadmap is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Develop
 

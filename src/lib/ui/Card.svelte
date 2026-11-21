@@ -8,13 +8,31 @@
     height,
     radius = 16,
     clip = true,
+    shrink = false,
+    onclick,
+    onhover,
     children,
-  }: { width: number; height?: number; radius?: number; clip?: boolean; children?: Snippet } = $props();
+  }: {
+    width: number;
+    height?: number;
+    radius?: number;
+    clip?: boolean;
+    /** Let this card give up height when the stack runs out of room (Pond's maximumHeight). */
+    shrink?: boolean;
+    onclick?: (e: MouseEvent) => void;
+    onhover?: (hovered: boolean) => void;
+    children?: Snippet;
+  } = $props();
 </script>
 
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   class="card"
   class:clip
+  class:shrink
+  {onclick}
+  onpointerenter={() => onhover?.(true)}
+  onpointerleave={() => onhover?.(false)}
   style:width="{width}px"
   style:height={height === undefined ? undefined : `${height}px`}
   style:border-radius="{radius}px"
@@ -30,6 +48,10 @@
   }
   .clip {
     overflow: hidden;
+  }
+  .shrink {
+    flex-shrink: 1;
+    min-height: 64px;
   }
   :global([data-translucent="true"]) .card {
     background: var(--backdrop-blurred, none) 0 0 / var(--backdrop-size, cover) no-repeat fixed;

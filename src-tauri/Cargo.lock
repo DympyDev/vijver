@@ -4538,6 +4538,7 @@ dependencies = [
  "base64 0.22.1",
  "log",
  "notify",
+ "png",
  "serde",
  "serde_json",
  "tauri",
@@ -4547,6 +4548,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "toml 0.8.23",
  "toml_edit 0.22.27",
+ "window-vibrancy",
  "windows",
 ]
 

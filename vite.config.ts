@@ -3,7 +3,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { resolve } from "node:path";
 
 // One HTML entry per window type. Tauri loads them as `windows/<name>/index.html`.
-const windows = ["sidebar"];
+const windows = ["sidebar", "popup"];
 
 export default defineConfig({
   root: "src",

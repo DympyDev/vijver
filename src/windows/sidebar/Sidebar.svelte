@@ -9,8 +9,10 @@
   import { BackdropState } from "$lib/theme/backdrop.svelte";
   import { registry } from "$lib/cards/registry";
   import BottomControls from "$lib/sidebar/BottomControls.svelte";
+  import { provideSidebar } from "$lib/sidebar/context.svelte";
 
   useTheme();
+  provideSidebar();
   const backdrop = new BackdropState();
 
   // 0 = expanded, 1 = collapsed (Pond's collapseProgress).
@@ -42,7 +44,7 @@
   style:--backdrop-size={bd ? `${bd.width}px ${bd.height}px` : "cover"}
   style:padding="{SIZE.outerMargin}px 0 {SIZE.outerMargin}px {SIZE.outerMargin}px"
 >
-  <div class="stack">
+  <div class="stack top">
     {#each cards as { name, entry } (name)}
       <entry.component progress={progress.current} {...entry.props} />
     {/each}
@@ -65,5 +67,11 @@
     display: flex;
     flex-direction: column;
     gap: var(--sidebar-card-gap);
+  }
+  /* Lets the minimap give up height before the bottom controls are pushed off-screen. */
+  .stack.top {
+    min-height: 0;
+    flex: 0 1 auto;
+    margin-bottom: var(--sidebar-card-gap);
   }
 </style>

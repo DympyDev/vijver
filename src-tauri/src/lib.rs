@@ -1,6 +1,7 @@
 mod config;
 mod ipc;
 mod paths;
+mod services;
 mod shell;
 mod state;
 mod theme;
@@ -32,8 +33,19 @@ pub fn run() {
             state::state_get,
             shell::sidebar_toggle,
             shell::sidebar_settled,
+            shell::sidebar_monitor,
             shell::wallpaper::wallpaper_data,
+            shell::popup::popup_toggle,
+            shell::popup::popup_close,
+            shell::popup::popup_resize,
             theme::theme_set,
+            services::icons::app_icon,
+            services::leopard::wm_focus_workspace,
+            services::leopard::wm_focus_window,
+            services::media::media_play_pause,
+            services::media::media_next,
+            services::media::media_previous,
+            services::media::media_art,
         ])
         .setup(move |app| {
             if ipc_call.is_some() {
@@ -42,6 +54,9 @@ pub fn run() {
             }
             let handle = app.handle();
             config::init(handle);
+            services::leopard::init(handle);
+            services::media::init(handle);
+            services::power::init(handle);
             shell::init(handle)?;
             log::info!("vijver started; config in {}", paths::config_dir().display());
             Ok(())
