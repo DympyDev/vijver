@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Shell windows",
-  "windows": ["sidebar-*", "popup", "launcher", "toast", "osd"],
+  "windows": ["sidebar-*", "popup", "launcher", "toast", "osd", "settings"],
   "permissions": ["core:default"]
 }

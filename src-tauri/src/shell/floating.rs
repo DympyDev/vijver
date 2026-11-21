@@ -42,12 +42,39 @@ unsafe extern "system" fn subclass_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
     }
 }
 
-pub fn prepare(window: &WebviewWindow, activate: bool) {
+/// Only the pinned tool-window style (no rounding, no acrylic): the full-monitor
+/// settings overlay, which draws its own dimmed backdrop.
+pub fn pin(window: &WebviewWindow, activate: bool) {
     if let Some(h) = hwnd(window) {
         unsafe {
             let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
             SetWindowLongPtrW(h, GWL_EXSTYLE, pinned(ex, activate) as isize);
             let _ = SetWindowSubclass(h, Some(subclass_proc), SUBCLASS_ID, activate as usize);
+        }
+    }
+}
+
+/// The full-monitor settings overlay: pinned, square corners, and acrylic behind the
+/// whole page so its translucent cards blur what's underneath (Pond blurs behind them).
+pub fn overlay(window: &WebviewWindow) {
+    pin(window, true);
+    if let Some(h) = hwnd(window) {
+        unsafe {
+            let square = windows::Win32::Graphics::Dwm::DWMWCP_DONOTROUND;
+            let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &square as *const _ as _, 4);
+            let none: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE
+            let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &none as *const _ as _, 4);
+        }
+    }
+    if let Err(e) = window_vibrancy::apply_acrylic(window, Some((16, 16, 16, 40))) {
+        log::warn!("{}: acrylic unavailable: {e}", window.label());
+    }
+}
+
+pub fn prepare(window: &WebviewWindow, activate: bool) {
+    pin(window, activate);
+    if let Some(h) = hwnd(window) {
+        unsafe {
             let round = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, 4);
             let none: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE
@@ -59,6 +86,23 @@ pub fn prepare(window: &WebviewWindow, activate: bool) {
     }
 }
 
+/// Ask WebView2 to trim a window's renderer while it's hidden (MemoryUsageTargetLevel
+/// Low: caches dropped, memory paged out) and restore Normal before it shows.
+pub fn memory_low(window: &WebviewWindow, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows::core::Interface;
+    let _ = window.with_webview(move |wv| unsafe {
+        if let Ok(core) = wv.controller().CoreWebView2() {
+            if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+                let level = if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+                let _ = core19.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
+}
+
 pub fn foreground_hwnd() -> isize {
     unsafe { GetForegroundWindow() }.0 as isize
 }
@@ -68,6 +112,7 @@ pub fn foreground_hwnd() -> isize {
 /// if Windows moved it anyway.
 pub fn show_inactive(window: &WebviewWindow) {
     let before = foreground_hwnd();
+    memory_low(window, false);
     let _ = window.show();
     let after = foreground_hwnd();
     if after != before && before != 0 && hwnd(window).map(|h| h.0 as isize) == Some(after) {

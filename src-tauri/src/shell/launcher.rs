@@ -46,6 +46,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(WIDTH, HEIGHT)
         .build()?;
     floating::prepare(&w, true);
+    floating::memory_low(&w, true);
     state::publish(app, "launcher", &LauncherState::default());
     register_hotkey(app);
     Ok(())
@@ -114,6 +115,7 @@ pub fn show(app: &AppHandle) {
         state::publish(app, "launcher", &st.0);
     }
     let _ = w.set_position(PhysicalPosition::new(x, y));
+    floating::memory_low(&w, false);
     let _ = w.show();
     if let Some(h) = own {
         win::foreground(h);
@@ -134,6 +136,7 @@ pub fn hide(app: &AppHandle, restore_focus: bool) {
     };
     let focused = w.is_focused().unwrap_or(false);
     let _ = w.hide();
+    floating::memory_low(&w, true);
     if restore_focus && focused && previous != 0 && win::is_window(previous) {
         win::foreground(previous);
     }

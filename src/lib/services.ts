@@ -5,6 +5,8 @@ export type Config = {
   theme: string;
   sidebar: { expanded: boolean; cards: string[] };
   launcher: { hotkey: string; search_url: string };
+  notifications: { toasts: boolean };
+  feedback: { enabled: boolean };
   startup: { autostart: boolean };
 };
 
@@ -122,3 +124,6 @@ export type Brightness = { available: boolean; value: number };
 export const brightness = new ServiceState<Brightness>("brightness");
 export type Keyboard = { layouts: string[]; index: number };
 export const keyboard = new ServiceState<Keyboard>("keyboard");
+
+export type Settings = { open: boolean; page: string; monitor: string | null; revision: number };
+export const settings = new ServiceState<Settings>("settings");

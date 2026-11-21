@@ -9,7 +9,9 @@ const store: Record<string, any> = {
   config: {
     theme: "daylight",
     sidebar: { expanded: true, cards: ["clock", "workspaces", "media", "notifications", "installs"] },
-    launcher: { hotkey: "Alt+Space" },
+    launcher: { hotkey: "Alt+Space", search_url: "https://www.google.com/search?q={query}" },
+    notifications: { toasts: true },
+    feedback: { enabled: true },
     startup: { autostart: false },
   },
   theme: { ...daylight, userCss: "", available: [{ id: "daylight", label: "Daylight" }] },
@@ -79,6 +81,7 @@ const store: Record<string, any> = {
     ],
   },
   feedback: { kind: null, monitor: "MOCK", inline: true, revision: 0 },
+  settings: { open: true, page: "", monitor: "MOCK", revision: 1 },
   brightness: { available: true, value: 0.8 },
   keyboard: { layouts: ["English (United States)", "Dutch (Netherlands)"], index: 0 },
 };
@@ -139,6 +142,16 @@ const commands: Record<string, (args: any) => any> = {
   notifications_clear: () => publish("notifications", { ...store.notifications, items: [], transient: null }),
   notifications_activate: ({ id }) => commands.notifications_dismiss({ id }),
   toast_resize: () => {},
+  settings_toggle: () => publish("settings", { ...store.settings, open: !store.settings.open, page: "", revision: store.settings.revision + 1 }),
+  settings_close: () => publish("settings", { ...store.settings, open: false, revision: store.settings.revision + 1 }),
+  settings_session: () => commands.settings_close({}),
+  settings_bluetooth: () => commands.settings_close({}),
+  brightness_set: ({ value }) => publish("brightness", { available: true, value }),
+  system_info: () => ({ os: "Windows 11 Pro 25H2 (build 26300)", host: "LENOVO ThinkPad", board: "LENOVO 21XX", cpu: "AMD Ryzen 7", gpu: "AMD Radeon", memory: "12.0 GiB / 32.0 GiB (38%)", disk: "300.0 GiB / 950.0 GiB (32%) (C:)", version: "0.1.0" }),
+  config_set: ({ key, value }) => {
+    const [a, b] = key.split(".");
+    publish("config", b ? { ...store.config, [a]: { ...store.config[a], [b]: value } } : { ...store.config, [a]: value });
+  },
 };
 
 export const mock = {

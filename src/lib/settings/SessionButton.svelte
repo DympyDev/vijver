@@ -1,0 +1,101 @@
+<!-- Pond settings/SessionButton.qml: 127 px square; hover floods it with the action's
+     colour and, a beat later, shows the serif label to its right. -->
+<script lang="ts">
+  let {
+    name,
+    icon,
+    hover,
+    control,
+    dot = false,
+    revealed,
+    onclick,
+  }: { name: string; icon: string; hover: string; control: string; dot?: boolean; revealed: boolean; onclick: () => void } = $props();
+
+  let hovered = $state(false);
+  let labelShown = $state(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    clearTimeout(timer);
+    if (hovered && revealed) timer = setTimeout(() => (labelShown = true), 60);
+    else labelShown = false;
+  });
+</script>
+
+<div class="wrap" class:revealed>
+  <button
+    class="session"
+    aria-label={name}
+    style:background={hovered ? hover : undefined}
+    onpointerenter={() => (hovered = true)}
+    onpointerleave={() => (hovered = false)}
+    {onclick}
+  >
+    <span class="control" style:background={hovered ? control : undefined}>
+      <img src={icon} alt="" />
+    </span>
+    {#if dot}<span class="dot"></span>{/if}
+  </button>
+  <span class="label" style:color={hover} style:opacity={labelShown ? 0.7 : 0}>{name}</span>
+</div>
+
+<style>
+  .wrap {
+    position: absolute;
+    width: 127px;
+    height: 127px;
+    opacity: 0;
+    scale: 0.86;
+    pointer-events: none;
+    transition:
+      opacity 180ms cubic-bezier(0.33, 1, 0.68, 1),
+      scale 180ms cubic-bezier(0.33, 1, 0.68, 1);
+  }
+  .wrap.revealed {
+    opacity: 1;
+    scale: 1;
+    pointer-events: auto;
+    transition-duration: 32ms;
+  }
+  .session {
+    position: absolute;
+    inset: 0;
+    border-radius: 12px;
+    background: var(--menu-card);
+    box-shadow: inset 0 0 0 1px var(--menu-card-border);
+    display: grid;
+    place-items: center;
+    transition: background-color 100ms cubic-bezier(0.65, 0, 0.35, 1);
+  }
+  .control {
+    width: 80px;
+    height: 80px;
+    border-radius: 40px;
+    display: grid;
+    place-items: center;
+    background: var(--session-control);
+    transition: background-color 100ms cubic-bezier(0.65, 0, 0.35, 1);
+  }
+  .control img {
+    width: 32px;
+    height: 32px;
+  }
+  .dot {
+    position: absolute;
+    left: 110px;
+    top: 11px;
+    width: 6px;
+    height: 6px;
+    border-radius: 3px;
+    background: #fe6146;
+  }
+  .label {
+    position: absolute;
+    left: 143px;
+    top: 45px;
+    white-space: nowrap;
+    font: 400 32px/36px var(--font-title);
+    letter-spacing: -0.64px;
+    pointer-events: none;
+    transition: opacity 100ms cubic-bezier(0.33, 1, 0.68, 1);
+  }
+</style>

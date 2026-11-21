@@ -3,6 +3,7 @@
 //!   vijver ipc sidebar toggle|expand|collapse
 //!   vijver ipc panel wifi|audio|bluetooth|calendar|battery|notifications   (toggle, on the focused monitor)
 //!   vijver ipc notifications clear
+//!   vijver ipc settings toggle|open [appearance|system|information]   (on the focused monitor)
 //!   vijver ipc volume increase|decrease|muteOutput|muteInput
 //!   vijver ipc media playPause|next|previous
 //!   vijver ipc launcher toggle|show|hide
@@ -42,6 +43,21 @@ pub fn dispatch(app: &AppHandle, args: &[String]) {
         ["volume", "muteOutput"] => audio::toggle_mute("output"),
         ["volume", "muteInput"] => audio::toggle_mute("input"),
         ["notifications", "clear"] => notifications::notifications_clear(),
+        ["settings", "toggle"] => match shell::focused_sidebar(app) {
+            Some((sidebar, _)) => Ok(shell::settings::spawn_open(app, sidebar, None)),
+            None => Err("no sidebar".into()),
+        },
+        ["settings", "open", rest @ ..] if rest.len() <= 1 => {
+            let page = rest.first().copied().unwrap_or("");
+            if !matches!(page, "" | "appearance" | "system" | "information") {
+                Err(format!("unknown settings page {page}"))
+            } else {
+                match shell::focused_sidebar(app) {
+                    Some((sidebar, _)) => Ok(shell::settings::spawn_open(app, sidebar, Some(page.to_string()))),
+                    None => Err("no sidebar".into()),
+                }
+            }
+        }
         ["media", "playPause"] => media::media_play_pause(),
         ["media", "next"] => media::media_next(),
         ["media", "previous"] => media::media_previous(),

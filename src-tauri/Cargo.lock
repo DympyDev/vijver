@@ -4603,6 +4603,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "toml 0.8.23",
  "toml_edit 0.22.27",
+ "webview2-com",
  "window-vibrancy",
  "windows",
  "windows-collections",

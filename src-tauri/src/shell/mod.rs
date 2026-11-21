@@ -5,6 +5,7 @@ pub mod floating;
 pub mod launcher;
 pub mod osd;
 pub mod popup;
+pub mod settings;
 pub mod toast;
 pub mod wallpaper;
 
@@ -123,6 +124,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     launcher::init(app)?;
     toast::init(app)?;
     osd::init(app)?;
+    settings::init(app);
     Ok(())
 }
 

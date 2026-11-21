@@ -56,6 +56,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(WIDTH, 36.0)
         .build()?;
     floating::prepare(&w, false);
+    floating::memory_low(&w, true);
     let _ = w.set_ignore_cursor_events(true);
     Ok(())
 }
@@ -93,6 +94,7 @@ pub fn show(app: &AppHandle, kind: &'static str, layouts: usize) {
     if let Some(window) = app.get_webview_window(LABEL) {
         if inline {
             let _ = window.hide();
+            floating::memory_low(&window, true);
         } else if let Some((monitor, scale)) = super::monitor_of(&sidebar) {
             let h = height(kind, layouts);
             let (mw, mh) = ((monitor.right - monitor.left) as f64 / scale, (monitor.bottom - monitor.top) as f64 / scale);
@@ -129,6 +131,7 @@ pub fn show(app: &AppHandle, kind: &'static str, layouts: usize) {
         state::publish(&app, "feedback", &idle);
         if let Some(w) = app.get_webview_window(LABEL) {
             let _ = w.hide();
+            floating::memory_low(&w, true);
         }
     });
 }

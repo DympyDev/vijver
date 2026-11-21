@@ -30,6 +30,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(WIDTH, 76.0)
         .build()?;
     floating::prepare(&w, false);
+    floating::memory_low(&w, true);
     Ok(())
 }
 
@@ -44,6 +45,7 @@ pub fn sync(app: &AppHandle) {
     let Some((sidebar, _)) = target else {
         if window.is_visible().unwrap_or(false) {
             let _ = window.hide();
+            floating::memory_low(&window, true);
         }
         return;
     };

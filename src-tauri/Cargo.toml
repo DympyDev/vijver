@@ -29,6 +29,7 @@ png = "0.18"
 windows-core = "0.62"
 windows-collections = "0.3"
 window-vibrancy = "0.8"
+webview2-com = "0.39"
 
 [dependencies.windows]
 version = "0.62"
@@ -56,6 +57,7 @@ features = [
   "Win32_Globalization",
   "Win32_Graphics_Gdi",
   "Win32_Storage_EnhancedStorage",
+  "Win32_Storage_FileSystem",
   "Win32_Storage_Packaging_Appx",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
@@ -64,6 +66,7 @@ features = [
   "Win32_System_Registry",
   "Win32_System_Rpc",
   "Win32_System_Shutdown",
+  "Win32_System_SystemInformation",
   "Win32_System_Threading",
   "Win32_System_Variant",
   "Win32_System_Wmi",

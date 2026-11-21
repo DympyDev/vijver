@@ -75,8 +75,7 @@
   const slots = $derived([
     { name: "Wi-Fi", icon: networkIcon?.src ?? wifiIcon, w: networkIcon?.w ?? 13.9972, h: networkIcon?.h ?? 10.2141 },
     { name: "Sound", icon: soundIcon, w: 14, h: 14 },
-    // Opens Bluetooth until the Settings window exists (Phase 6); Pond reaches Bluetooth via Settings.
-    { name: "Bluetooth (Settings comes later)", icon: settingsIcon, w: 13.6667, h: 11.9167 },
+    { name: "Settings", icon: settingsIcon, w: 13.6667, h: 11.9167 },
     { name: "Collapse", icon: "", w: 10.1572, h: 12.3327 },
   ]);
 

@@ -12,8 +12,10 @@ pub mod media;
 pub mod notifications;
 pub mod power;
 pub mod radios;
+pub mod sysinfo;
 pub mod wifi;
 pub mod win;
+pub mod wmi;
 
 use windows::core::HSTRING;
 use windows::Win32::UI::Shell::ShellExecuteW;

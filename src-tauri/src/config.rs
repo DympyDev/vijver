@@ -192,13 +192,54 @@ pub fn reload(app: &AppHandle) {
 
 /// Set one top-level string key (e.g. `theme`) without disturbing comments or layout.
 pub fn set_string(app: &AppHandle, key: &str, value: &str) -> Result<(), String> {
+    set_value(app, key, toml_edit::value(value))
+}
+
+/// Set a dotted key (`sidebar.cards`) in config.toml, keeping the user's comments and
+/// layout, then apply it right away (the watcher's reload becomes a no-op).
+pub fn set_value(app: &AppHandle, key: &str, value: toml_edit::Item) -> Result<(), String> {
     let path = paths::config_file();
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
-    doc[key] = toml_edit::value(value);
+    let parts: Vec<&str> = key.split('.').collect();
+    let (last, tables) = parts.split_last().ok_or("empty key")?;
+    let mut table = doc.as_table_mut();
+    for t in tables {
+        if !table.contains_key(t) {
+            table.insert(t, toml_edit::table());
+        }
+        table = table[*t].as_table_mut().ok_or_else(|| format!("{t} is not a table"))?;
+    }
+    // Keep a trailing comment on the line if there was one.
+    let decor = table.get(last).and_then(|i| i.as_value()).map(|v| v.decor().clone());
+    table[*last] = value;
+    if let (Some(decor), Some(v)) = (decor, table[*last].as_value_mut()) {
+        *v.decor_mut() = decor;
+    }
     std::fs::write(&path, doc.to_string()).map_err(|e| e.to_string())?;
     reload(app);
     Ok(())
+}
+
+/// Settings window writes. Only known keys, with the type each one needs.
+#[tauri::command]
+pub fn config_set(app: AppHandle, key: String, value: serde_json::Value) -> Result<(), String> {
+    use serde_json::Value as J;
+    let item = match (key.as_str(), &value) {
+        ("sidebar.expanded" | "notifications.toasts" | "feedback.enabled" | "startup.autostart", J::Bool(b)) => {
+            toml_edit::value(*b)
+        }
+        ("theme" | "launcher.hotkey" | "launcher.search_url", J::String(s)) => toml_edit::value(s.as_str()),
+        ("sidebar.cards", J::Array(list)) => {
+            let mut array = toml_edit::Array::new();
+            for v in list {
+                array.push(v.as_str().ok_or("cards must be names")?);
+            }
+            toml_edit::value(array)
+        }
+        _ => return Err(format!("can't set {key} to {value}")),
+    };
+    set_value(&app, &key, item)
 }
 
 /// Open config.toml in the user's default editor.

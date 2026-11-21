@@ -10,7 +10,7 @@
   import { registry } from "$lib/cards/registry";
   import BottomControls from "$lib/sidebar/BottomControls.svelte";
   import { provideSidebar } from "$lib/sidebar/context.svelte";
-  import { audio, brightness, feedback, keyboard, popup, wifi } from "$lib/services";
+  import { audio, brightness, feedback, keyboard, popup, settings, wifi } from "$lib/services";
   import Card from "$lib/ui/Card.svelte";
   import BrightnessIndicator from "$lib/feedback/BrightnessIndicator.svelte";
   import KeyboardLayouts from "$lib/feedback/KeyboardLayouts.svelte";
@@ -93,10 +93,10 @@
     <BottomControls
       progress={progress.current}
       {networkIcon}
-      selected={{ wifi: openHere === "wifi", sound: openHere === "audio", settings: openHere === "bluetooth" }}
+      selected={{ wifi: openHere === "wifi", sound: openHere === "audio", settings: !!settings.value?.open && settings.value.monitor === ctx.label }}
       onWifi={() => toggle("wifi")}
       onSound={() => toggle("audio")}
-      onSettings={() => toggle("bluetooth")}
+      onSettings={() => call("settings_toggle").catch(console.warn)}
       onCollapse={() => call("sidebar_toggle")}
       volume={out?.available ? { value: out.volume, muted: out.muted } : undefined}
       volumeFeedback={inlineFeedback === "volume"}

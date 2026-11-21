@@ -2,14 +2,14 @@
 
 A Windows port of the [Butterfly Pond](https://github.com/bflycomputer/pond-interface) shell's sidebar, meant to run next to LeopardWM (a niri-style scrolling tiler for Windows). Tauri 2 + Svelte 5 + Rust. *Vijver* is Dutch for pond.
 
-Status: **Phase 5 (notifications + feedback)**. The sidebar reserves the left edge and collapses like Pond's. It has:
+Status: **Phase 6 (settings)**. The sidebar reserves the left edge and collapses like Pond's. It has:
 - the clock, with calendar and battery/power-mode popups
 - the LeopardWM workspaces minimap with app icons
 - the media player
 - notifications (count, latest senders, inline preview, a notification center and toasts)
 - Wi-Fi, Sound and Bluetooth panels
 
-**Alt+Space** opens the launcher: apps, calculator, session commands, themes and web search. Volume, brightness and keyboard-layout changes flash Pond-style indicators. The roadmap is in [docs/PLAN.md](docs/PLAN.md).
+**Alt+Space** opens the launcher: apps, calculator, session commands, themes and web search. Volume, brightness and keyboard-layout changes flash Pond-style indicators. The sidebar's Settings button opens Pond's settings overlay: themes, sidebar cards, brightness, Vijver's options, system information and the session buttons. The roadmap is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Develop
 
@@ -35,7 +35,7 @@ pnpm identity -Remove    # undo
 
 ## Configure
 
-Everything lives in `%APPDATA%\vijver` and is applied as soon as you save:
+Everything lives in `%APPDATA%\vijver` and is applied as soon as you save. The Settings overlay edits the same files:
 
 | File | What |
 |---|---|
@@ -54,6 +54,7 @@ Like Pond's `qs ipc call`, a second `vijver.exe` forwards its arguments to the r
 vijver ipc sidebar toggle|expand|collapse
 vijver ipc panel wifi|audio|bluetooth|calendar|battery|notifications
 vijver ipc notifications clear
+vijver ipc settings toggle|open [appearance|system|information]
 vijver ipc volume increase|decrease|muteOutput|muteInput
 vijver ipc media playPause|next|previous
 vijver ipc launcher toggle|show|hide
@@ -66,11 +67,11 @@ vijver ipc app quit
 
 ```
 src-tauri/src/   Rust core: state.rs (service pattern), config.rs, theme.rs, ipc.rs,
-                 shell/ (appbar.rs: left-edge AppBar, mod.rs: sidebar windows, popup, launcher, toast, osd),
+                 shell/ (appbar.rs: left-edge AppBar, mod.rs: sidebar windows, popup, launcher, toast, osd, settings),
                  services/ (one file per integration)
 src-tauri/package sparse package for identity (scripts/identity.ps1)
 src-tauri/themes Pond's themes as JSON (generated: pnpm themes <pond-interface checkout>)
-src/windows/     one entry per window type (sidebar, popup, launcher, toast, osd)
+src/windows/     one entry per window type (sidebar, popup, launcher, toast, osd, settings)
 src/lib/         bridge + mock, service stores, theme application, motion, ui/, cards/, sidebar/
 tools/           port-themes.mjs (QML theme → JSON converter)
 spikes/          Phase 0 prototypes (throwaway)

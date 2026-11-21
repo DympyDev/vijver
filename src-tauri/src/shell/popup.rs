@@ -74,6 +74,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(264.0, 312.0)
         .build()?;
     floating::prepare(&window, true);
+    floating::memory_low(&window, true);
     Ok(())
 }
 
@@ -100,6 +101,7 @@ pub fn close(app: &AppHandle) {
     if let Some(w) = popup(app) {
         let focused = w.is_focused().unwrap_or(false);
         let _ = w.hide();
+        floating::memory_low(&w, true);
         if focused && previous != 0 && win::is_window(previous) {
             win::foreground(previous);
         }
@@ -139,6 +141,7 @@ fn open(app: &AppHandle, name: &str, sidebar: &WebviewWindow, anchor: Option<f64
     }
     super::toast::sync(app);
     place(&window)?;
+    floating::memory_low(&window, false);
     window.show()?;
     if let Some(h) = hwnd(&window) {
         win::foreground(h.0 as isize);
