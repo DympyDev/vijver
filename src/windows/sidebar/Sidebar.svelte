@@ -1,0 +1,69 @@
+<!-- Port of Pond's Sidebar.qml layout: a top stack of cards from config, and the
+     bottom controls. One instance per monitor. -->
+<script lang="ts">
+  import { Tween } from "svelte/motion";
+  import { call } from "$lib/bridge";
+  import { config, sidebar } from "$lib/services";
+  import { MOTION, SIZE } from "$lib/motion";
+  import { useTheme } from "$lib/theme/apply.svelte";
+  import { BackdropState } from "$lib/theme/backdrop.svelte";
+  import { registry } from "$lib/cards/registry";
+  import BottomControls from "$lib/sidebar/BottomControls.svelte";
+
+  useTheme();
+  const backdrop = new BackdropState();
+
+  // 0 = expanded, 1 = collapsed (Pond's collapseProgress).
+  const progress = new Tween(0, { duration: MOTION.duration, easing: MOTION.easing });
+  let first = true;
+  $effect(() => {
+    const s = sidebar.value;
+    if (!s) return;
+    const target = s.expanded ? 0 : 1;
+    if (first) {
+      first = false;
+      progress.set(target, { duration: 0 });
+      return;
+    }
+    progress.set(target).then(() => call("sidebar_settled", { expanded: s.expanded }));
+  });
+
+  const cards = $derived(
+    (config.value?.sidebar.cards ?? [])
+      .map((name) => ({ name, entry: registry[name] }))
+      .filter((c): c is { name: string; entry: NonNullable<typeof c.entry> } => !!c.entry),
+  );
+  const bd = $derived(backdrop.value);
+</script>
+
+<main
+  style:--backdrop-sharp={bd ? `url(${bd.sharp})` : "none"}
+  style:--backdrop-blurred={bd ? `url(${bd.blurred})` : "none"}
+  style:--backdrop-size={bd ? `${bd.width}px ${bd.height}px` : "cover"}
+  style:padding="{SIZE.outerMargin}px 0 {SIZE.outerMargin}px {SIZE.outerMargin}px"
+>
+  <div class="stack">
+    {#each cards as { name, entry } (name)}
+      <entry.component progress={progress.current} {...entry.props} />
+    {/each}
+  </div>
+  <div class="stack">
+    <BottomControls progress={progress.current} onCollapse={() => call("sidebar_toggle")} />
+  </div>
+</main>
+
+<style>
+  main {
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    /* The strip itself shows the bare desktop, hiding LeopardWM columns peeking in behind. */
+    background: var(--backdrop-sharp) 0 0 / var(--backdrop-size) no-repeat fixed, var(--back-surface, #131313);
+  }
+  .stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sidebar-card-gap);
+  }
+</style>

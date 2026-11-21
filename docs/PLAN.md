@@ -1,0 +1,199 @@
+# Vijver: Pond shell for Windows (analysis and plan)
+
+Source analysed: `bflycomputer/pond-interface` @ `7825829` (2026-11-20), `shell/` folder (~17k lines QML + Python).
+License: **BSD-3-Clause** (© Butterfly Interaction Inc.). Porting is allowed. Keep the copyright notice in `LICENSE`/about screen, and don't use "Butterfly" or "Pond" to brand or endorse this project.
+
+---
+
+## 1. What Pond's shell actually is
+
+A Quickshell (Qt/QML) app on niri (Wayland). `shell.qml` creates these windows **per screen**:
+
+| Window | Role |
+|---|---|
+| `Sidebar` | Left layer-shell panel, exclusive zone, expanded 156 px / collapsed 48 px card width, 10 px margin |
+| `Notifications.ToastWindow` / `CenterWindow` | Toasts + notification center, anchored to the sidebar |
+| `Calendar.Window`, `Battery.Window`, `Battery.Notification` | Popups next to the sidebar |
+| `PanelDismissWindow` | Catches outside clicks to close popups |
+| `Settings.Window` | Settings modal (appearance, display, system, information, manual) |
+| `Wallpaper.Window` | Pond draws its own wallpaper (C++ module) |
+
+**Sidebar contents** (`Sidebar.qml`), top stack → bottom stack:
+1. `Calendar.Clock`: time/date card; click → calendar popup, battery icon → battery popup
+2. `Minimap.Map` (751 lines): **workspace grid with window icons**, focus workspace/window, drag windows between workspaces, "+" opens launcher on that workspace
+3. `Media.Player`: MPRIS now-playing with marquee + controls
+4. `Notifications.SidebarCard`: count/latest, opens the center
+5. `Installs.SidebarCard`: package install progress (fed over IPC)
+6. `KeyboardFeedback` / `BrightnessFeedback`: inline OSDs (replace system OSD)
+7. `Screenshot.Preview`: last screenshot thumbnail
+8. `BottomControls`: Wi-Fi, Sound, Settings, Collapse buttons → slide-out **panels** (`Wifi.Panel`, `Audio.Panel`, `Bluetooth.Panel`)
+
+**Architecture pattern:** every integration is a `State.qml` singleton (data + actions) plus view components. External control goes through `IpcHandler` targets (`sidebar`, `settings`, `volume`, `media`, `brightness`, `installs`), invoked by niri keybinds as `qs -c pond-shell ipc call <target> <fn>`.
+
+**Theming:** `Theme.qml` holds sizing tokens and 5 color schemes (`unthemed`, `daylight`, `hazel`, `wisteria`, `north`), picked from `~/.config/pond-interface/theme.json` (file-watched). Translucent themes blur the wallpaper behind the cards.
+
+**The launcher is NOT part of the shell.** Pond uses **Vicinae** (a separate Raycast-style launcher), bound to `Mod+Space` / `Mod+V` (clipboard). The shell only calls `vicinae open/close`, and the settings app sets a `pond-<theme>` Vicinae theme. So "porting the launcher" means **building our own** in the Vicinae style, themed by the same tokens.
+
+---
+
+## 2. LeopardWM: the niri stand-in (checked on this machine, v0.3.3)
+
+- Named pipe: `\\.\pipe\leopardwm_allspark_<user>`. CLI: `lwm.exe` / `leopardwm-cli.exe`.
+- `lwm subscribe --events workspace,focused_window,layout,workspace_state` gives **NDJSON**, the equivalent of `niri msg -j event-stream`. Sample events:
+  - `workspace_changed {monitor, old_index, new_index, name}`
+  - `focused_window_changed {hwnd, title, class_name, executable}`
+  - `layout_changed {workspace_index, focused_column, columns:[{window_ids, width_px, height_weights, mode}]}`
+- `lwm query workspaces` returns a full snapshot (monitors → workspaces (names!) → windows with hwnd/floating/sticky).
+- Actions: `workspace N`, `move-to-workspace N`, `toggle-overview`, focus left/right/start/end, etc.
+- **Gaps vs niri:** no *focus-window-by-id* and no *move-window-X-to-workspace* (only "focused window"). Workaround: `SetForegroundWindow(hwnd)` (LeopardWM has `track_focus_changes = true`), then `move-to-workspace N`. Worth a feature request upstream later; drag-and-drop in the minimap depends on it.
+- Workspaces are fixed 1–9 per monitor (names from config: Main / Client / Personal). Pond's minimap shows a dynamic grid, so we show non-empty + named + active workspaces.
+
+---
+
+## 3. Integration map: Pond (Linux) → Windows
+
+| Pond feature | Linux source | Windows source | Effort | Phase |
+|---|---|---|---|---|
+| Workspaces minimap | niri event-stream + socket | LeopardWM subscribe/pipe + `lwm` actions | M | 2 |
+| Window icons in minimap | `.desktop` entries | hwnd → `WM_GETICON` / exe icon (`SHGetFileInfo`); UWP via AUMID → package logo | M | 2 |
+| Clock + calendar popup | — | pure frontend | S | 2 |
+| Media player | MPRIS | WinRT `GlobalSystemMediaTransportControlsSessionManager` (metadata, thumbnail, timeline, controls) | S–M | 2 |
+| Audio panel + volume | PipeWire / `pactl` | Core Audio: `IMMDeviceEnumerator`, `IAudioEndpointVolume` (+callbacks), per-app `IAudioSessionManager2`; default-device switch via undocumented `IPolicyConfig` (as EarTrumpet/SoundSwitch do) | M | 3 |
+| Wi-Fi panel | NetworkManager | Native WLAN API (`WlanGetAvailableNetworkList`, `WlanConnect` w/ profile XML). **Win11 24H2+: SSID scans need Location permission.** Enterprise/802.1X → deep-link `ms-settings:network-wifi` | M–L | 3 |
+| Bluetooth panel | BlueZ (`actions.py`) | WinRT `Windows.Devices.Bluetooth` + `DeviceInformation` pairing, `Windows.Devices.Radios` toggle. Connecting classic audio devices is limited → fallback to `ms-settings:bluetooth` | M–L | 3 |
+| Battery + power profiles | UPower | `GetSystemPowerStatus` / WinRT `Battery`; power mode via `PowerSetActiveOverlayScheme` (Efficiency / Balanced / Performance) | S–M | 3 |
+| Notifications (card, center, toasts) | Acts as notification **server** | WinRT `UserNotificationListener`: **read-only mirror, needs package identity** (sparse MSIX + self-signed cert) and user consent. Windows still shows its own toasts unless Focus/DND is on (verify the listener still receives them) | **L, biggest risk** | 5 |
+| Volume/brightness/keyboard OSD | Pond replaces OSD | Listen via Core Audio callbacks, WMI `WmiMonitorBrightness` (internal) / DDC-CI `dxva2` (external), input-language change. The native Windows OSD can't be cleanly suppressed | M | 5 |
+| Launcher (Vicinae) | separate app | Own launcher: Start Menu `.lnk` + `shell:AppsFolder`/`PackageManager` for Store apps, fuzzy (`nucleo`), icons, calculator; later files (Windows Search / Everything) | M–L | 4 |
+| Installs card | IPC from Pond's `pm` | winget (`Microsoft.WinGet.Client` COM or parse CLI) | M | 7 |
+| Updates badge | `pm -a` | `winget upgrade` + Windows Update Agent COM (`IUpdateSearcher`) | M | 7 |
+| Screenshot preview | Pond.Screenshot C++ | Watch `Pictures\Screenshots` + clipboard listener | S | 7 |
+| Settings window | 5 pages | Keep **Appearance** (theme, sidebar layout) + About. Everything else deep-links to `ms-settings:` | S–M | 6 |
+| Wallpaper, lockscreen, idle, logind, tray | Pond-owned | **Skip.** Windows handles these. (Hosting tray icons needs us to *be* the taskbar, so not worth it) | — | — |
+
+---
+
+## 4. Windows-specific mechanics (the non-obvious parts)
+
+1. **Reserving the left edge.** Register the sidebar as an **AppBar** (`SHAppBarMessage` `ABM_NEW`/`ABM_SETPOS`, left edge) so the monitor work area shrinks, the Windows version of the layer-shell exclusive zone. *Verify LeopardWM tiles inside the work area*; fallback: set LeopardWM `outer_gap_left` to the sidebar width. LeopardWM must also **not tile the sidebar** (tool-window style `WS_EX_TOOLWINDOW` + a window rule if needed).
+2. **Collapse animation vs. reserved width.** Pond animates card width but snaps the exclusive zone. Same here: animate in CSS, update the AppBar rect once at the end (LeopardWM re-layouts once).
+3. **Translucency.** DWM acrylic/mica applies to the whole window rectangle, but Pond's cards are separate rounded shapes with gaps. Trick: behind the reserved strip there is *always the wallpaper*, so read it (`IDesktopWallpaper`) and render it blurred **inside the webview** behind each card (crisp corners, transparent gaps, no DWM hacks). Flyout windows that float over apps use real Acrylic (`window-vibrancy`) + `DWMWA_WINDOW_CORNER_PREFERENCE`.
+4. **Window set (mirrors Pond).** Per monitor: `sidebar`. Shared: `flyout` (Wi-Fi/Audio/Bluetooth/Calendar/Battery/Notification center), `toast`, `launcher`, `settings`. Create all at startup and keep them **hidden-but-warm**: WebView2 cold start is ~200–400 ms, which is too slow for a launcher.
+5. **Click-through.** WebView2 can't do per-pixel input masks like Pond's `Region`. So: size the sidebar window to the strip; panels live in separate windows; outside-click dismissal via focus loss (`WM_ACTIVATE`) instead of `PanelDismissWindow`.
+6. **Hotkeys.** `Win+Space` is reserved by Windows (input switcher), so the launcher uses **Alt+Space** (decided, see §7), configurable. LeopardWM already uses `Ctrl+Alt+Space` for overview.
+7. **IPC like `qs ipc call`.** `vijver.exe ipc <target> <fn> [args]` forwarded through `tauri-plugin-single-instance`. Lets LeopardWM/AutoHotkey/Stream Deck drive it exactly like niri binds drive Pond.
+8. **Taskbar.** Pond has none. Decision: the Windows taskbar is set to **auto-hide** (by the user, in Windows settings), so tray icons stay reachable at the bottom edge.
+9. **Multi-monitor / DPI.** One sidebar per monitor (Pond's `Variants { model: screens }`), per-monitor DPI aware. LeopardWM identifies monitors by `\\.\DISPLAYn` / monitor id, so map those to Tauri monitors.
+
+---
+
+## 5. Stack
+
+- **Tauri 2** + **Svelte 5** (runes) + **Vite**, multi-page (one HTML entry per window type; no SvelteKit routing needed). pnpm.
+- Rust: `windows` crate (Win32 + WinRT), `tokio`, `serde`, `notify` (config/theme watch), `nucleo` (fuzzy), `toml`, `window-vibrancy`.
+- Tauri plugins: `single-instance`, `autostart`, `global-shortcut`, `log`.
+- Toolchain on this machine: Rust 1.100, Node 24, pnpm installed. Bun not installed (not needed).
+- Cost to accept: ~5 WebView2 windows ≈ 150–250 MB RAM. Native alternatives (Slint, WinUI 3) were weighed. Web tech wins for theming, user CSS and future widgets, which you said you want.
+
+### Repo layout
+
+```
+vijver/
+  src-tauri/src/
+    main.rs, lib.rs          app setup, window creation, ipc CLI
+    shell/                   appbar.rs, windows.rs, hotkeys.rs, wallpaper.rs
+    services/                one module per integration (see pattern below)
+      wm_leopard.rs  media.rs  audio.rs  wifi.rs  bluetooth.rs
+      power.rs  notifications.rs  brightness.rs  apps.rs (launcher index)
+    config.rs                vijver.toml + themes/*.json, file-watched
+  src/
+    windows/                 sidebar/, flyout/, launcher/, toast/, settings/  (entries)
+    lib/theme/               tokens.css (CSS vars), themes/*.json (ported 5 schemes)
+    lib/services/            one Svelte store per Rust service
+    lib/cards/               Clock, Minimap, Media, Notifications, Installs
+    lib/panels/              Wifi, Audio, Bluetooth, Calendar, Battery
+    lib/ui/                  Card, Toggle, Slider, IconButton… (port of shell/*.qml primitives)
+  docs/PLAN.md
+```
+
+### Service pattern (port of Pond's `State.qml` singletons)
+
+- Rust service owns state, emits `service://<name>` with a **full serde snapshot** on change, exposes Tauri commands (`audio_set_volume`, `wifi_connect`, …).
+- Svelte store per service: `invoke('<name>_get')` on mount + listen for the event. Views stay dumb.
+- All services are behind a trait, so a `mock` impl can drive the UI in a browser during design work.
+
+### Configurability (designed in now, built later)
+
+- `%APPDATA%\vijver\config.toml`: `[sidebar] cards = ["clock","workspaces","media","notifications","installs"]`, collapsed default, hotkeys, launcher options.
+- Themes = JSON token files → CSS variables (ship the 5 Pond schemes; users drop new files in `themes/`), plus optional `user.css`.
+- Cards resolve through a **registry**: `name → Svelte component`. Widgets later = new registry entries (first built-in, later external ES modules / web components loaded from a widgets folder).
+
+---
+
+## 6. Build phases
+
+**Phase 0: Spikes (de-risk first, throwaway code). DONE, see §6b.**
+- a. Tauri transparent, undecorated window registered as a left AppBar. Does LeopardWM respect the work area and leave the window alone? DPI ok?
+- b. Rust reads `lwm subscribe` (child process first, named pipe later) → model; focus-by-hwnd via `SetForegroundWindow` behaves with LeopardWM.
+- c. `UserNotificationListener` with sparse-package identity. **Go/no-go for notifications.**
+- d. Wallpaper-blur-in-webview trick looks right.
+
+**Phase 1: Skeleton. DONE (2026-11-21).** Scaffold, service pattern + mock, theme tokens (port 5 schemes + `Theme.qml` sizes), sidebar layout with Pond's collapse animation (`collapseWidth` ramp 0–0.56, `collapseHeight` 0.56–1), config watch, single-instance IPC, autostart.
+- Verified live: AppBar with pinned styles (tool-window / no-activate / topmost survive tao's `show()` via `WM_STYLECHANGING`), not tiled by LeopardWM, clicks don't steal focus; collapse via button and `vijver ipc sidebar collapse` (strip stays wide during the animation, shrinks on settle; LeopardWM re-centres); theme switch via IPC (comments in config.toml preserved); live reload of `config.toml` and `user.css` (user.css overrides tokens).
+- Themes are generated from Pond's QML by `tools/port-themes.mjs` (evaluates the `Qt.alpha/rgba/tint` bindings with QML inheritance semantics; 98 tokens each).
+- Leftovers: sidebar per monitor at startup only (no hot-plug yet); wallpaper fit modes other than Fill.
+- **Memory (release, one sidebar):** 249 MB private: `vijver.exe` 7 MB, six WebView2 processes 242 MB (dev mode: ~320–345 MB). Above the §5 estimate, which was meant for *all* windows. Extra windows share WebView2's browser/GPU processes and add a renderer each, so measure again when the flyout and launcher land (Phases 3–4). Levers if needed: `ICoreWebView2_19::MemoryUsageTargetLevel = Low` for hidden windows; WebView2 browser args (e.g. disable unused features); keep hidden windows few.
+- Release binary: 5.6 MB (`pnpm tauri build --no-bundle`).
+
+**Phase 2: Core cards.** Clock + calendar popup, workspaces minimap (LeopardWM), media player, bottom controls.
+
+**Phase 3: Panels.** Audio → Battery/power mode → Wi-Fi → Bluetooth (in rising order of difficulty).
+
+**Phase 4: Launcher.** App index + icons, fuzzy search, keyboard nav, hotkey, minimap "+" → switch workspace then open launcher, calculator.
+
+**Phase 5: Notifications + feedback.** Sidebar card, center, toasts; volume/brightness/keyboard feedback.
+
+**Phase 6: Configurability.** Card order/visibility, theme files + user CSS, Appearance settings window.
+
+**Phase 7: Extras.** winget installs/updates, screenshot preview, LeopardWM upstream requests (focus-by-hwnd, move-window-by-hwnd).
+
+---
+
+## 6b. Phase 0 results (2026-11-21): all four spikes pass
+
+Code in `spikes/` (throwaway). Machine: 2880×1800 at 150%, LeopardWM 0.3.3, Windows 26H2 build 26300.
+
+**A: AppBar sidebar: PASS, with three required tweaks.**
+- `ABM_NEW` + `ABM_SETPOS` (left edge) shrinks the work area as expected: 166 logical → 249 physical px, collapsed 58 → 87 px.
+- **LeopardWM respects the work area** and re-layouts live on change: the centred column sits exactly in the middle of the work area, before and after collapse. No `outer_gap_left` workaround needed.
+- Killing the process without `ABM_REMOVE` does **not** leak the reservation; Explorer drops it with the window.
+- Tweak 1, **tool-window style:** tao's `show()` re-applies its own extended styles, wiping `WS_EX_TOOLWINDOW` (and adding `WS_EX_APPWINDOW`), so LeopardWM tiled the sidebar as a column. Fix: set `WS_EX_TOOLWINDOW` after creation and show via `ShowWindow(SW_SHOWNOACTIVATE)` ourselves, never `window.show()`. Belt and braces for the real app: LeopardWM supports `[[window_rules]] match_executable = "vijver.exe"`, `action = "ignore"`.
+- Tweak 2, **topmost:** in a scrolling layout, neighbour columns peek in *behind* the strip, and clicking one would cover the sidebar. The sidebar must be `HWND_TOPMOST` (drop it on `ABN_FULLSCREENAPP`, which needs a window-proc subclass for the AppBar callback message).
+- Tweak 3, **no activation:** clicking the sidebar activates it and steals focus from the app. The real app needs `WS_EX_NOACTIVATE` on the sidebar. Anything needing keyboard input (Wi-Fi password, launcher) lives in separate activatable windows, which matches the planned window set.
+
+**B: LeopardWM bridge: PASS.**
+- `lwm query workspaces` snapshot + `lwm subscribe --events workspace,focused_window,layout,workspace_state` (child process, NDJSON) is enough to drive a live minimap. Window title/exe for non-focused windows come from Win32 (`GetWindowTextW`, `QueryFullProcessImageNameW`).
+- **Focus-by-hwnd works without LeopardWM support:** `SetForegroundWindow(hwnd)` from the sidebar's click handler is allowed, and LeopardWM follows (scrolls to the column and marks it focused). Cross-workspace: `lwm workspace N` first, then foreground.
+- Minimap needs real icons: initials are ambiguous (two "C" tiles). Icon extraction is Phase 2 work, as planned.
+
+**C: Notifications: PASS (go).**
+- Sparse package (`AllowExternalContent`, `userNotificationListener` capability) + exe manifest `<msix>` element, registered **unsigned** as loose files with `Add-AppxPackage -Register … -ExternalLocation` (Developer Mode). That's enough for package identity during development. A signed sparse MSIX is only needed for distribution / non-dev-mode machines.
+- Access status was **Allowed** without a prompt (system-wide "let apps access notifications" is on).
+- `GetNotificationsAsync(Toast)` reads the whole Action Center (app display name + toast text).
+- **`NotificationChanged` works for this Win32 process**: Added and Removed events arrive within milliseconds. No polling needed.
+- Still open: whether the listener keeps receiving while Do Not Disturb hides Windows' own toasts (to avoid double toasts); `RemoveNotification` (dismiss from our UI); a notification's click action **can't** be invoked through the listener, so clicking one in Vijver can only focus or launch the source app.
+- Privacy: the Action Center holds private message content, so logs must never print notification text (the spike redacts by default).
+
+**D: Wallpaper backdrop: PASS.**
+- `SPI_GETDESKWALLPAPER` → bytes → canvas: blurred copy (quarter-res) behind cards, sharp copy (device-res) across the whole strip, both with `background-attachment: fixed` at monitor size. Strip pixels match the wallpaper exactly (sampled), so the strip reads as bare desktop and hides peeking columns.
+- Still to handle in the real app: wallpaper fit modes other than Fill, slideshow/Spotlight changes (`WM_SETTINGCHANGE`/`SPI_SETDESKWALLPAPER`), per-monitor wallpapers (`IDesktopWallpaper`).
+
+**Toolchain:** VS Build Tools 2026 (VCTools + Windows SDK) installed for MSVC linking.
+
+## 7. Decisions (settled 2026-11-21)
+
+1. **Launcher hotkey: Alt+Space** (global shortcut via `tauri-plugin-global-shortcut`), overridable in `vijver.toml`. No keyboard hook.
+2. **Windows taskbar: auto-hide.** The user turns on taskbar auto-hide in Windows settings; Vijver doesn't change that system setting itself. The AppBar logic must cope with an auto-hide taskbar at the bottom: reserve only the left edge and leave the bottom alone.
+3. **Notifications: yes, spike it in Phase 0.** If `UserNotificationListener` works, Vijver ships with package identity (sparse MSIX + self-signed dev cert). That packaging step becomes part of the dev/build scripts.
+4. **Fonts:** bundle Onest + IBM Plex Mono (OFL). Titles use a **free OFL serif substitute** for "Pond Gramercy" (pick in Phase 1; candidates: Instrument Serif, Newsreader, Fraunces), exposed as a `--font-title` theme token.
+5. **Project name: Vijver** (default; not explicitly confirmed).

@@ -1,0 +1,126 @@
+//! Shell windows. Phase 1: one sidebar per monitor (Pond's `Variants { model: screens }`).
+
+pub mod appbar;
+pub mod wallpaper;
+
+use crate::{config, state};
+use serde::Serialize;
+use std::mem::size_of;
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+
+/// Pond Theme.qml: outer margin 10 + card width (156 expanded / 48 collapsed).
+pub const OUTER_MARGIN: f64 = 10.0;
+pub const CARD_EXPANDED: f64 = 156.0;
+pub const CARD_COLLAPSED: f64 = 48.0;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SidebarState {
+    pub expanded: bool,
+}
+
+pub struct Sidebar(pub Mutex<SidebarState>);
+
+pub(crate) fn monitor_rect(hwnd: HWND) -> RECT {
+    unsafe {
+        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(mon, &mut info);
+        info.rcMonitor
+    }
+}
+
+fn hwnd(window: &WebviewWindow) -> Option<HWND> {
+    window.hwnd().ok().map(|h| HWND(h.0 as *mut _))
+}
+
+fn reserved_width(expanded: bool) -> f64 {
+    OUTER_MARGIN + if expanded { CARD_EXPANDED } else { CARD_COLLAPSED }
+}
+
+fn sidebars(app: &AppHandle) -> Vec<WebviewWindow> {
+    app.webview_windows().into_iter().filter(|(l, _)| l.starts_with("sidebar-")).map(|(_, w)| w).collect()
+}
+
+pub fn init(app: &AppHandle) -> tauri::Result<()> {
+    let expanded = config::current(app).sidebar.expanded;
+    app.manage(Sidebar(Mutex::new(SidebarState { expanded })));
+    state::publish(app, "sidebar", &SidebarState { expanded });
+
+    let handle = app.clone();
+    appbar::set_notifier(move |notice| match notice {
+        appbar::Notice::WallpaperChanged => wallpaper::refresh(&handle),
+    });
+    wallpaper::refresh(app);
+
+    // TODO(phase 2+): follow monitor hot-plug.
+    for (i, monitor) in app.available_monitors()?.into_iter().enumerate() {
+        let scale = monitor.scale_factor();
+        let pos = monitor.position().to_logical::<f64>(scale);
+        let size = monitor.size().to_logical::<f64>(scale);
+        let window = WebviewWindowBuilder::new(app, format!("sidebar-{i}"), WebviewUrl::App("windows/sidebar/index.html".into()))
+            .title("Vijver sidebar")
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .resizable(false)
+            .skip_taskbar(true)
+            .focused(false)
+            .visible(false)
+            .position(pos.x, pos.y)
+            .inner_size(reserved_width(expanded), size.height)
+            .build()?;
+        if let Some(h) = hwnd(&window) {
+            appbar::attach(h, reserved_width(expanded));
+        }
+        // Styles are pinned by the AppBar subclass, so tao's show() can't undo them.
+        window.show()?;
+        log::info!("sidebar-{i} on {:?} ({}x{} @ {scale})", monitor.name(), size.width, size.height);
+    }
+    Ok(())
+}
+
+/// Expanding reserves the wide strip immediately so the cards have room to animate;
+/// collapsing keeps it until the frontend reports the animation finished
+/// (`sidebar_settled`), so LeopardWM doesn't slide windows under the moving cards.
+pub fn set_expanded(app: &AppHandle, expanded: bool) {
+    {
+        let state = app.state::<Sidebar>();
+        let mut s = state.0.lock().unwrap();
+        if s.expanded == expanded {
+            return;
+        }
+        s.expanded = expanded;
+    }
+    state::publish(app, "sidebar", &SidebarState { expanded });
+    if expanded {
+        for w in sidebars(app) {
+            if let Some(h) = hwnd(&w) {
+                appbar::set_width(h, reserved_width(true));
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn sidebar_toggle(app: AppHandle) {
+    let expanded = app.state::<Sidebar>().0.lock().unwrap().expanded;
+    set_expanded(&app, !expanded);
+}
+
+/// Called by a sidebar window when its collapse/expand animation has finished.
+#[tauri::command]
+pub fn sidebar_settled(app: AppHandle, window: WebviewWindow, expanded: bool) {
+    if app.state::<Sidebar>().0.lock().unwrap().expanded != expanded {
+        return; // toggled again mid-animation; a newer settle will follow
+    }
+    if let Some(h) = hwnd(&window) {
+        appbar::set_width(h, reserved_width(expanded));
+    }
+}
+
+pub fn shutdown() {
+    appbar::detach_all();
+}
