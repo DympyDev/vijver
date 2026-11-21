@@ -10,19 +10,10 @@ use crate::services::win;
 use crate::state;
 use serde::Serialize;
 use std::sync::Mutex;
+use super::floating::{self, hwnd};
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-};
-use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, STYLESTRUCT, WM_STYLECHANGING, WS_EX_APPWINDOW,
-    WS_EX_TOOLWINDOW,
-};
 
 const LABEL: &str = "popup";
-const SUBCLASS_ID: usize = 0x7669_6a70;
 
 #[derive(Serialize, Clone, Default, PartialEq)]
 pub struct PopupState {
@@ -60,24 +51,6 @@ fn place(window: &WebviewWindow) -> tauri::Result<()> {
     window.set_position(PhysicalPosition::new(p.x, y))
 }
 
-fn hwnd(w: &WebviewWindow) -> Option<HWND> {
-    w.hwnd().ok().map(|h| HWND(h.0 as *mut _))
-}
-
-fn pinned(ex: u32) -> u32 {
-    (ex | WS_EX_TOOLWINDOW.0) & !WS_EX_APPWINDOW.0
-}
-
-unsafe extern "system" fn subclass_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
-    unsafe {
-        if msg == WM_STYLECHANGING && wp.0 as i32 == GWL_EXSTYLE.0 {
-            let s = &mut *(lp.0 as *mut STYLESTRUCT);
-            s.styleNew = pinned(s.styleNew);
-        }
-        DefSubclassProc(h, msg, wp, lp)
-    }
-}
-
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
     app.manage(Popup(Mutex::new(PopupState::default())));
     state::publish(app, "popup", &PopupState::default());
@@ -93,20 +66,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         .focused(false)
         .inner_size(264.0, 312.0)
         .build()?;
-    if let Some(h) = hwnd(&window) {
-        unsafe {
-            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
-            SetWindowLongPtrW(h, GWL_EXSTYLE, pinned(ex) as isize);
-            let _ = SetWindowSubclass(h, Some(subclass_proc), SUBCLASS_ID, 0);
-            let round = DWMWCP_ROUND;
-            let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, 4);
-            let none: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE: the page draws its own border
-            let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &none as *const _ as _, 4);
-        }
-    }
-    if let Err(e) = window_vibrancy::apply_acrylic(&window, None) {
-        log::warn!("popup acrylic unavailable: {e}");
-    }
+    floating::prepare(&window);
     Ok(())
 }
 

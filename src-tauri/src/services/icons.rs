@@ -116,6 +116,20 @@ unsafe fn to_png(bitmap: HBITMAP) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Render icons ahead of time (e.g. every launcher app after indexing), so the first
+/// launcher open doesn't wait on a queue of 150+ shell image requests.
+pub fn warm(keys: Vec<String>) {
+    std::thread::spawn(move || {
+        for key in keys {
+            let (tx, rx) = channel();
+            if worker().lock().unwrap().send((key, tx)).is_err() {
+                return;
+            }
+            let _ = rx.recv();
+        }
+    });
+}
+
 /// PNG data URL for an icon key from the `workspaces` state, or None.
 #[tauri::command]
 pub async fn app_icon(key: String) -> Option<String> {

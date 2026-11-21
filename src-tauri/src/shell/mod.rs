@@ -1,6 +1,8 @@
 //! Shell windows. Phase 1: one sidebar per monitor (Pond's `Variants { model: screens }`).
 
 pub mod appbar;
+pub mod floating;
+pub mod launcher;
 pub mod popup;
 pub mod wallpaper;
 
@@ -81,6 +83,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         log::info!("sidebar-{i} on {:?} ({}x{} @ {scale})", monitor.name(), size.width, size.height);
     }
     popup::init(app)?;
+    launcher::init(app)?;
     Ok(())
 }
 

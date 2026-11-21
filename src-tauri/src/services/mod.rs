@@ -1,6 +1,7 @@
 //! One module per integration. Each owns its state and publishes it with
 //! `state::publish` (see state.rs); actions are Tauri commands.
 
+pub mod apps;
 pub mod audio;
 pub mod bluetooth;
 pub mod icons;

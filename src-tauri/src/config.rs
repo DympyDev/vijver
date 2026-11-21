@@ -31,6 +31,8 @@ pub struct SidebarConfig {
 #[serde(default)]
 pub struct LauncherConfig {
     pub hotkey: String,
+    /// Web search fallback; `{query}` is replaced with the URL-encoded query.
+    pub search_url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -61,7 +63,7 @@ impl Default for SidebarConfig {
 
 impl Default for LauncherConfig {
     fn default() -> Self {
-        Self { hotkey: "Alt+Space".into() }
+        Self { hotkey: "Alt+Space".into(), search_url: "https://www.google.com/search?q={query}".into() }
     }
 }
 
@@ -78,7 +80,10 @@ expanded = true
 cards = ["clock", "workspaces", "media", "notifications", "installs"]
 
 [launcher]
+# Any combination like "Ctrl+Alt+Space" or "Super+Space" (the latter only if Windows lets go of it).
 hotkey = "Alt+Space"
+# Used when nothing matches: {query} is replaced with what you typed.
+search_url = "https://www.google.com/search?q={query}"
 
 [startup]
 # Start Vijver when you sign in to Windows.
@@ -112,6 +117,9 @@ fn apply(app: &AppHandle, cfg: &Config, previous: Option<&Config>) {
     state::publish(app, "config", cfg);
     if previous.map(|p| p.theme != cfg.theme).unwrap_or(true) {
         theme::reload(app);
+    }
+    if previous.map(|p| p.launcher.hotkey != cfg.launcher.hotkey).unwrap_or(false) {
+        crate::shell::launcher::register_hotkey(app);
     }
     if previous.map(|p| p.startup != cfg.startup).unwrap_or(true) {
         let autolaunch = app.autolaunch();
@@ -150,6 +158,12 @@ pub fn set_string(app: &AppHandle, key: &str, value: &str) -> Result<(), String>
     std::fs::write(&path, doc.to_string()).map_err(|e| e.to_string())?;
     reload(app);
     Ok(())
+}
+
+/// Open config.toml in the user's default editor.
+#[tauri::command]
+pub fn open_config() -> Result<(), String> {
+    crate::services::open_uri(&paths::config_file().to_string_lossy())
 }
 
 pub fn init(app: &AppHandle) {

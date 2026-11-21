@@ -48,6 +48,7 @@ const store: Record<string, any> = {
     timeToEmpty: 14_400, timeToFull: null, profile: "balanced",
   },
   popup: { name: null, monitor: null },
+  launcher: { open: true, revision: 1 },
   audio: {
     output: {
       available: true, volume: 0.42, muted: false, defaultId: "a",
@@ -112,6 +113,17 @@ const commands: Record<string, (args: any) => any> = {
   bt_pair_confirm: () => {},
   bt_unpair: () => {},
   bt_open_settings: () => {},
+  launcher_apps: () =>
+    ["Calculator", "Claude", "File Explorer", "GitKraken Desktop", "Google Chrome", "Slack", "Spotify", "Telegram Desktop", "Terminal", "Visual Studio Code"]
+      .map((name) => ({ id: name, name, iconKey: "" })),
+  launcher_history: () => ({ Claude: { count: 12, last: Date.now() / 1000 - 600 }, "cmd:lock": { count: 3, last: Date.now() / 1000 - 86_400 } }),
+  launcher_launch: () => {},
+  launcher_record: () => {},
+  launcher_hide: () => {},
+  launcher_show: () => publish("launcher", { open: true, revision: (store.launcher?.revision ?? 0) + 1 }),
+  open_url: () => {},
+  open_config: () => {},
+  system_action: () => {},
 };
 
 export const mock = {

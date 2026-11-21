@@ -4,7 +4,7 @@ import { ServiceState } from "./state.svelte";
 export type Config = {
   theme: string;
   sidebar: { expanded: boolean; cards: string[] };
-  launcher: { hotkey: string };
+  launcher: { hotkey: string; search_url: string };
   startup: { autostart: boolean };
 };
 
@@ -100,6 +100,8 @@ export const workspaces = new ServiceState<Workspaces>("workspaces");
 export const media = new ServiceState<Media>("media");
 export const battery = new ServiceState<Battery>("battery");
 export const popup = new ServiceState<Popup>("popup");
+export type Launcher = { open: boolean; revision: number };
+export const launcher = new ServiceState<Launcher>("launcher");
 export const audio = new ServiceState<Audio>("audio");
 export const wifi = new ServiceState<Wifi>("wifi");
 export const bluetooth = new ServiceState<Bluetooth>("bluetooth");

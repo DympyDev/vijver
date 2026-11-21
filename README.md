@@ -2,13 +2,13 @@
 
 A Windows port of the [Butterfly Pond](https://github.com/bflycomputer/pond-interface) shell's sidebar, meant to run next to LeopardWM (a niri-style scrolling tiler for Windows). Tauri 2 + Svelte 5 + Rust. *Vijver* is Dutch for pond.
 
-Status: **Phase 3 (panels)**. The sidebar reserves the left edge and collapses like Pond's. It has:
+Status: **Phase 4 (launcher)**. The sidebar reserves the left edge and collapses like Pond's. It has:
 - the clock, with calendar and battery/power-mode popups
 - the LeopardWM workspaces minimap with app icons
 - the media player
 - Wi-Fi, Sound and Bluetooth panels
 
-Notifications is still a placeholder. The roadmap is in [docs/PLAN.md](docs/PLAN.md).
+**Alt+Space** opens the launcher: apps, calculator, session commands, themes and web search. Notifications is still a placeholder. The roadmap is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Develop
 
@@ -28,7 +28,8 @@ Everything lives in `%APPDATA%\vijver` and is applied as soon as you save:
 
 | File | What |
 |---|---|
-| `config.toml` | theme, sidebar cards and order, launcher hotkey, autostart (created with comments on first run) |
+| `config.toml` | theme, sidebar cards and order, launcher hotkey and web-search URL, autostart (created with comments on first run) |
+| `launcher-history.json` | launch counts used to rank the launcher (safe to delete) |
 | `themes\*.json` | extra themes: `{ "label": "Mine", "extends": "hazel", "tokens": { "accent": "#FFB86C" } }` |
 | `user.css` | CSS added to every Vijver window last, so it can override any `--token` or style |
 
@@ -43,6 +44,7 @@ vijver ipc sidebar toggle|expand|collapse
 vijver ipc panel wifi|audio|bluetooth|calendar|battery
 vijver ipc volume increase|decrease|muteOutput|muteInput
 vijver ipc media playPause|next|previous
+vijver ipc launcher toggle|show|hide
 vijver ipc theme set <id>
 vijver ipc config reload
 vijver ipc app quit

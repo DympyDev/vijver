@@ -72,8 +72,12 @@
 
   const focusWorkspace = (index: number) => call("wm_focus_workspace", { index }).catch(console.warn);
   const focusWindow = (hwnd: number) => call("wm_focus_window", { hwnd }).catch(console.warn);
-  // Phase 4: also open the launcher on that workspace (Pond's PlusButton).
-  const addOn = (index: number) => focusWorkspace(index);
+  // Pond's PlusButton: go to that workspace and open the launcher, so whatever gets
+  // launched opens there (LeopardWM places new windows on the active workspace).
+  const addOn = (index: number) =>
+    call("wm_focus_workspace", { index })
+      .then(() => call("launcher_show"))
+      .catch(console.warn);
 </script>
 
 {#if workspaces.value && !workspaces.value.available}

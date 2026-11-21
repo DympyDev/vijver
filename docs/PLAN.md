@@ -164,7 +164,13 @@ vijver/
 - Deviations: no floating close button (Pond's hangs outside the panel; an acrylic window can't have that notch, so Escape/click-away/the button close it); the Settings button opens Bluetooth until the Settings window exists (Phase 6); connecting/disconnecting a paired *classic* Bluetooth device opens Windows Settings (no public API; the known workaround toggles driver services and could disturb a real headset); enterprise Wi-Fi and "Add a network" go to Windows Settings; no page-slide animation between panel pages yet.
 - Bug fixed during testing: hiding the popup through Win32 behind tao's back made every later `show()` a no-op (focused but invisible).
 
-**Phase 4: Launcher.** App index + icons, fuzzy search, keyboard nav, hotkey, minimap "+" → switch workspace then open launcher, calculator.
+**Phase 4: Launcher. DONE (2026-11-21).** App index + icons, fuzzy search, keyboard nav, hotkey, minimap "+" → switch workspace then open launcher, calculator.
+- Rust: `apps` (indexes `shell:AppsFolder`, the Start menu's own list: Win32, Store/UWP and PWAs, ~170 apps in 0.6–1 s on an STA worker, re-indexed when opened after 30 s; launches through the same folder; history in `launcher-history.json`; system actions lock/sleep/restart/shut down/sign out). Icons pre-rendered in the background after indexing. `shell/launcher.rs`: warm hidden window, Alt+Space via tauri-plugin-global-shortcut (re-registered when `launcher.hotkey` changes), centred in the work area of the monitor you're working on, focus handed back on dismiss (not after launching). `shell/floating.rs` now holds the shared popup/launcher window setup.
+- Frontend: fzf-style scorer (prefix, word prefix, initials incl. camel humps, substring, subsequence) + frecency; sections Recent / Applications / Commands, or Calculator / Results / Web while typing; calculator (operators, functions, Dutch decimal comma, result in your locale, Enter copies); commands (session actions with a second-Enter confirm for restart/shut down/sign out, theme switching, toggle sidebar, open config, Windows Settings); web search fallback (`launcher.search_url`).
+- IPC: `vijver ipc launcher toggle|show|hide`.
+- Verified live: Alt+Space opens focused; calculator `12*3,5` = 42; fuzzy `term` → Terminal first; Enter on "Rekenmachine" launched Calculator in front and recorded history; Escape returns focus to the previous app; minimap "+" on the spare row switched to workspace 4 and opened the launcher.
+- Not done (Vicinae has these): file search, clipboard history (Windows has Win+V), extensions, an action panel (⌘K) per item.
+- Memory (dev): sidebar + popup + launcher 441 MB private, about +95 MB for the launcher's renderer. Measure a release build and trim in Phase 6 (e.g. `MemoryUsageTargetLevel = Low` for hidden windows).
 
 **Phase 5: Notifications + feedback.** Sidebar card, center, toasts; volume/brightness/keyboard feedback.
 

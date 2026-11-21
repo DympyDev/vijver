@@ -4,6 +4,7 @@
 //!   vijver ipc panel wifi|audio|bluetooth|calendar|battery   (toggle, on the first sidebar)
 //!   vijver ipc volume increase|decrease|muteOutput|muteInput
 //!   vijver ipc media playPause|next|previous
+//!   vijver ipc launcher toggle|show|hide
 //!   vijver ipc theme set <id>
 //!   vijver ipc config reload
 //!   vijver ipc app quit
@@ -42,6 +43,9 @@ pub fn dispatch(app: &AppHandle, args: &[String]) {
         ["media", "playPause"] => media::media_play_pause(),
         ["media", "next"] => media::media_next(),
         ["media", "previous"] => media::media_previous(),
+        ["launcher", "toggle"] => Ok(shell::launcher::toggle(app)),
+        ["launcher", "show"] => Ok(shell::launcher::show(app)),
+        ["launcher", "hide"] => Ok(shell::launcher::hide(app, true)),
         ["theme", "set", id] => theme::theme_set(app.clone(), id.to_string()),
         ["config", "reload"] => Ok(config::reload(app)),
         ["app", "quit"] => Ok(app.exit(0)),

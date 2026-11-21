@@ -28,6 +28,11 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| shell::launcher::on_shortcut(app, event.state))
+                .build(),
+        )
         .manage(state::Store::default())
         .invoke_handler(tauri::generate_handler![
             state::state_get,
@@ -62,6 +67,15 @@ pub fn run() {
             services::bluetooth::bt_pair_confirm,
             services::bluetooth::bt_unpair,
             services::bluetooth::bt_open_settings,
+            services::apps::launcher_apps,
+            services::apps::launcher_history,
+            services::apps::launcher_launch,
+            services::apps::launcher_record,
+            services::apps::open_url,
+            services::apps::system_action,
+            shell::launcher::launcher_hide,
+            shell::launcher::launcher_show,
+            config::open_config,
         ])
         .setup(move |app| {
             if ipc_call.is_some() {
@@ -76,6 +90,7 @@ pub fn run() {
             services::audio::init(handle);
             services::wifi::init(handle);
             services::bluetooth::init(handle);
+            services::apps::init();
             shell::init(handle)?;
             log::info!("vijver started; config in {}", paths::config_dir().display());
             Ok(())
