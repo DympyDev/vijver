@@ -4,6 +4,8 @@
 //!   vijver ipc panel wifi|audio|bluetooth|calendar|battery|notifications   (toggle, on the focused monitor)
 //!   vijver ipc notifications clear
 //!   vijver ipc settings toggle|open [appearance|system|information]   (on the focused monitor)
+//!   vijver ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
+//!   vijver ipc updates check|start
 //!   vijver ipc volume increase|decrease|muteOutput|muteInput
 //!   vijver ipc media playPause|next|previous
 //!   vijver ipc launcher toggle|show|hide
@@ -43,6 +45,16 @@ pub fn dispatch(app: &AppHandle, args: &[String]) {
         ["volume", "muteOutput"] => audio::toggle_mute("output"),
         ["volume", "muteInput"] => audio::toggle_mute("input"),
         ["notifications", "clear"] => notifications::notifications_clear(),
+        ["installs", "update", id, name, status, percent, message @ ..] => match percent.parse::<i32>() {
+            Ok(p) => crate::services::installs::set_job(app, id, name, status, p, &message.join(" ")),
+            Err(_) => Err("percent must be a number".into()),
+        },
+        ["updates", "check"] => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(crate::services::installs::updates_check(app));
+            Ok(())
+        }
+        ["updates", "start"] => crate::services::installs::updates_start(app.clone()),
         ["settings", "toggle"] => match shell::focused_sidebar(app) {
             Some((sidebar, _)) => Ok(shell::settings::spawn_open(app, sidebar, None)),
             None => Err("no sidebar".into()),

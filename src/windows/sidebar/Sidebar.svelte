@@ -14,6 +14,7 @@
   import Card from "$lib/ui/Card.svelte";
   import BrightnessIndicator from "$lib/feedback/BrightnessIndicator.svelte";
   import KeyboardLayouts from "$lib/feedback/KeyboardLayouts.svelte";
+  import ScreenshotPreview from "$lib/sidebar/ScreenshotPreview.svelte";
   import wifiIcon from "../../assets/pond/wifi.svg";
   import noInternetIcon from "../../assets/pond/wifi/no-internet.svg";
   import disconnectedIcon from "../../assets/pond/wifi/disconnected.svg";
@@ -85,6 +86,7 @@
     {/if}
   </div>
   <div class="stack">
+    <ScreenshotPreview progress={progress.current} />
     {#if inlineFeedback === "brightness"}
       <Card width={156} height={36} radius={16}>
         <BrightnessIndicator value={brightness.value?.value ?? 0} />

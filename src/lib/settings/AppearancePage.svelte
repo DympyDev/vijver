@@ -37,7 +37,7 @@
   const toggle = (name: string) => (expanded = expanded === name ? "" : name);
 
   // Sidebar cards: the configured ones in order, then the known ones that are off.
-  const known: Record<string, string> = { clock: "Clock", workspaces: "Workspaces", media: "Media", notifications: "Notifications" };
+  const known: Record<string, string> = { clock: "Clock", workspaces: "Workspaces", media: "Media", notifications: "Notifications", installs: "Installs" };
   const cards = $derived(config.value?.sidebar.cards ?? []);
   const rows = $derived([
     ...cards.filter((c) => c in known).map((c) => ({ id: c, on: true })),

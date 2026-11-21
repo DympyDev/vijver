@@ -5,6 +5,7 @@ import ClockCard from "./ClockCard.svelte";
 import MediaCard from "./MediaCard.svelte";
 import MinimapCard from "./MinimapCard.svelte";
 import NotificationsCard from "./NotificationsCard.svelte";
+import InstallsCard from "./InstallsCard.svelte";
 
 export type CardEntry = { component: Component<any>; props?: Record<string, unknown> };
 
@@ -14,6 +15,6 @@ export const registry: Record<string, CardEntry | null> = {
   // Hidden while nothing has played for 10 minutes (Pond).
   media: { component: MediaCard },
   notifications: { component: NotificationsCard },
-  // Pond hides this while no installs run; it lands in Phase 7.
-  installs: null,
+  // Hidden while nothing installs (Pond).
+  installs: { component: InstallsCard },
 };

@@ -191,7 +191,13 @@ vijver/
 - Verified live: overlay, blur and stagger; Appearance page; moving a sidebar card (config.toml updated, comments kept, sidebar reflowed; put back); brightness slider (set 70%, restored 80%); Information values; System page toggles write config; Escape back/close; focus returns.
 - Not verified by me: the session buttons (lock/sleep/restart/power off: left for the user), the Windows Settings links from the new pages (same `open_settings` as Phase 3), editing the hotkey/search URL from the System page.
 
-**Phase 7: Extras.** winget installs/updates, screenshot preview, LeopardWM upstream requests (focus-by-hwnd, move-window-by-hwnd).
+**Phase 7: Extras. DONE (2026-11-22).** winget installs/updates, screenshot preview, LeopardWM upstream requests (focus-by-hwnd, move-window-by-hwnd).
+- Installs card (Pond installs/SidebarCard.qml): one row per job with a progress ring, check or "!"; finished rows dismiss on hover and leave by themselves after 30 s; an installed app opens from its name (matched to the Start menu by name). Fed by Vijver's winget upgrades and by `vijver ipc installs update <id> <name> <status> <percent> [message]` (Pond's IPC shape), so scripts can report their own installs.
+- Updates (Pond updates/Badge.qml) at the bottom of the settings overlay: `winget upgrade` parsed by the header's column positions (localised headers, CRLF lines, spinner redraws), checked a minute after start and every 12 h (`vijver ipc updates check|start`); "N updates available" upgrades each package in turn with `winget upgrade --id … --exact --silent`, one Installs row each with download progress; then "Update complete" or, when Windows Update's RebootRequired key exists, "Restart recommended" (click restarts, like Pond).
+- Screenshot preview (Pond screenshot/Preview.qml) above the bottom controls on the focused monitor for 30 s: watches the Screenshots known folder (Snipping Tool / Win+PrtScn auto-save), thumbnail from the shell's thumbnailer, "Copy'd" tag (Snipping Tool already copied it), hover dismiss and copy (PNG + DIB on the clipboard); clicking the image opens it. Pond's drag-out isn't ported.
+- LeopardWM requests drafted in [leopardwm-requests.md](leopardwm-requests.md) (focus-window by HWND, move-window-to-workspace by HWND, stable ids, workspace reordering). Not filed.
+- Verified live: IPC jobs (icon, progress ring, unknown ring, check, "!", hover dismiss); the badge found the same 16 upgrades `winget upgrade` lists; a test image in the Screenshots folder showed the preview with "Copy'd", hover buttons, and dismiss (test file deleted afterwards). A bug found this way: winget's CRLF line ends made every line look empty to the parser (unit tests now cover it).
+- Not verified: actually running the upgrades (changes your installed apps; left to you), screenshot copy (would overwrite your clipboard), "Restart recommended".
 
 ---
 

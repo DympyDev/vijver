@@ -2,14 +2,15 @@
 
 A Windows port of the [Butterfly Pond](https://github.com/bflycomputer/pond-interface) shell's sidebar, meant to run next to LeopardWM (a niri-style scrolling tiler for Windows). Tauri 2 + Svelte 5 + Rust. *Vijver* is Dutch for pond.
 
-Status: **Phase 6 (settings)**. The sidebar reserves the left edge and collapses like Pond's. It has:
+Status: **Phase 7 (all planned phases done)**. The sidebar reserves the left edge and collapses like Pond's. It has:
 - the clock, with calendar and battery/power-mode popups
 - the LeopardWM workspaces minimap with app icons
 - the media player
 - notifications (count, latest senders, inline preview, a notification center and toasts)
+- installs progress (winget upgrades, or anything reporting over IPC) and a screenshot preview
 - Wi-Fi, Sound and Bluetooth panels
 
-**Alt+Space** opens the launcher: apps, calculator, session commands, themes and web search. Volume, brightness and keyboard-layout changes flash Pond-style indicators. The sidebar's Settings button opens Pond's settings overlay: themes, sidebar cards, brightness, Vijver's options, system information and the session buttons. The roadmap is in [docs/PLAN.md](docs/PLAN.md).
+**Alt+Space** opens the launcher: apps, calculator, session commands, themes and web search. Volume, brightness and keyboard-layout changes flash Pond-style indicators. The sidebar's Settings button opens Pond's settings overlay: themes, sidebar cards, brightness, Vijver's options, system information and the session buttons. The roadmap and phase notes are in [docs/PLAN.md](docs/PLAN.md); requests for LeopardWM are drafted in [docs/leopardwm-requests.md](docs/leopardwm-requests.md).
 
 ## Develop
 
@@ -55,6 +56,8 @@ vijver ipc sidebar toggle|expand|collapse
 vijver ipc panel wifi|audio|bluetooth|calendar|battery|notifications
 vijver ipc notifications clear
 vijver ipc settings toggle|open [appearance|system|information]
+vijver ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
+vijver ipc updates check|start
 vijver ipc volume increase|decrease|muteOutput|muteInput
 vijver ipc media playPause|next|previous
 vijver ipc launcher toggle|show|hide

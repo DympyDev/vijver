@@ -127,3 +127,12 @@ export const keyboard = new ServiceState<Keyboard>("keyboard");
 
 export type Settings = { open: boolean; page: string; monitor: string | null; revision: number };
 export const settings = new ServiceState<Settings>("settings");
+
+export type InstallJob = { id: string; name: string; status: "installing" | "installed" | "failed"; progress: number; message: string; iconKey: string | null };
+export type Installs = {
+  jobs: InstallJob[];
+  updates: { status: "" | "available" | "updating" | "complete" | "restart"; packages: { id: string; name: string; version: string; available: string }[] };
+};
+export const installs = new ServiceState<Installs>("installs");
+export type Screenshot = { path: string | null; monitor: string | null; revision: number; copied: boolean };
+export const screenshot = new ServiceState<Screenshot>("screenshot");

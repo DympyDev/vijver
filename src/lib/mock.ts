@@ -83,6 +83,14 @@ const store: Record<string, any> = {
   feedback: { kind: null, monitor: "MOCK", inline: true, revision: 0 },
   settings: { open: true, page: "", monitor: "MOCK", revision: 1 },
   brightness: { available: true, value: 0.8 },
+  installs: {
+    jobs: [
+      { id: "a", name: "Visual Studio Code", status: "installing", progress: 0.42, message: "", iconKey: null },
+      { id: "b", name: "Node.js", status: "installed", progress: -1, message: "", iconKey: null },
+    ],
+    updates: { status: "available", packages: [{ id: "OpenJS.NodeJS.24", name: "Node.js", version: "24.15.0", available: "24.22.3" }] },
+  },
+  screenshot: { path: null, monitor: "MOCK", revision: 0, copied: false },
   keyboard: { layouts: ["English (United States)", "Dutch (Netherlands)"], index: 0 },
 };
 
@@ -142,6 +150,14 @@ const commands: Record<string, (args: any) => any> = {
   notifications_clear: () => publish("notifications", { ...store.notifications, items: [], transient: null }),
   notifications_activate: ({ id }) => commands.notifications_dismiss({ id }),
   toast_resize: () => {},
+  installs_dismiss: ({ id }) => publish("installs", { ...store.installs, jobs: store.installs.jobs.filter((j: any) => j.id !== id) }),
+  installs_launch: () => {},
+  updates_check: () => {},
+  updates_start: () => publish("installs", { ...store.installs, updates: { ...store.installs.updates, status: "updating" } }),
+  updates_acknowledge: () => {},
+  screenshot_dismiss: () => publish("screenshot", { ...store.screenshot, path: null }),
+  screenshot_copy: () => {},
+  screenshot_open: () => {},
   settings_toggle: () => publish("settings", { ...store.settings, open: !store.settings.open, page: "", revision: store.settings.revision + 1 }),
   settings_close: () => publish("settings", { ...store.settings, open: false, revision: store.settings.revision + 1 }),
   settings_session: () => commands.settings_close({}),

@@ -83,6 +83,14 @@ pub fn run() {
             services::brightness::brightness_set,
             services::sysinfo::system_info,
             config::config_set,
+            services::installs::installs_dismiss,
+            services::installs::installs_launch,
+            services::installs::updates_check,
+            services::installs::updates_start,
+            services::installs::updates_acknowledge,
+            services::screenshots::screenshot_dismiss,
+            services::screenshots::screenshot_copy,
+            services::screenshots::screenshot_open,
             services::notifications::notifications_dismiss,
             services::notifications::notifications_clear,
             services::notifications::notifications_activate,
@@ -107,6 +115,8 @@ pub fn run() {
             services::notifications::init(handle);
             services::brightness::init(handle);
             services::keyboard::init(handle);
+            services::installs::init(handle);
+            services::screenshots::init(handle);
             log::info!("vijver started; config in {}", paths::config_dir().display());
             Ok(())
         })

@@ -17,7 +17,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    SIIGBF_THUMBNAILONLY,
 };
 
 const SIZE_PX: i32 = 48;
@@ -34,7 +35,12 @@ fn worker() -> &'static Mutex<Sender<(String, Reply)>> {
             }
             let mut cache: HashMap<String, Option<String>> = HashMap::new();
             for (key, reply) in rx {
-                let value = cache.entry(key.clone()).or_insert_with(|| load(&key)).clone();
+                // Screenshot thumbnails are one-offs; don't keep them around.
+                let value = if key.starts_with("thumb:") {
+                    load(&key)
+                } else {
+                    cache.entry(key.clone()).or_insert_with(|| load(&key)).clone()
+                };
                 let _ = reply.send(value);
             }
         });
@@ -43,12 +49,16 @@ fn worker() -> &'static Mutex<Sender<(String, Reply)>> {
 }
 
 fn load(key: &str) -> Option<String> {
-    let path = if let Some(aumid) = key.strip_prefix("aumid:") {
-        format!("shell:AppsFolder\\{aumid}")
+    let icon = SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK;
+    // "thumb:<file>": the shell's own thumbnail (screenshot previews), 312 px.
+    let (path, size, flags) = if let Some(aumid) = key.strip_prefix("aumid:") {
+        (format!("shell:AppsFolder\\{aumid}"), SIZE_PX, icon)
+    } else if let Some(file) = key.strip_prefix("thumb:") {
+        (file.to_string(), 312, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)
     } else {
-        key.strip_prefix("exe:")?.to_string()
+        (key.strip_prefix("exe:")?.to_string(), SIZE_PX, icon)
     };
-    match render(&path) {
+    match render(&path, size, flags) {
         Ok(png) => Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))),
         Err(e) => {
             log::debug!("icon {key}: {e}");
@@ -57,12 +67,12 @@ fn load(key: &str) -> Option<String> {
     }
 }
 
-fn render(path: &str) -> Result<Vec<u8>, String> {
+fn render(path: &str, size: i32, flags: SIIGBF) -> Result<Vec<u8>, String> {
     unsafe {
         let factory: IShellItemImageFactory =
             SHCreateItemFromParsingName(&HSTRING::from(path), None).map_err(|e| e.to_string())?;
         let bitmap = factory
-            .GetImage(SIZE { cx: SIZE_PX, cy: SIZE_PX }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+            .GetImage(SIZE { cx: size, cy: size }, flags)
             .map_err(|e| e.to_string())?;
         let result = to_png(bitmap);
         let _ = DeleteObject(HGDIOBJ(bitmap.0));

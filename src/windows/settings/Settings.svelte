@@ -13,6 +13,7 @@
   import AppearancePage from "$lib/settings/AppearancePage.svelte";
   import SystemPage from "$lib/settings/SystemPage.svelte";
   import InformationPage from "$lib/settings/InformationPage.svelte";
+  import UpdatesBadge from "$lib/settings/UpdatesBadge.svelte";
   import appearanceIcon from "../../assets/pond/settings/appearance.svg";
   import bluetoothIcon from "../../assets/pond/settings/bluetooth.svg";
   import systemIcon from "../../assets/pond/settings/system.svg";
@@ -164,6 +165,9 @@
     <div class="profiles" class:shown={open}>
       <ProfileSelector />
     </div>
+    <div class="updates" class:shown={open}>
+      <UpdatesBadge />
+    </div>
   {/if}
 </div>
 
@@ -218,6 +222,17 @@
     transition: opacity 180ms cubic-bezier(0.33, 1, 0.68, 1);
   }
   .profiles.shown {
+    opacity: 1;
+  }
+  .updates {
+    position: absolute;
+    left: 50%;
+    bottom: 15px;
+    translate: -50% 0;
+    opacity: 0;
+    transition: opacity 180ms cubic-bezier(0.33, 1, 0.68, 1);
+  }
+  .updates.shown {
     opacity: 1;
   }
 </style>
