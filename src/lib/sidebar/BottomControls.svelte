@@ -4,8 +4,10 @@
 <script lang="ts">
   import Card from "$lib/ui/Card.svelte";
   import Icon from "$lib/ui/Icon.svelte";
+  import Slider from "$lib/ui/Slider.svelte";
   import { theme } from "$lib/services";
   import { clamp01, collapseHeight, collapseWidth, lerp } from "$lib/motion";
+  import { Tween } from "svelte/motion";
   import wifiIcon from "../../assets/pond/wifi.svg";
   import soundIcon from "../../assets/pond/sound.svg";
   import settingsIcon from "../../assets/pond/settings.svg";
@@ -19,6 +21,9 @@
     onSound,
     onSettings,
     onCollapse,
+    volume,
+    volumeFeedback = false,
+    onVolume,
   }: {
     progress: number;
     /** Connection-state glyph for the first button (Pond: wifi/State.qml statusIcon). */
@@ -28,12 +33,42 @@
     onSound?: () => void;
     onSettings?: () => void;
     onCollapse?: () => void;
+    /** Output volume for the compact slider (Pond reveals it over the row). */
+    volume?: { value: number; muted: boolean };
+    /** Volume just changed from outside (keys, other apps): reveal the slider briefly. */
+    volumeFeedback?: boolean;
+    onVolume?: (v: number) => void;
   } = $props();
+
+  let hovered = $state(-1);
+  let sliderHovered = $state(false);
+
+  // Pond soundSliderRequested: hovering Sound (or the revealed slider), or keyboard
+  // volume feedback, while expanded and no panel of this row is open.
+  const soundRequested = $derived(
+    !!volume && !selected.sound && !selected.wifi && progress <= 0.001 && (hovered === 1 || sliderHovered || volumeFeedback),
+  );
+  // Content fades at once; the taller shell is held 76 ms before shrinking (Pond's
+  // staged exit, so moving between Sound and the slider doesn't bounce).
+  let heightRetained = $state(false);
+  let exitTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    if (soundRequested) {
+      clearTimeout(exitTimer);
+      heightRetained = true;
+    } else {
+      exitTimer = setTimeout(() => (heightRetained = false), 76);
+    }
+  });
+  const reveal = new Tween(48, { duration: 120, easing: (t) => 1 - (1 - t) ** 3 });
+  $effect(() => {
+    reveal.target = heightRetained ? 80 : 48;
+  });
 
   const wp = $derived(collapseWidth(progress));
   const hp = $derived(collapseHeight(progress));
   const width = $derived(lerp(156, 48, wp));
-  const height = $derived(lerp(48, 168, hp));
+  const height = $derived(lerp(reveal.current, 168, hp));
   const collapsed = $derived(progress >= 0.56);
   const translucent = $derived(theme.value?.translucent ?? true);
 
@@ -44,8 +79,6 @@
     { name: "Bluetooth (Settings comes later)", icon: settingsIcon, w: 13.6667, h: 11.9167 },
     { name: "Collapse", icon: "", w: 10.1572, h: 12.3327 },
   ]);
-
-  let hovered = $state(-1);
 
   // Indices 0-3: the horizontal row. 4-6: the vertical column (slots 0-2); the collapse
   // button (3) is shared and slides from the row's end to the column's foot.
@@ -77,10 +110,22 @@
 </script>
 
 <Card {width} {height} radius={translucent ? lerp(12, 16, hp) : 16} clip={false}>
+  {#if volume}
+    <div
+      class="compact-slider"
+      role="group"
+      style:opacity={soundRequested ? 1 : 0}
+      style:pointer-events={soundRequested ? "auto" : "none"}
+      onpointerenter={() => (sliderHovered = true)}
+      onpointerleave={() => (sliderHovered = false)}
+    >
+      <Slider value={volume.value} muted={volume.muted} width={132} trackColor="var(--sidebar-slider-track)" oninput={onVolume} />
+    </div>
+  {/if}
   {#each buttons as b (b.index)}
     {#if b.opacity > 0.001}
       {@const on = isSelected(b.slot)}
-      {@const glyph = hovered === b.index || on || translucent ? 1 : 0.6}
+      {@const glyph = hovered === b.index || on || (b.slot === 1 && volumeFeedback) || (translucent && !soundRequested) ? 1 : 0.6}
       <button
         class="btn"
         class:selected={on}
@@ -110,6 +155,13 @@
 </Card>
 
 <style>
+  .compact-slider {
+    position: absolute;
+    left: 12px;
+    top: 4px;
+    z-index: 2;
+    transition: opacity var(--hover-duration) var(--hover-easing);
+  }
   .btn {
     position: absolute;
     height: 40px;

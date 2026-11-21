@@ -15,6 +15,8 @@ pub struct Config {
     pub theme: String,
     pub sidebar: SidebarConfig,
     pub launcher: LauncherConfig,
+    pub notifications: NotificationsConfig,
+    pub feedback: FeedbackConfig,
     pub startup: StartupConfig,
 }
 
@@ -35,6 +37,33 @@ pub struct LauncherConfig {
     pub search_url: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationsConfig {
+    /// Show new notifications in Vijver (inline in the expanded sidebar, as a toast
+    /// beside the collapsed one). Windows still shows its own banners unless they're off.
+    pub toasts: bool,
+}
+
+impl Default for NotificationsConfig {
+    fn default() -> Self {
+        Self { toasts: true }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FeedbackConfig {
+    /// Volume, brightness and keyboard-layout indicators (Pond's OSDs).
+    pub enabled: bool,
+}
+
+impl Default for FeedbackConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct StartupConfig {
@@ -47,6 +76,8 @@ impl Default for Config {
             theme: "daylight".into(),
             sidebar: SidebarConfig::default(),
             launcher: LauncherConfig::default(),
+            notifications: NotificationsConfig::default(),
+            feedback: FeedbackConfig::default(),
             startup: StartupConfig::default(),
         }
     }
@@ -84,6 +115,16 @@ cards = ["clock", "workspaces", "media", "notifications", "installs"]
 hotkey = "Alt+Space"
 # Used when nothing matches: {query} is replaced with what you typed.
 search_url = "https://www.google.com/search?q={query}"
+
+[notifications]
+# Show new notifications in Vijver: inline in the expanded sidebar, as a toast beside the
+# collapsed one. Windows keeps showing its own banners too; turn those off in Windows
+# Settings > System > Notifications (or use Do Not Disturb) if you only want Vijver's.
+toasts = true
+
+[feedback]
+# Volume, brightness and keyboard-layout indicators next to the sidebar.
+enabled = true
 
 [startup]
 # Start Vijver when you sign in to Windows.

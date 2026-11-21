@@ -10,7 +10,10 @@
   import { registry } from "$lib/cards/registry";
   import BottomControls from "$lib/sidebar/BottomControls.svelte";
   import { provideSidebar } from "$lib/sidebar/context.svelte";
-  import { popup, wifi } from "$lib/services";
+  import { audio, brightness, feedback, keyboard, popup, wifi } from "$lib/services";
+  import Card from "$lib/ui/Card.svelte";
+  import BrightnessIndicator from "$lib/feedback/BrightnessIndicator.svelte";
+  import KeyboardLayouts from "$lib/feedback/KeyboardLayouts.svelte";
   import wifiIcon from "../../assets/pond/wifi.svg";
   import noInternetIcon from "../../assets/pond/wifi/no-internet.svg";
   import disconnectedIcon from "../../assets/pond/wifi/disconnected.svg";
@@ -55,6 +58,14 @@
       .filter((c): c is { name: string; entry: NonNullable<typeof c.entry> } => !!c.entry),
   );
   const bd = $derived(backdrop.value);
+
+  // Feedback drawn inside this (expanded) sidebar; otherwise the osd window shows it.
+  const inlineFeedback = $derived.by(() => {
+    const f = feedback.value;
+    return f?.inline && f.monitor === ctx.label && progress.current < 0.56 ? f.kind : null;
+  });
+  const out = $derived(audio.value?.output);
+  const setVolume = (volume: number) => call("audio_set_volume", { kind: "output", volume }).catch(console.warn);
 </script>
 
 <main
@@ -67,8 +78,18 @@
     {#each cards as { name, entry } (name)}
       <entry.component progress={progress.current} {...entry.props} />
     {/each}
+    {#if inlineFeedback === "keyboard" && keyboard.value}
+      <Card width={156} height={20 + 28 * keyboard.value.layouts.length} radius={12}>
+        <KeyboardLayouts layouts={keyboard.value.layouts} index={keyboard.value.index} />
+      </Card>
+    {/if}
   </div>
   <div class="stack">
+    {#if inlineFeedback === "brightness"}
+      <Card width={156} height={36} radius={16}>
+        <BrightnessIndicator value={brightness.value?.value ?? 0} />
+      </Card>
+    {/if}
     <BottomControls
       progress={progress.current}
       {networkIcon}
@@ -77,6 +98,9 @@
       onSound={() => toggle("audio")}
       onSettings={() => toggle("bluetooth")}
       onCollapse={() => call("sidebar_toggle")}
+      volume={out?.available ? { value: out.volume, muted: out.muted } : undefined}
+      volumeFeedback={inlineFeedback === "volume"}
+      onVolume={setVolume}
     />
   </div>
 </main>

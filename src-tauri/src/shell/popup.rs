@@ -30,8 +30,10 @@ struct Placement {
     top: i32,
     bottom: i32,
     from_bottom: bool,
+    /// Centre the popup on this y (physical px), kept between top and bottom.
+    center: Option<i32>,
 }
-static PLACEMENT: Mutex<Placement> = Mutex::new(Placement { x: 0, top: 0, bottom: 0, from_bottom: false });
+static PLACEMENT: Mutex<Placement> = Mutex::new(Placement { x: 0, top: 0, bottom: 0, from_bottom: false, center: None });
 /// The window that had focus before the popup opened; it gets focus back on close
 /// (otherwise Windows may activate the topmost sidebar instead).
 static PREVIOUS: Mutex<isize> = Mutex::new(0);
@@ -47,7 +49,12 @@ fn anchored_bottom(name: &str) -> bool {
 fn place(window: &WebviewWindow) -> tauri::Result<()> {
     let p = *PLACEMENT.lock().unwrap();
     let size = window.outer_size()?;
-    let y = if p.from_bottom { p.bottom - size.height as i32 } else { p.top };
+    let h = size.height as i32;
+    let y = match p.center {
+        Some(c) => (c - h / 2).min(p.bottom - h).max(p.top),
+        None if p.from_bottom => p.bottom - h,
+        None => p.top,
+    };
     window.set_position(PhysicalPosition::new(p.x, y))
 }
 
@@ -66,7 +73,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         .focused(false)
         .inner_size(264.0, 312.0)
         .build()?;
-    floating::prepare(&window);
+    floating::prepare(&window, true);
     Ok(())
 }
 
@@ -77,6 +84,10 @@ fn popup(app: &AppHandle) -> Option<WebviewWindow> {
 fn set_state(app: &AppHandle, next: PopupState) {
     *app.state::<Popup>().0.lock().unwrap() = next.clone();
     state::publish(app, "popup", &next);
+}
+
+pub fn is_open(app: &AppHandle, name: &str) -> bool {
+    app.state::<Popup>().0.lock().unwrap().name.as_deref() == Some(name)
 }
 
 pub fn close(app: &AppHandle) {
@@ -94,9 +105,10 @@ pub fn close(app: &AppHandle) {
         }
     }
     set_state(app, PopupState::default());
+    super::toast::sync(app);
 }
 
-fn open(app: &AppHandle, name: &str, sidebar: &WebviewWindow) -> tauri::Result<()> {
+fn open(app: &AppHandle, name: &str, sidebar: &WebviewWindow, anchor: Option<f64>) -> tauri::Result<()> {
     let Some(window) = popup(app) else { return Ok(()) };
     let Some(sidebar_hwnd) = hwnd(sidebar) else { return Ok(()) };
     let expanded = app.state::<super::Sidebar>().0.lock().unwrap().expanded;
@@ -110,6 +122,7 @@ fn open(app: &AppHandle, name: &str, sidebar: &WebviewWindow) -> tauri::Result<(
         top: monitor.top + margin,
         bottom: monitor.bottom - margin,
         from_bottom: anchored_bottom(name),
+        center: anchor.map(|y| monitor.top + (y * scale).round() as i32),
     };
     if let Some((_, w, h)) = SIZES.lock().unwrap().iter().find(|(n, _, _)| n == name) {
         window.set_size(LogicalSize::new(*w, *h))?;
@@ -121,6 +134,10 @@ fn open(app: &AppHandle, name: &str, sidebar: &WebviewWindow) -> tauri::Result<(
         *PREVIOUS.lock().unwrap() = fg;
     }
     set_state(app, PopupState { name: Some(name.into()), monitor: Some(sidebar.label().into()) });
+    if name == "notifications" {
+        crate::services::notifications::clear_transient(app);
+    }
+    super::toast::sync(app);
     place(&window)?;
     window.show()?;
     if let Some(h) = hwnd(&window) {
@@ -129,19 +146,19 @@ fn open(app: &AppHandle, name: &str, sidebar: &WebviewWindow) -> tauri::Result<(
     Ok(())
 }
 
-pub fn toggle(app: &AppHandle, sidebar: &WebviewWindow, name: &str) -> Result<(), String> {
+pub fn toggle(app: &AppHandle, sidebar: &WebviewWindow, name: &str, anchor: Option<f64>) -> Result<(), String> {
     let current = app.state::<Popup>().0.lock().unwrap().clone();
     if current.name.as_deref() == Some(name) && current.monitor.as_deref() == Some(sidebar.label()) {
         close(app);
         return Ok(());
     }
-    open(app, name, sidebar).map_err(|e| e.to_string())
+    open(app, name, sidebar, anchor).map_err(|e| e.to_string())
 }
 
 /// Open `name` beside the calling sidebar, or close it if it's already open there.
 #[tauri::command]
-pub fn popup_toggle(app: AppHandle, window: WebviewWindow, name: String) -> Result<(), String> {
-    toggle(&app, &window, &name)
+pub fn popup_toggle(app: AppHandle, window: WebviewWindow, name: String, anchor: Option<f64>) -> Result<(), String> {
+    toggle(&app, &window, &name, anchor)
 }
 
 #[tauri::command]

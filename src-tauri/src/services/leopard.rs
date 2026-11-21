@@ -345,6 +345,28 @@ fn run_stream(app: &AppHandle) {
     log::warn!("LeopardWM event stream ended");
 }
 
+/// A managed window of the app with this AppUserModelID (or, for shortcut-based Win32
+/// apps, this executable), preferring one that was focused last on its workspace.
+pub fn find_app_window(aumid: &str, exe: Option<&str>) -> Option<isize> {
+    let m = model().lock().unwrap();
+    let aumid_key = format!("aumid:{aumid}").to_lowercase();
+    let exe = exe.map(str::to_lowercase);
+    let hits: Vec<isize> = m
+        .info
+        .iter()
+        .filter(|(h, i)| {
+            win::is_window(**h)
+                && (i.identity.icon_key.to_lowercase() == aumid_key
+                    || exe.as_deref().is_some_and(|e| i.identity.exe.to_lowercase() == e))
+        })
+        .map(|(h, _)| *h)
+        .collect();
+    hits.iter()
+        .copied()
+        .find(|h| m.focused_window == Some(*h) || m.last_focused.values().any(|l| l == h))
+        .or_else(|| hits.first().copied())
+}
+
 // ---------- commands ----------
 
 #[tauri::command]

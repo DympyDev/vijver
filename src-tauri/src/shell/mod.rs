@@ -3,7 +3,9 @@
 pub mod appbar;
 pub mod floating;
 pub mod launcher;
+pub mod osd;
 pub mod popup;
+pub mod toast;
 pub mod wallpaper;
 
 use crate::{config, state};
@@ -12,7 +14,10 @@ use std::mem::size_of;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+};
+use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 /// Pond Theme.qml: outer margin 10 + card width (156 expanded / 48 collapsed).
 pub const OUTER_MARGIN: f64 = 10.0;
@@ -44,7 +49,39 @@ fn reserved_width(expanded: bool) -> f64 {
 }
 
 fn sidebars(app: &AppHandle) -> Vec<WebviewWindow> {
-    app.webview_windows().into_iter().filter(|(l, _)| l.starts_with("sidebar-")).map(|(_, w)| w).collect()
+    let mut all: Vec<_> =
+        app.webview_windows().into_iter().filter(|(l, _)| l.starts_with("sidebar-")).collect();
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    all.into_iter().map(|(_, w)| w).collect()
+}
+
+pub fn is_expanded(app: &AppHandle) -> bool {
+    app.state::<Sidebar>().0.lock().unwrap().expanded
+}
+
+/// The sidebar on the monitor of the foreground window (Pond: niri's focused output),
+/// and whether a fullscreen app covers that monitor.
+pub fn focused_sidebar(app: &AppHandle) -> Option<(WebviewWindow, bool)> {
+    let all = sidebars(app);
+    let monitor = unsafe { MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY) };
+    let found = all
+        .iter()
+        .find(|w| hwnd(w).map(|h| unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) } == monitor).unwrap_or(false))
+        .or(all.first())
+        .cloned()?;
+    let fullscreen = hwnd(&found).map(appbar::is_fullscreen).unwrap_or(false);
+    Some((found, fullscreen))
+}
+
+pub fn sidebar_by_label(app: &AppHandle, label: &str) -> Option<(WebviewWindow, bool)> {
+    let w = app.get_webview_window(label)?;
+    let fullscreen = hwnd(&w).map(appbar::is_fullscreen).unwrap_or(false);
+    Some((w, fullscreen))
+}
+
+/// Monitor rect (physical px) and scale of a sidebar.
+pub(crate) fn monitor_of(sidebar: &WebviewWindow) -> Option<(RECT, f64)> {
+    Some((monitor_rect(hwnd(sidebar)?), sidebar.scale_factor().ok()?))
 }
 
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
@@ -84,6 +121,8 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     }
     popup::init(app)?;
     launcher::init(app)?;
+    toast::init(app)?;
+    osd::init(app)?;
     Ok(())
 }
 
@@ -107,6 +146,7 @@ pub fn set_expanded(app: &AppHandle, expanded: bool) {
     }
     state::publish(app, "sidebar", &SidebarState { expanded });
     popup::close(app); // it's positioned against the old card width
+    toast::sync(app); // the expanded sidebar shows new notifications inline instead
     if expanded {
         for w in sidebars(app) {
             if let Some(h) = hwnd(&w) {

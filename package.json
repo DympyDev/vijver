@@ -8,7 +8,8 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "tauri": "tauri",
-    "themes": "node tools/port-themes.mjs"
+    "themes": "node tools/port-themes.mjs",
+    "identity": "pwsh -NoProfile -File scripts/identity.ps1"
   },
   "dependencies": {
     "@fontsource/advent-pro": "^5.3.0",

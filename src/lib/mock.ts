@@ -70,6 +70,17 @@ const store: Record<string, any> = {
     paired: [{ id: "x", name: "WH-1000XM5", icon: "headphone", connected: true }, { id: "y", name: "MX Keys", icon: "keyboard", connected: false }],
     nearby: [{ id: "z", name: "JBL Flip 6", icon: "speaker", connected: false }],
   },
+  notifications: {
+    status: "ok", icons: {}, transient: 3, transientMonitor: "MOCK",
+    items: [
+      { id: 3, app: "Telegram", aumid: "Telegram", title: "Anna", body: "Are we still on for lunch tomorrow? I found a new place near the station.", time: Date.now() - 30_000 },
+      { id: 2, app: "Outlook", aumid: "Outlook", title: "Weekly sync moved", body: "The meeting moved to Thursday 10:00.", time: Date.now() - 3_600_000 },
+      { id: 1, app: "Windows Security", aumid: "Security", title: "", body: "Scan finished. No threats found.", time: Date.now() - 86_400_000 },
+    ],
+  },
+  feedback: { kind: null, monitor: "MOCK", inline: true, revision: 0 },
+  brightness: { available: true, value: 0.8 },
+  keyboard: { layouts: ["English (United States)", "Dutch (Netherlands)"], index: 0 },
 };
 
 function publish(name: string, value: any) {
@@ -124,6 +135,10 @@ const commands: Record<string, (args: any) => any> = {
   open_url: () => {},
   open_config: () => {},
   system_action: () => {},
+  notifications_dismiss: ({ id }) => publish("notifications", { ...store.notifications, items: store.notifications.items.filter((i: any) => i.id !== id), transient: store.notifications.transient === id ? null : store.notifications.transient }),
+  notifications_clear: () => publish("notifications", { ...store.notifications, items: [], transient: null }),
+  notifications_activate: ({ id }) => commands.notifications_dismiss({ id }),
+  toast_resize: () => {},
 };
 
 export const mock = {

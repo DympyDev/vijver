@@ -2,13 +2,14 @@
 
 A Windows port of the [Butterfly Pond](https://github.com/bflycomputer/pond-interface) shell's sidebar, meant to run next to LeopardWM (a niri-style scrolling tiler for Windows). Tauri 2 + Svelte 5 + Rust. *Vijver* is Dutch for pond.
 
-Status: **Phase 4 (launcher)**. The sidebar reserves the left edge and collapses like Pond's. It has:
+Status: **Phase 5 (notifications + feedback)**. The sidebar reserves the left edge and collapses like Pond's. It has:
 - the clock, with calendar and battery/power-mode popups
 - the LeopardWM workspaces minimap with app icons
 - the media player
+- notifications (count, latest senders, inline preview, a notification center and toasts)
 - Wi-Fi, Sound and Bluetooth panels
 
-**Alt+Space** opens the launcher: apps, calculator, session commands, themes and web search. Notifications is still a placeholder. The roadmap is in [docs/PLAN.md](docs/PLAN.md).
+**Alt+Space** opens the launcher: apps, calculator, session commands, themes and web search. Volume, brightness and keyboard-layout changes flash Pond-style indicators. The roadmap is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Develop
 
@@ -22,13 +23,23 @@ pnpm dev              # UI only, in a browser, against an in-memory mock (src/li
 
 Release binary: `pnpm tauri build --no-bundle` → `src-tauri\target\release\vijver.exe`.
 
+`tauri dev` can't replace a running `vijver.exe` after a Rust change; quit it first with `vijver ipc app quit`.
+
+Notifications need package identity: Windows only lets packaged apps read the notification center. With Developer Mode on, register the sparse package once against the build you run, then restart Vijver:
+
+```powershell
+pnpm identity            # against target\debug (pnpm tauri dev)
+pnpm identity -Release   # against target\release
+pnpm identity -Remove    # undo
+```
+
 ## Configure
 
 Everything lives in `%APPDATA%\vijver` and is applied as soon as you save:
 
 | File | What |
 |---|---|
-| `config.toml` | theme, sidebar cards and order, launcher hotkey and web-search URL, autostart (created with comments on first run) |
+| `config.toml` | theme, sidebar cards and order, launcher hotkey and web-search URL, notification toasts, feedback indicators, autostart (created with comments on first run) |
 | `launcher-history.json` | launch counts used to rank the launcher (safe to delete) |
 | `themes\*.json` | extra themes: `{ "label": "Mine", "extends": "hazel", "tokens": { "accent": "#FFB86C" } }` |
 | `user.css` | CSS added to every Vijver window last, so it can override any `--token` or style |
@@ -41,7 +52,8 @@ Like Pond's `qs ipc call`, a second `vijver.exe` forwards its arguments to the r
 
 ```text
 vijver ipc sidebar toggle|expand|collapse
-vijver ipc panel wifi|audio|bluetooth|calendar|battery
+vijver ipc panel wifi|audio|bluetooth|calendar|battery|notifications
+vijver ipc notifications clear
 vijver ipc volume increase|decrease|muteOutput|muteInput
 vijver ipc media playPause|next|previous
 vijver ipc launcher toggle|show|hide
@@ -54,9 +66,11 @@ vijver ipc app quit
 
 ```
 src-tauri/src/   Rust core: state.rs (service pattern), config.rs, theme.rs, ipc.rs,
-                 shell/ (appbar.rs: left-edge AppBar, mod.rs: sidebar windows, wallpaper.rs)
+                 shell/ (appbar.rs: left-edge AppBar, mod.rs: sidebar windows, popup, launcher, toast, osd),
+                 services/ (one file per integration)
+src-tauri/package sparse package for identity (scripts/identity.ps1)
 src-tauri/themes Pond's themes as JSON (generated: pnpm themes <pond-interface checkout>)
-src/windows/     one entry per window type (sidebar/)
+src/windows/     one entry per window type (sidebar, popup, launcher, toast, osd)
 src/lib/         bridge + mock, service stores, theme application, motion, ui/, cards/, sidebar/
 tools/           port-themes.mjs (QML theme → JSON converter)
 spikes/          Phase 0 prototypes (throwaway)

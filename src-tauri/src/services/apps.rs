@@ -38,6 +38,14 @@ pub struct Use {
 
 type Reply = Sender<Vec<App>>;
 static WORKER: OnceLock<Mutex<Sender<Reply>>> = OnceLock::new();
+/// The latest index, for lookups outside the launcher (notification icons).
+static LATEST: Mutex<Vec<App>> = Mutex::new(Vec::new());
+
+/// Icon key of the Start-menu app with this display name (case-insensitive), if indexed.
+pub fn icon_key_by_name(name: &str) -> Option<String> {
+    let name = name.trim().to_lowercase();
+    LATEST.lock().unwrap().iter().find(|a| a.name.to_lowercase() == name).map(|a| a.icon_key.clone())
+}
 
 unsafe fn name_of(item: &IShellItem, kind: SIGDN) -> Option<String> {
     unsafe {
@@ -88,6 +96,7 @@ fn enumerate() -> Vec<App> {
     apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     apps.dedup_by(|a, b| a.name == b.name);
     log::info!("launcher: {} apps indexed in {} ms", apps.len(), started.elapsed().as_millis());
+    *LATEST.lock().unwrap() = apps.clone();
     apps
 }
 

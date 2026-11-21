@@ -4,7 +4,7 @@ import type { Component } from "svelte";
 import ClockCard from "./ClockCard.svelte";
 import MediaCard from "./MediaCard.svelte";
 import MinimapCard from "./MinimapCard.svelte";
-import PlaceholderCard from "./PlaceholderCard.svelte";
+import NotificationsCard from "./NotificationsCard.svelte";
 
 export type CardEntry = { component: Component<any>; props?: Record<string, unknown> };
 
@@ -13,10 +13,7 @@ export const registry: Record<string, CardEntry | null> = {
   workspaces: { component: MinimapCard },
   // Hidden while nothing has played for 10 minutes (Pond).
   media: { component: MediaCard },
-  notifications: {
-    component: PlaceholderCard,
-    props: { label: "Notifications", note: "Phase 5", height: 48 },
-  },
+  notifications: { component: NotificationsCard },
   // Pond hides this while no installs run; it lands in Phase 7.
   installs: null,
 };

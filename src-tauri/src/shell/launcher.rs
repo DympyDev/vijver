@@ -45,7 +45,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         .focused(false)
         .inner_size(WIDTH, HEIGHT)
         .build()?;
-    floating::prepare(&w);
+    floating::prepare(&w, true);
     state::publish(app, "launcher", &LauncherState::default());
     register_hotkey(app);
     Ok(())

@@ -4,9 +4,12 @@
 pub mod apps;
 pub mod audio;
 pub mod bluetooth;
+pub mod brightness;
 pub mod icons;
+pub mod keyboard;
 pub mod leopard;
 pub mod media;
+pub mod notifications;
 pub mod power;
 pub mod radios;
 pub mod wifi;

@@ -88,6 +88,11 @@ pub fn set_width(hwnd: HWND, logical_width: f64) {
     reposition(hwnd);
 }
 
+/// Whether Windows reported a fullscreen app on this bar's monitor (ABN_FULLSCREENAPP).
+pub fn is_fullscreen(hwnd: HWND) -> bool {
+    BARS.lock().unwrap().as_ref().and_then(|b| b.get(&key(hwnd))).map(|b| b.fullscreen).unwrap_or(false)
+}
+
 fn reposition(hwnd: HWND) {
     let Some((logical, fullscreen)) =
         BARS.lock().unwrap().as_ref().and_then(|b| b.get(&key(hwnd)).map(|b| (b.logical_width, b.fullscreen)))

@@ -75,6 +75,10 @@ pub fn run() {
             services::apps::system_action,
             shell::launcher::launcher_hide,
             shell::launcher::launcher_show,
+            shell::toast::toast_resize,
+            services::notifications::notifications_dismiss,
+            services::notifications::notifications_clear,
+            services::notifications::notifications_activate,
             config::open_config,
         ])
         .setup(move |app| {
@@ -92,6 +96,10 @@ pub fn run() {
             services::bluetooth::init(handle);
             services::apps::init();
             shell::init(handle)?;
+            // These flash shell UI (toast, feedback), so they start once it exists.
+            services::notifications::init(handle);
+            services::brightness::init(handle);
+            services::keyboard::init(handle);
             log::info!("vijver started; config in {}", paths::config_dir().display());
             Ok(())
         })

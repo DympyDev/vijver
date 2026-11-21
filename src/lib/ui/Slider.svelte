@@ -9,10 +9,11 @@
     value,
     muted = false,
     disabled = false,
+    readonly = false,
     width = 276,
     trackColor = "var(--slider-track)",
     oninput,
-  }: { value: number; muted?: boolean; disabled?: boolean; width?: number; trackColor?: string; oninput?: (v: number) => void } = $props();
+  }: { value: number; muted?: boolean; disabled?: boolean; readonly?: boolean; width?: number; trackColor?: string; oninput?: (v: number) => void } = $props();
 
   let el: HTMLDivElement;
   let dragging = $state(false);
@@ -62,6 +63,7 @@
   class="slider"
   class:muted
   class:disabled
+  class:readonly
   role="slider"
   tabindex="-1"
   aria-valuemin={0}
@@ -103,6 +105,9 @@
   }
   .disabled {
     opacity: 0.4;
+    pointer-events: none;
+  }
+  .readonly {
     pointer-events: none;
   }
   .track {

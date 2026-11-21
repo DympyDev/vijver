@@ -105,3 +105,20 @@ export const launcher = new ServiceState<Launcher>("launcher");
 export const audio = new ServiceState<Audio>("audio");
 export const wifi = new ServiceState<Wifi>("wifi");
 export const bluetooth = new ServiceState<Bluetooth>("bluetooth");
+
+export type NotificationItem = { id: number; app: string; aumid: string; title: string; body: string; time: number };
+export type Notifications = {
+  status: "starting" | "ok" | "no-identity" | "denied" | "error";
+  items: NotificationItem[];
+  icons: Record<string, { key: string | null; url: string | null }>;
+  transient: number | null;
+  transientMonitor: string | null;
+};
+export const notifications = new ServiceState<Notifications>("notifications");
+
+export type Feedback = { kind: "volume" | "brightness" | "keyboard" | null; monitor: string | null; inline: boolean; revision: number };
+export const feedback = new ServiceState<Feedback>("feedback");
+export type Brightness = { available: boolean; value: number };
+export const brightness = new ServiceState<Brightness>("brightness");
+export type Keyboard = { layouts: string[]; index: number };
+export const keyboard = new ServiceState<Keyboard>("keyboard");

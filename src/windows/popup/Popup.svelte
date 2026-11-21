@@ -10,6 +10,7 @@
   import BatteryPanel from "$lib/panels/BatteryPanel.svelte";
   import WifiPanel from "$lib/panels/WifiPanel.svelte";
   import BluetoothPanel from "$lib/panels/BluetoothPanel.svelte";
+  import NotificationCenter from "$lib/popups/NotificationCenter.svelte";
 
   useTheme();
 
@@ -51,6 +52,8 @@
       <WifiPanel />
     {:else if name === "bluetooth"}
       <BluetoothPanel />
+    {:else if name === "notifications"}
+      <NotificationCenter />
     {/if}
   </div>
 {/if}

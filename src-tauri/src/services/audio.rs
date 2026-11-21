@@ -74,6 +74,8 @@ const CLSID_POLICY_CONFIG: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63d
 
 enum Msg {
     Refresh,
+    /// Output volume/mute changed by something other than Vijver's own sliders.
+    Feedback,
     Command(Box<dyn FnOnce(&IMMDeviceEnumerator) -> Result<(), String> + Send>, Sender<Result<(), String>>),
 }
 
@@ -102,12 +104,16 @@ impl IMMNotificationClient_Impl for DeviceEvents_Impl {
     }
 }
 
+/// Event context Vijver's own sliders pass, so dragging them doesn't flash the feedback card.
+const SLIDER_CONTEXT: GUID = GUID::from_u128(0x5669_6a76_6572_4f53_8000_736c69646572);
+
 #[implement(IAudioEndpointVolumeCallback)]
-struct VolumeEvents(Sender<Msg>);
+struct VolumeEvents(Sender<Msg>, /* output */ bool);
 
 impl IAudioEndpointVolumeCallback_Impl for VolumeEvents_Impl {
-    fn OnNotify(&self, _: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> windows::core::Result<()> {
-        let _ = self.0.send(Msg::Refresh);
+    fn OnNotify(&self, data: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> windows::core::Result<()> {
+        let ours = unsafe { data.as_ref() }.map(|d| d.guidEventContext == SLIDER_CONTEXT).unwrap_or(false);
+        let _ = self.0.send(if self.1 && !ours { Msg::Feedback } else { Msg::Refresh });
         Ok(())
     }
 }
@@ -191,33 +197,45 @@ pub fn init(app: &AppHandle) {
         };
         let device_events: IMMNotificationClient = DeviceEvents(tx.clone()).into();
         let _ = enumerator.RegisterEndpointNotificationCallback(&device_events);
-        let volume_events: IAudioEndpointVolumeCallback = VolumeEvents(tx.clone()).into();
+        let output_events: IAudioEndpointVolumeCallback = VolumeEvents(tx.clone(), true).into();
+        let input_events: IAudioEndpointVolumeCallback = VolumeEvents(tx.clone(), false).into();
         // Volume callbacks are per device: re-register on the current defaults after each refresh.
-        let mut watched: Vec<IAudioEndpointVolume> = Vec::new();
+        let mut watched: Vec<(IAudioEndpointVolume, bool)> = Vec::new();
+        let mut feedback = false;
         let mut last: Option<AudioState> = None;
         loop {
-            for v in watched.drain(..) {
-                let _ = v.UnregisterControlChangeNotify(&volume_events);
+            for (v, output) in watched.drain(..) {
+                let _ = v.UnregisterControlChangeNotify(if output { &output_events } else { &input_events });
             }
-            for flow in [eRender, eCapture] {
+            for (flow, output) in [(eRender, true), (eCapture, false)] {
                 if let Some(v) = default_device(&enumerator, flow).and_then(|d| d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()) {
-                    if v.RegisterControlChangeNotify(&volume_events).is_ok() {
-                        watched.push(v);
+                    if v.RegisterControlChangeNotify(if output { &output_events } else { &input_events }).is_ok() {
+                        watched.push((v, output));
                     }
                 }
             }
             let s = AudioState { output: endpoint(&enumerator, eRender), input: endpoint(&enumerator, eCapture) };
-            if last.as_ref() != Some(&s) {
+            let changed = last.as_ref() != Some(&s);
+            if changed {
                 state::publish(&app, "audio", &s);
                 last = Some(s);
+            }
+            // The change event can arrive after the new level was already published (an
+            // IPC step runs on this thread), so don't require a change in this round.
+            if std::mem::take(&mut feedback) {
+                crate::shell::osd::show(&app, "volume", 0);
             }
             // Block for the next event; drain bursts (a volume drag fires dozens).
             let mut msgs = vec![match rx.recv() { Ok(m) => m, Err(_) => break }];
             std::thread::sleep(Duration::from_millis(16));
             msgs.extend(rx.try_iter());
             for m in msgs {
-                if let Msg::Command(f, reply) = m {
-                    let _ = reply.send(f(&enumerator));
+                match m {
+                    Msg::Command(f, reply) => {
+                        let _ = reply.send(f(&enumerator));
+                    }
+                    Msg::Feedback => feedback = true,
+                    Msg::Refresh => {}
                 }
             }
         }
@@ -232,9 +250,9 @@ pub fn audio_set_volume(kind: String, volume: f32) -> Result<(), String> {
     run(move |e| unsafe {
         let d = default_device(e, flow).ok_or("no device")?;
         let v: IAudioEndpointVolume = d.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())?;
-        v.SetMasterVolumeLevelScalar(volume.clamp(0.0, 1.0), std::ptr::null()).map_err(|e| e.to_string())?;
+        v.SetMasterVolumeLevelScalar(volume.clamp(0.0, 1.0), &SLIDER_CONTEXT).map_err(|e| e.to_string())?;
         if volume > 0.0 {
-            let _ = v.SetMute(false, std::ptr::null());
+            let _ = v.SetMute(false, &SLIDER_CONTEXT);
         }
         Ok(())
     })
@@ -246,7 +264,7 @@ pub fn audio_set_mute(kind: String, muted: bool) -> Result<(), String> {
     run(move |e| unsafe {
         let d = default_device(e, flow).ok_or("no device")?;
         let v: IAudioEndpointVolume = d.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())?;
-        v.SetMute(muted, std::ptr::null()).map_err(|e| e.to_string())
+        v.SetMute(muted, &SLIDER_CONTEXT).map_err(|e| e.to_string())
     })
 }
 
