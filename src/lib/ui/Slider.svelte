@@ -94,7 +94,7 @@
       <span class="inline">{Math.round(shown * 100)}</span>
     {/if}
   </span>
-  <span class="bubble" class:on={handleHover || dragging} style:left="{centre - 13}px">{Math.round(shown * 100)}</span>
+  <span class="bubble" class:on={handleHover || dragging} data-region={handleHover || dragging ? "" : undefined} style:left="{centre - 13}px">{Math.round(shown * 100)}</span>
 </div>
 
 <style>

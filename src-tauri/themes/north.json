@@ -7,8 +7,8 @@
   "source": "pond-interface@7825829 shell/themes/North.qml (BSD-3-Clause, Butterfly Interaction Inc.); sidebar tint and accent: Vijver",
   "tokens": {
     "accent": "#B4C7E8",
-    "card-fill": "rgba(20, 32, 50, 0.34)",
-    "card-hover-fill": "rgba(20, 32, 50, 0.42)",
+    "card-fill": "rgba(18, 28, 44, 0.82)",
+    "card-hover-fill": "rgba(26, 38, 58, 0.86)",
     "card-outline": "rgba(196, 214, 242, 0.16)",
     "card-text": "#F4F8FF",
     "card-control-hover": "rgba(196, 214, 242, 0.12)",

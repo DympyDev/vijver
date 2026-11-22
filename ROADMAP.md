@@ -13,6 +13,7 @@ Pond's themes only restyle popups, panels and the settings overlay: every glass 
 - **done**: Theme picker as a grid in Settings → Appearance: a live preview per theme drawn with its own tokens over your wallpaper, bundled and user themes side by side, an "Add a theme" tile that opens the themes folder.
 - **done**: Theme editor in Settings → Appearance ([docs/themes.md](docs/themes.md)): customize a bundled theme, edit or delete your own, or start a new one; every token grouped and searchable, with colour swatches and opacity; changes show across the whole shell until you save or leave; saves only what you changed; copy and paste themes as JSON.
 - **done**: Theme format 2: about two dozen semantic tokens (base, cards for everything in the sidebar, panels for everything that pops up, overlay, controls) from which every per-element token is derived, so new features follow every theme without new tokens. Per-element tokens stay available as overrides (the editor's Advanced section). Shape tokens: card and panel corner radius (popup windows follow as far as DWM allows: 0, 4 or 8 px) and control roundness (square to round toggles, sliders, buttons, minimap icons). Bundled themes rebuilt on it.
+- **done**: Glass cards are the theme's card colour at its own opacity over the windows behind, with a sheen; Pond's blurred wallpaper behind them is an option (`card-backdrop`, with `card-blur` and `card-saturation`). The sidebar window is cut to the card shapes, so every gap and margin around the cards passes clicks through to the windows behind.
 - **planned**: Editor extras: undo, a contrast warning for text on its background, and a few seed colours that fill in the rest of a palette.
 - **planned**: Status colours as tokens (battery, power modes, session buttons, toggles, update badge are fixed today).
 - **planned**: More bundled themes, including a light one (every surface is dark today).
@@ -59,7 +60,7 @@ Not planned unless Windows offers a clean way:
 
 - Windows still shows its own notification banners and volume/brightness flyout next to Vijver's (turn banners off per app, or use Do Not Disturb).
 - A notification's own click action (reply, open a specific chat) can't be invoked from a listener; activating focuses or opens the app instead.
-- The narrow margins and the 6 px gaps between sidebar cards still take clicks (only the big gap between the stacks is click-through, as in Pond).
+- Glass cards can't blur the windows behind the sidebar (only the optional wallpaper backdrop is blurred): Windows' blur ignores the card-shaped window region and turns opaque on unfocused windows ([docs/themes.md](docs/themes.md)).
 
 ## Shipped
 

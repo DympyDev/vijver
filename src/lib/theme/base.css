@@ -1,3 +1,10 @@
+/* Glass cards fade their tint on hover (Card.svelte); a registered colour animates. */
+@property --card-tint {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
 /* Global base for every Vijver window. Colour tokens come from the active theme as
    --<token> (see src-tauri/themes/*.json); sizes mirror Pond's Theme.qml. */
 

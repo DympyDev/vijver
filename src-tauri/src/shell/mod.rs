@@ -11,7 +11,7 @@ pub mod toast;
 pub mod wallpaper;
 
 use crate::{config, state};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::mem::size_of;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -176,30 +176,45 @@ pub fn sidebar_settled(app: AppHandle, window: WebviewWindow, expanded: bool) {
     }
 }
 
-/// Pond's input mask: the sidebar takes clicks only on its two card stacks; the gap
-/// between them passes through to the windows LeopardWM scrolls in behind it.
-/// `top_end` / `bottom_start` are where the top stack ends and the bottom stack begins
-/// (logical px, window coordinates). A window region does the job on Windows: outside
-/// it the window neither draws nor hit-tests, and the gap is transparent anyway.
+/// One shape of the sidebar's visible surface: a card (or something drawn outside one,
+/// like the slider's value bubble), in logical px, window coordinates.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Shape {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    /// Corner radius.
+    r: f64,
+}
+
+/// The sidebar exists only where its cards are: a window region of rounded rectangles,
+/// one per card. Outside it the window neither draws nor takes clicks, so the gaps
+/// between cards pass through to the windows LeopardWM scrolls in behind the sidebar.
+///
+/// The region is one physical pixel larger than each card, so the page's anti-aliased
+/// corners fall inside it (a region itself can't be anti-aliased).
 #[tauri::command]
-pub fn sidebar_input_region(window: WebviewWindow, top_end: f64, bottom_start: f64) {
-    use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, HGDIOBJ, RGN_OR};
+pub fn sidebar_region(window: WebviewWindow, shapes: Vec<Shape>) {
+    use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, HGDIOBJ, RGN_OR};
     let Some(h) = hwnd(&window) else { return };
     let scale = window.scale_factor().unwrap_or(1.0);
-    let top = (top_end * scale).ceil() as i32;
-    let bottom = (bottom_start * scale).floor() as i32;
-    // Generous right/bottom edges: the region must survive the AppBar resizing the
-    // window on collapse/expand without being recomputed.
-    const FAR: i32 = 100_000;
     unsafe {
-        if bottom - top < 2 {
-            let _ = SetWindowRgn(h, None, true); // no gap: the whole window
+        if shapes.is_empty() {
+            let _ = SetWindowRgn(h, None, true); // nothing reported yet: the whole window
             return;
         }
-        let region = CreateRectRgn(0, 0, FAR, top);
-        let lower = CreateRectRgn(0, bottom, FAR, FAR);
-        CombineRgn(Some(region), Some(region), Some(lower), RGN_OR);
-        let _ = DeleteObject(HGDIOBJ(lower.0));
+        let region = CreateRectRgn(0, 0, 0, 0);
+        for s in shapes {
+            let left = (s.x * scale).floor() as i32 - 1;
+            let top = (s.y * scale).floor() as i32 - 1;
+            let right = ((s.x + s.w) * scale).ceil() as i32 + 2; // CreateRoundRectRgn excludes the right/bottom edge
+            let bottom = ((s.y + s.h) * scale).ceil() as i32 + 2;
+            let d = ((s.r * scale) * 2.0).round() as i32 + 2;
+            let shape = CreateRoundRectRgn(left, top, right, bottom, d, d);
+            CombineRgn(Some(region), Some(region), Some(shape), RGN_OR);
+            let _ = DeleteObject(HGDIOBJ(shape.0));
+        }
         // The window owns `region` from here on.
         let _ = SetWindowRgn(h, Some(region), true);
     }

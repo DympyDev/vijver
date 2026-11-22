@@ -1,5 +1,8 @@
-<!-- Pond Card.qml. Translucent themes: blurred wallpaper slice + tint + 1px outline;
-     classic themes: solid sidebar background. -->
+<!-- Pond Card.qml. Glass themes: the theme's card colour at its own opacity over
+     whatever is behind the sidebar (or, with card-backdrop "wallpaper", over the blurred
+     wallpaper from backdrop.svelte.ts), a sheen and a 1px outline; solid themes: the
+     solid sidebar background. Every card is a shape of the sidebar's window region
+     (data-region, see Sidebar.svelte). -->
 <script lang="ts">
   import type { Snippet } from "svelte";
 
@@ -28,6 +31,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   class="card"
+  data-region
   class:clip
   class:shrink
   {onclick}
@@ -53,14 +57,17 @@
     flex-shrink: 1;
     min-height: 64px;
   }
+  /* --card-tint is a registered colour (base.css), so hover can fade it. */
   :global([data-translucent="true"]) .card {
-    background: var(--backdrop-blurred, none) 0 0 / var(--backdrop-size, cover) no-repeat fixed;
+    --card-tint: var(--sidebar-card-fill);
+    background:
+      linear-gradient(150deg, rgb(255 255 255 / calc(var(--card-sheen, 0) * 0.16)), transparent 45%),
+      linear-gradient(var(--card-tint), var(--card-tint)),
+      var(--backdrop-blurred, none) 0 0 / var(--backdrop-size, cover) no-repeat fixed;
     border: 1px solid var(--sidebar-card-outline);
-    /* Inset shadow = tint layer above the backdrop but below the content. */
-    box-shadow: inset 0 0 0 400px var(--sidebar-card-fill);
-    transition: box-shadow var(--hover-duration) var(--hover-easing);
+    transition: --card-tint var(--hover-duration) var(--hover-easing);
   }
   :global([data-translucent="true"]) .card:hover {
-    box-shadow: inset 0 0 0 400px var(--sidebar-card-hover-fill);
+    --card-tint: var(--sidebar-card-hover-fill);
   }
 </style>

@@ -31,6 +31,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="preview"
+    data-region
     style:width="{collapsed ? 48 : 156}px"
     style:height="{collapsed ? 48 : 112}px"
     onpointerenter={() => (hovered = true)}
@@ -51,7 +52,7 @@
       <button class="action" style:right="8px" style:opacity={hovered ? 1 : 0} aria-label="Copy screenshot" onclick={copy}>
         <img src={copyIcon} alt="" />
       </button>
-      {#if s?.copied}<span class="tag">Copy’d</span>{/if}
+      {#if s?.copied}<span class="tag" data-region>Copy’d</span>{/if}
     {/if}
   </div>
 {/if}

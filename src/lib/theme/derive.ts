@@ -55,7 +55,16 @@ const mix = (v: string | number | undefined, base: Rgba, t: number) => {
 
 // ---------- the semantic tokens ----------
 
-export type TokenMeta = { token: string; label: string; kind: "color" | "gradient" | "number"; min?: number; max?: number; step?: number };
+export type TokenMeta = {
+  token: string;
+  label: string;
+  kind: "color" | "gradient" | "number" | "choice";
+  min?: number;
+  max?: number;
+  step?: number;
+  /** For "choice": the values and their labels. */
+  options?: { value: string; label: string }[];
+};
 
 export const SEMANTIC: { name: string; note: string; tokens: TokenMeta[] }[] = [
   {
@@ -70,7 +79,7 @@ export const SEMANTIC: { name: string; note: string; tokens: TokenMeta[] }[] = [
   },
   {
     name: "Cards",
-    note: "Everything in the sidebar: clock, minimap, media, notifications, controls.",
+    note: "Everything in the sidebar: clock, minimap, media, notifications, controls. On glass themes the fill's opacity is the cards' transparency; the blurred wallpaper can go behind them instead of the windows.",
     tokens: [
       { token: "card-fill", label: "Fill", kind: "color" },
       { token: "card-hover-fill", label: "Hover fill", kind: "color" },
@@ -80,6 +89,18 @@ export const SEMANTIC: { name: string; note: string; tokens: TokenMeta[] }[] = [
       { token: "card-control-hover", label: "Button hover", kind: "color" },
       { token: "card-control-selected", label: "Button selected", kind: "color" },
       { token: "card-radius", label: "Corner radius", kind: "number", min: 0, max: 28, step: 1 },
+      { token: "card-sheen", label: "Glass sheen", kind: "number", min: 0, max: 1, step: 0.05 },
+      {
+        token: "card-backdrop",
+        label: "Behind glass",
+        kind: "choice",
+        options: [
+          { value: "none", label: "Windows" },
+          { value: "wallpaper", label: "Wallpaper" },
+        ],
+      },
+      { token: "card-blur", label: "Wallpaper blur", kind: "number", min: 0, max: 60, step: 1 },
+      { token: "card-saturation", label: "Wallpaper saturation", kind: "number", min: 0, max: 2, step: 0.05 },
     ],
   },
   {
@@ -258,9 +279,9 @@ export function derivedValue(input: Tokens, token: string) {
   return RULES[token]?.(input);
 }
 
-/** A token as a CSS value: radii are pixels, everything else as written. */
+/** A token as a CSS value: radii and blur are pixels, everything else as written. */
 export function cssValue(token: string, value: string | number) {
-  return token.endsWith("-radius") && typeof value === "number" ? `${value}px` : String(value);
+  return (token.endsWith("-radius") || token.endsWith("-blur")) && typeof value === "number" ? `${value}px` : String(value);
 }
 
 /** `--token: value` declarations for a set of tokens (a theme, or a scoped preview). */

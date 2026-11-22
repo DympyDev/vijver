@@ -43,7 +43,7 @@ pub fn run() {
             state::state_get,
             shell::sidebar_toggle,
             shell::sidebar_settled,
-            shell::sidebar_input_region,
+            shell::sidebar_region,
             shell::sidebar_monitor,
             shell::wallpaper::wallpaper_data,
             shell::popup::popup_toggle,

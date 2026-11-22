@@ -23,7 +23,7 @@
   });
 </script>
 
-<span class="preview" class:glass={translucent} class:selected style="{vars}; zoom: {zoom}">
+<span class="preview" class:glass={translucent} class:wall={full["card-backdrop"] === "wallpaper"} class:selected style="{vars}; zoom: {zoom}">
   <span class="desk" style:background-image={desk.url ? `url("${desk.url}")` : undefined}></span>
   <span class="strip">
     <span class="card clock"><span class="time">12:00</span><span class="bar"></span></span>
@@ -77,10 +77,17 @@
     background: var(--sidebar-background);
     color: var(--sidebar-foreground);
   }
+  /* Glass: the card colour at its opacity over what's behind (the wallpaper stands in
+     for the windows), plus the sheen; blurred only with the wallpaper option. */
   .glass .card {
-    background: var(--sidebar-card-fill);
-    backdrop-filter: blur(6px) brightness(0.85);
+    background:
+      linear-gradient(150deg, rgb(255 255 255 / calc(var(--card-sheen, 0) * 0.16)), transparent 45%),
+      var(--sidebar-card-fill);
     box-shadow: inset 0 0 0 1px var(--sidebar-card-outline);
+  }
+  .glass.wall .card {
+    /* The preview is about 1/6 of the sidebar's size. */
+    backdrop-filter: blur(calc(var(--card-blur, 24px) / 6)) saturate(var(--card-saturation, 1));
   }
   .clock {
     height: 20px;

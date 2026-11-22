@@ -8,8 +8,8 @@
   "tokens": {
     "text": "#FFF7E9",
     "accent": "#EBC98B",
-    "card-fill": "rgba(52, 38, 18, 0.34)",
-    "card-hover-fill": "rgba(52, 38, 18, 0.42)",
+    "card-fill": "rgba(44, 33, 18, 0.82)",
+    "card-hover-fill": "rgba(56, 42, 24, 0.86)",
     "card-outline": "rgba(255, 236, 190, 0.16)",
     "card-text": "#FFF7E9",
     "card-control-hover": "rgba(255, 236, 190, 0.12)",

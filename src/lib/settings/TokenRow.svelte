@@ -30,7 +30,7 @@
   const min = $derived(meta?.min ?? 0);
   const max = $derived(meta?.max ?? 1);
   const step = $derived(meta?.step ?? 0.01);
-  const unit = $derived(token.endsWith("-radius") ? "px" : "");
+  const unit = $derived(token.endsWith("-radius") || token.endsWith("-blur") ? "px" : "");
 
   // The text field is edited freely and applied on Enter/blur when it parses.
   let draft = $state("");
@@ -81,6 +81,12 @@
       title="Opacity {Math.round(color.a * 100)}%"
       oninput={(e) => onchange(formatColor({ ...color, a: +(e.currentTarget as HTMLInputElement).value / 100 }))}
     />
+  {:else if kind === "choice"}
+    <span class="choice">
+      {#each meta?.options ?? [] as o (o.value)}
+        <button class:on={String(value) === o.value} onclick={() => onchange(o.value)}>{o.label}</button>
+      {/each}
+    </span>
   {:else if kind === "number"}
     <input
       class="alpha wide"
@@ -93,7 +99,7 @@
       oninput={(e) => onchange(+(e.currentTarget as HTMLInputElement).value)}
     />
   {/if}
-  <span class="value" class:long={kind === "gradient"} class:unit={!!unit} data-unit={unit}>
+  {#if kind !== "choice"}<span class="value" class:long={kind === "gradient"} class:unit={!!unit} data-unit={unit}>
     <input
       class="text"
       spellcheck="false"
@@ -102,7 +108,7 @@
       onblur={commit}
       onkeydown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
     />
-  </span>
+  </span>{/if}
   <button class="reset" title="Use the inherited value" aria-label="Reset {label}" disabled={!overridden} onclick={onreset}>↺</button>
 </div>
 
@@ -161,6 +167,25 @@
   }
   .alpha.wide {
     width: 104px;
+  }
+  .choice {
+    display: flex;
+    gap: 3px;
+    padding: 3px;
+    border-radius: calc(var(--panel-radius, 8px) * 1.25);
+    background: var(--accordion-row);
+  }
+  .choice button {
+    height: 24px;
+    padding: 0 12px;
+    border-radius: calc(var(--panel-radius, 8px) * 0.875);
+    color: var(--text);
+    font-size: 12px;
+    opacity: 0.7;
+  }
+  .choice button.on {
+    background: var(--select-fill);
+    opacity: 1;
   }
   .value {
     position: relative;

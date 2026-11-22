@@ -5,7 +5,7 @@
   import { call } from "$lib/bridge";
   import { config, sidebar } from "$lib/services";
   import { MOTION, SIZE } from "$lib/motion";
-  import { useTheme } from "$lib/theme/apply.svelte";
+  import { themeTokens, useTheme } from "$lib/theme/apply.svelte";
   import { BackdropState } from "$lib/theme/backdrop.svelte";
   import { registry } from "$lib/cards/registry";
   import BottomControls from "$lib/sidebar/BottomControls.svelte";
@@ -36,7 +36,12 @@
     if (w.connected) return w.internet ? { src: wifiIcon, w: 13.9972, h: 10.2141 } : { src: noInternetIcon, w: 14, h: 14 };
     return { src: disconnectedIcon, w: 14, h: 14 };
   });
-  const backdrop = new BackdropState();
+  const backdrop = new BackdropState(() => ({
+    enabled: themeTokens.value["card-backdrop"] === "wallpaper",
+    blur: Number(themeTokens.value["card-blur"] ?? 24),
+    saturation: Number(themeTokens.value["card-saturation"] ?? 1),
+  }));
+  const bd = $derived(backdrop.value);
 
   // 0 = expanded, 1 = collapsed (Pond's collapseProgress).
   const progress = new Tween(0, { duration: MOTION.duration, easing: MOTION.easing });
@@ -58,33 +63,42 @@
       .map((name) => ({ name, entry: registry[name] }))
       .filter((c): c is { name: string; entry: NonNullable<typeof c.entry> } => !!c.entry),
   );
-  const bd = $derived(backdrop.value);
 
-  // Pond's input mask: only the two stacks take clicks; the gap between them passes
-  // through to the windows behind (shell::sidebar_input_region). Some slack keeps
-  // things that poke out of a stack (slider bubble, "Copy'd" tag) drawn and clickable.
-  let topStack: HTMLDivElement;
-  let bottomStack: HTMLDivElement;
+  // The sidebar window exists only where its cards are (shell::sidebar_region): every
+  // element marked data-region (cards, the screenshot, the slider's value bubble while
+  // shown) becomes a rounded rectangle of the window region. Outside it clicks pass
+  // through to the windows behind, and glass themes' blur stays inside the cards.
+  let root: HTMLElement;
   $effect(() => {
-    let sent = [-1, -1];
+    let sent = "";
     let frame = 0;
+    const resize = new ResizeObserver(() => report());
     const report = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const topEnd = Math.ceil(topStack.getBoundingClientRect().bottom + 8);
-        const bottomStart = Math.floor(bottomStack.getBoundingClientRect().top - 24);
-        if (topEnd === sent[0] && bottomStart === sent[1]) return;
-        sent = [topEnd, bottomStart];
-        call("sidebar_input_region", { topEnd, bottomStart }).catch(() => {});
+        const elements = [...root.querySelectorAll<HTMLElement>("[data-region]")];
+        resize.disconnect();
+        const shapes = elements.flatMap((el) => {
+          resize.observe(el);
+          const b = el.getBoundingClientRect();
+          if (b.width < 1 || b.height < 1) return [];
+          const r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, b.width / 2, b.height / 2);
+          return [{ x: b.left, y: b.top, w: b.width, h: b.height, r }];
+        });
+        const key = JSON.stringify(shapes);
+        if (key === sent) return;
+        sent = key;
+        call("sidebar_region", { shapes }).catch(() => {});
       });
     };
-    const observer = new ResizeObserver(report);
-    observer.observe(topStack);
-    observer.observe(bottomStack);
+    // Cards move when one above them grows, animate on collapse, and come and go.
+    const mutations = new MutationObserver(report);
+    mutations.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-region", "style", "class"] });
     window.addEventListener("resize", report);
     report();
     return () => {
-      observer.disconnect();
+      resize.disconnect();
+      mutations.disconnect();
       window.removeEventListener("resize", report);
       cancelAnimationFrame(frame);
     };
@@ -100,11 +114,12 @@
 </script>
 
 <main
+  bind:this={root}
   style:--backdrop-blurred={bd ? `url(${bd.blurred})` : "none"}
   style:--backdrop-size={bd ? `${bd.width}px ${bd.height}px` : "cover"}
   style:padding="{SIZE.outerMargin}px 0 {SIZE.outerMargin}px {SIZE.outerMargin}px"
 >
-  <div class="stack top" bind:this={topStack}>
+  <div class="stack top">
     {#each cards as { name, entry } (name)}
       <entry.component progress={progress.current} {...entry.props} />
     {/each}
@@ -114,7 +129,7 @@
       </Card>
     {/if}
   </div>
-  <div class="stack" bind:this={bottomStack}>
+  <div class="stack">
     <ScreenshotPreview progress={progress.current} />
     {#if inlineFeedback === "brightness"}
       <Card width={156} height={36} radius={16}>
