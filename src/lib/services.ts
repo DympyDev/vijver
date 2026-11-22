@@ -163,3 +163,11 @@ export type Weather = {
   error: string;
 };
 export const weather = new ServiceState<Weather>("weather");
+/** src-tauri/src/services/docker.rs */
+export type DockerContainer = { id: string; name: string; image: string; state: string; status: string; project: string; ports: string };
+export type Docker = { status: "ok" | "stopped" | "missing" | "off"; containers: DockerContainer[]; error: string };
+export const docker = new ServiceState<Docker>("docker");
+/** src-tauri/src/services/claude.rs */
+export type ClaudeSession = { id: string; title: string; project: string; branch: string; state: "working" | "tool" | "done" | "idle"; updated: number };
+export type Claude = { available: boolean; sessions: ClaudeSession[] };
+export const claude = new ServiceState<Claude>("claude");

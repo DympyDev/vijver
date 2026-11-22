@@ -168,6 +168,28 @@ WIDGETS.push({
   ],
 });
 
+WIDGETS.push({
+  name: "docker",
+  title: "Docker",
+  description: "Your containers through the docker CLI, with start and stop on hover. Checked only while shown.",
+  settings: [
+    { key: "all", label: "Stopped containers", note: "Also list containers that aren't running.", kind: "toggle", default: true },
+    { key: "rows", label: "Rows", kind: "number", default: 6, min: 1, max: 12, step: 1 },
+    { key: "interval", label: "Check every", kind: "number", default: 5, min: 2, max: 60, step: 1, unit: "s" },
+  ],
+});
+
+WIDGETS.push({
+  name: "claude",
+  title: "Claude Code",
+  description: "Recent Claude Code sessions and what they're doing, read from Claude Code's own session files on this PC. Nothing is sent anywhere.",
+  settings: [
+    { key: "recent", label: "Sessions from the last", kind: "number", default: 3, min: 1, max: 48, step: 1, unit: "h" },
+    { key: "max", label: "At most", kind: "number", default: 4, min: 1, max: 10, step: 1, unit: "sessions" },
+    { key: "idle", label: "Idle sessions", note: "Quiet for 15 minutes without finishing.", kind: "toggle", default: true },
+  ],
+});
+
 export const widgetInfo = (name: string) => WIDGETS.find((w) => w.name === name);
 
 export type WidgetValue = boolean | string | number | string[];

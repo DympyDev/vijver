@@ -65,6 +65,8 @@ pub fn run() {
             services::stopwatch::stopwatch_open_log,
             services::stopwatch::timer_start,
             services::stopwatch::timer_cancel,
+            services::docker::docker_action,
+            services::docker::docker_desktop_start,
             services::icons::app_icon,
             services::leopard::wm_focus_workspace,
             services::leopard::wm_focus_window,
@@ -143,6 +145,8 @@ pub fn run() {
             services::stopwatch::init(handle);
             services::sysmon::init(handle);
             services::weather::init(handle);
+            services::docker::init(handle);
+            services::claude::init(handle);
             log::info!("vijver started; config in {}", paths::config_dir().display());
             Ok(())
         })

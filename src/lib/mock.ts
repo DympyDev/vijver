@@ -47,6 +47,22 @@ const store: Record<string, any> = {
     updated: Date.now(),
     error: "",
   },
+  docker: {
+    status: "ok",
+    error: "",
+    containers: [
+      { id: "a1b2c3d4e5f6", name: "postgres", image: "postgres:17", state: "running", status: "Up 3 hours", project: "app", ports: "5432/tcp" },
+      { id: "b2c3d4e5f6a1", name: "redis", image: "redis:8", state: "running", status: "Up 3 hours", project: "app", ports: "" },
+      { id: "c3d4e5f6a1b2", name: "minio", image: "minio/minio", state: "exited", status: "Exited (0) 2 days ago", project: "", ports: "" },
+    ],
+  },
+  claude: {
+    available: true,
+    sessions: [
+      { id: "s1", title: "Add Docker widget", project: "vijver", branch: "main", state: "working", updated: Date.now() - 5000 },
+      { id: "s2", title: "Fix login redirect", project: "web", branch: "fix/login", state: "done", updated: Date.now() - 240000 },
+    ],
+  },
   sysmon: { cpu: 0.18, gpu: 0.05, memUsed: 9.6 * 1024 ** 3, memTotal: 32 * 1024 ** 3, down: 420 * 1024, up: 35 * 1024, interval: 2 },
   workspaces: {
     available: true,
@@ -213,6 +229,8 @@ const commands: Record<string, (args: any) => any> = {
   brightness_set: ({ value }) => publish("brightness", { available: true, value }),
   system_info: () => ({ os: "Windows 11 Pro 25H2 (build 26300)", host: "LENOVO ThinkPad", board: "LENOVO 21XX", cpu: "AMD Ryzen 7", gpu: "AMD Radeon", memory: "12.0 GiB / 32.0 GiB (38%)", disk: "300.0 GiB / 950.0 GiB (32%) (C:)", version: "0.1.0" }),
   settings_open_page: () => {},
+  docker_action: () => {},
+  docker_desktop_start: () => {},
   config_set: ({ key, value }) => {
     const [a, b, c] = key.split(".");
     if (c) {

@@ -11,6 +11,8 @@ import ShortcutsCard from "./ShortcutsCard.svelte";
 import StopwatchCard from "./StopwatchCard.svelte";
 import SystemCard from "./SystemCard.svelte";
 import WeatherCard from "./WeatherCard.svelte";
+import DockerCard from "./DockerCard.svelte";
+import ClaudeCard from "./ClaudeCard.svelte";
 
 export type CardEntry = { component: Component<any>; props?: Record<string, unknown> };
 
@@ -26,4 +28,6 @@ export const registry: Record<string, CardEntry | null> = {
   stopwatch: { component: StopwatchCard },
   system: { component: SystemCard },
   weather: { component: WeatherCard },
+  docker: { component: DockerCard },
+  claude: { component: ClaudeCard },
 };

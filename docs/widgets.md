@@ -37,6 +37,12 @@ A setting you never changed isn't written; the widget uses its default. A value 
 | `weather` | `place` | a town or city, looked up with Open-Meteo | `""` |
 | | `units` | `"metric"` (°C, km/h) or `"imperial"` (°F, mph) | `"metric"` |
 | | `forecast` | `"hours"`, `"days"` or `"none"` | `"hours"` |
+| `docker` | `all` | also list containers that aren't running | `true` |
+| | `rows` | containers shown, 1–12 | `6` |
+| | `interval` | seconds between checks, 2–60 | `5` |
+| `claude` | `recent` | hours a session counts as recent, 1–48 | `3` |
+| | `max` | sessions shown, 1–10 | `4` |
+| | `idle` | also show sessions quiet for 15 minutes without finishing | `true` |
 
 New widgets start hidden: turn them on in Settings → Appearance → Sidebar (or add their names to `[sidebar] cards`).
 
@@ -45,6 +51,8 @@ New widgets start hidden: turn them on in Settings → Appearance → Sidebar (o
 - **Shortcuts** launches pinned apps the way the launcher does. Pin them in the widget's settings (search, then Enter or click); an app that's no longer installed shows faded.
 - **Stopwatch** keeps running across restarts (`stopwatch.json` in the config folder). Every stretch between start and pause (or reset, or a label change) is appended to `stopwatch-log.csv` there: start and end in UTC, hours, and the label you typed ("What are you working on?"). The card's "Today" total counts today's stretches. The timer beeps and flashes when it's done; click it to dismiss. Both can be driven from a hotkey: `vijver.exe ipc stopwatch toggle|reset|label <text>` and `vijver.exe ipc timer start [minutes]|cancel`.
 - **System monitor** samples CPU (system times), memory, the GPU's 3D engine (the performance counter Task Manager uses) and network throughput on physical adapters, only while the widget is in the sidebar.
+- **Docker** uses the `docker` CLI (on PATH, or Docker Desktop's own copy): `docker ps -a` while the widget is shown, and `docker start`/`stop` from the row's hover button. When the CLI can't reach an engine the card says Docker isn't running and offers to start Docker Desktop.
+- **Claude Code** reads Claude Code's own session files (`%USERPROFILE%\.claude\projects\*\*.jsonl`), only the last 256 KB of each recently changed one, every 3 seconds while shown. It shows the session's title (or last prompt), project and branch, and its state from the newest message: *Working* (Claude is replying or a tool is running), *Tool or approval* (a tool call has been quiet for 25 seconds: a long-running tool, or Claude Code waiting for you to allow it), *Your turn* (Claude finished) or *Idle* (quiet for 15 minutes without finishing). Nothing is sent anywhere. The state is inferred, so a slow tool can read as *Tool or approval*.
 - **Weather** comes from [Open-Meteo](https://open-meteo.com) (free, no account): the place name goes to its geocoding API, the coordinates to its forecast API, every 30 minutes while the widget is shown. Nothing else is sent.
 
 ## Adding a widget or a setting
