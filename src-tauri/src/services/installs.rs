@@ -22,7 +22,10 @@ use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
 const NO_WINDOW: u32 = 0x0800_0000;
-const FINISHED_TTL: Duration = Duration::from_secs(30);
+/// `[widgets.installs] keep_finished`: seconds a finished install stays on the card.
+fn finished_ttl(app: &AppHandle) -> Duration {
+    Duration::from_secs_f64(crate::config::widget_number(app, "installs", "keep_finished", 30.0).clamp(1.0, 3600.0))
+}
 const CHECK_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
 
 #[derive(Serialize, Clone, PartialEq)]
@@ -367,8 +370,9 @@ pub fn init(app: &AppHandle) {
     let handle = app.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
-        if snapshot().jobs.iter().any(|j| j.finished.is_some_and(|t| t.elapsed() >= FINISHED_TTL)) {
-            update(&handle, |s| s.jobs.retain(|j| !j.finished.is_some_and(|t| t.elapsed() >= FINISHED_TTL)));
+        let ttl = finished_ttl(&handle);
+        if snapshot().jobs.iter().any(|j| j.finished.is_some_and(|t| t.elapsed() >= ttl)) {
+            update(&handle, |s| s.jobs.retain(|j| !j.finished.is_some_and(|t| t.elapsed() >= ttl)));
         }
     });
 }

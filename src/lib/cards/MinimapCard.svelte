@@ -13,13 +13,18 @@
   import { useSidebar } from "$lib/sidebar/context.svelte";
   import { collapseHeight, collapseWidth, lerp } from "$lib/motion";
   import plusIcon from "../../assets/pond/navigation/plus.svg";
+  import { widgetSettings } from "./widgets";
 
   let { progress }: { progress: number } = $props();
   const ctx = useSidebar();
 
   // Theme.qml workspace metrics.
   const CONTROL = 40, GAP = 8, PITCH = CONTROL + GAP, ROW_GAP = 10, ROW_PITCH = CONTROL + ROW_GAP;
-  const PAD = 10, COLUMNS = 3, MIN_ROWS = 3, MIN_HEIGHT = PAD * 2 + MIN_ROWS * CONTROL + (MIN_ROWS - 1) * ROW_GAP;
+  const PAD = 10, COLUMNS = 3;
+  const opts = $derived(widgetSettings("workspaces"));
+  // Pond keeps room for three rows; [widgets.workspaces] min_rows changes that.
+  const MIN_ROWS = $derived(Math.max(1, Math.min(9, Math.round(Number(opts.min_rows)))));
+  const MIN_HEIGHT = $derived(PAD * 2 + MIN_ROWS * CONTROL + (MIN_ROWS - 1) * ROW_GAP);
   const C_CONTROL = 32, C_PITCH = 40, C_HEADER = 37;
 
   const wp = $derived(collapseWidth(progress));
@@ -38,7 +43,7 @@
   const rows = $derived.by((): Row[] => {
     if (!monitor) return [];
     const used = monitor.workspaces.filter((w) => w.windows.length || w.name || w.index === monitor.active);
-    const spare = monitor.workspaces.find((w) => !used.includes(w));
+    const spare = opts.spare_row ? monitor.workspaces.find((w) => !used.includes(w)) : undefined;
     return [...used, ...(spare ? [spare] : [])]
       .sort((a, b) => a.index - b.index)
       .map((w) => ({ ...w, active: w.index === monitor.active, creation: w === spare }));

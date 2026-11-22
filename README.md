@@ -53,7 +53,7 @@ Everything lives in `%APPDATA%\vijver` and applies as soon as you save. The Sett
 
 | File | What |
 |---|---|
-| `config.toml` | theme, sidebar cards and order, launcher hotkey and web-search URL, notification toasts, feedback indicators, autostart (created with comments on first run) |
+| `config.toml` | theme, sidebar cards and order, per-widget settings (see [docs/widgets.md](docs/widgets.md)), launcher hotkey and web-search URL, notification toasts, feedback indicators, autostart (created with comments on first run) |
 | `themes\*.json` | your own themes, e.g. `{ "format": 1, "label": "Mine", "extends": "hazel", "tokens": { "accent": "#FFB86C" } }` (see [docs/themes.md](docs/themes.md)) |
 | `user.css` | CSS added to every Vijver window last, so it can override any `--token` or style |
 | `launcher-history.json` | launch counts used to rank the launcher (safe to delete) |
@@ -89,7 +89,7 @@ src-tauri/themes/  bundled themes (JSON)
 src-tauri/package/ sparse package that gives Vijver package identity (scripts/identity.ps1)
 src/windows/       one entry per window type
 src/lib/           bridge + mock, service stores, theme application, motion, ui/, cards/, sidebar/, settings/
-docs/              themes.md (theme format), port-log.md (how the Pond port was built), leopardwm-requests.md
+docs/              themes.md (theme format), widgets.md (widget settings), port-log.md (how the Pond port was built), leopardwm-requests.md
 ```
 
 ## Credits

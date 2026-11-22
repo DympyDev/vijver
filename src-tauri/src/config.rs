@@ -3,6 +3,7 @@
 use crate::{paths, state, theme};
 use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
@@ -18,6 +19,10 @@ pub struct Config {
     pub notifications: NotificationsConfig,
     pub feedback: FeedbackConfig,
     pub startup: StartupConfig,
+    /// Per-widget settings, `[widgets.<name>]`. Each widget declares its own (with
+    /// defaults) in src/lib/cards/widgets.ts; Vijver stores them without knowing them, so
+    /// a new widget needs no change here.
+    pub widgets: BTreeMap<String, toml::Table>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +84,7 @@ impl Default for Config {
             notifications: NotificationsConfig::default(),
             feedback: FeedbackConfig::default(),
             startup: StartupConfig::default(),
+            widgets: BTreeMap::new(),
         }
     }
 }
@@ -129,12 +135,33 @@ enabled = true
 [startup]
 # Start Vijver when you sign in to Windows.
 autostart = false
+
+# Per-widget settings (Settings > Appearance > Sidebar writes these), for example:
+# [widgets.clock]
+# hours = "24"
 "#;
 
 pub struct Current(pub Mutex<Config>);
 
 pub fn current(app: &AppHandle) -> Config {
     app.state::<Current>().0.lock().unwrap().clone()
+}
+
+/// A number from `[widgets.<widget>]`, for widgets whose behaviour lives in Rust;
+/// `default` must match the one the widget declares in src/lib/cards/widgets.ts.
+pub fn widget_number(app: &AppHandle, widget: &str, key: &str, default: f64) -> f64 {
+    let current = app.state::<Current>();
+    let cfg = current.0.lock().unwrap();
+    cfg.widgets
+        .get(widget)
+        .and_then(|t| t.get(key))
+        .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)))
+        .unwrap_or(default)
+}
+
+/// Widget and setting names: lowercase words with `_` or `-` (they become TOML keys).
+fn plain_name(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
 fn load() -> Config {
@@ -206,7 +233,10 @@ pub fn set_value(app: &AppHandle, key: &str, value: toml_edit::Item) -> Result<(
     let mut table = doc.as_table_mut();
     for t in tables {
         if !table.contains_key(t) {
-            table.insert(t, toml_edit::table());
+            // Implicit, so a new [widgets.clock] doesn't also write an empty [widgets].
+            let mut new = toml_edit::Table::new();
+            new.set_implicit(true);
+            table.insert(t, toml_edit::Item::Table(new));
         }
         table = table[*t].as_table_mut().ok_or_else(|| format!("{t} is not a table"))?;
     }
@@ -236,6 +266,22 @@ pub fn config_set(app: AppHandle, key: String, value: serde_json::Value) -> Resu
                 array.push(v.as_str().ok_or("cards must be names")?);
             }
             toml_edit::value(array)
+        }
+        // widgets.<widget>.<setting>: a toggle, choice or number.
+        (k, v) if k.starts_with("widgets.") => {
+            let parts: Vec<&str> = k.split('.').collect();
+            if parts.len() != 3 || !parts[1..].iter().all(|p| plain_name(p)) {
+                return Err(format!("can't set {key}"));
+            }
+            match v {
+                J::Bool(b) => toml_edit::value(*b),
+                J::String(s) if s.len() <= 200 => toml_edit::value(s.as_str()),
+                J::Number(n) => match n.as_i64() {
+                    Some(i) => toml_edit::value(i),
+                    None => toml_edit::value(n.as_f64().ok_or("not a number")?),
+                },
+                _ => return Err(format!("can't set {key} to {value}")),
+            }
         }
         _ => return Err(format!("can't set {key} to {value}")),
     };

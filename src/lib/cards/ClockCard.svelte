@@ -7,6 +7,7 @@
   import { call } from "$lib/bridge";
   import { battery, theme } from "$lib/services";
   import { collapseHeight, collapseWidth, lerp, ramp } from "$lib/motion";
+  import { widgetSettings } from "./widgets";
   import outlineIcon from "../../assets/pond/battery/outline.svg";
   import boltIcon from "../../assets/pond/battery/bolt.svg";
 
@@ -23,7 +24,9 @@
     return () => clearTimeout(timer);
   });
 
-  const hour12 = /^h1[12]$/.test(new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hourCycle ?? "");
+  const opts = $derived(widgetSettings("clock"));
+  const systemHour12 = /^h1[12]$/.test(new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hourCycle ?? "");
+  const hour12 = $derived(opts.hours === "12" || (opts.hours === "system" && systemHour12));
   const h = $derived(now.getHours());
   const mm = $derived(String(now.getMinutes()).padStart(2, "0"));
   const hourText = $derived(hour12 ? String(h % 12 || 12) : String(h));
@@ -31,7 +34,7 @@
   const weekday = $derived(now.toLocaleDateString(undefined, { weekday: "short" }).replace(/\.$/, ""));
 
   const b = $derived(battery.value);
-  const present = $derived(!!b?.present);
+  const present = $derived(!!b?.present && opts.battery === true);
   const level = $derived(Math.round(b?.percentage ?? 0));
   const low = $derived(present && !b?.charging && level <= 10);
   const lowColor = $derived(level <= 3 ? "#FD6164" : level <= 5 ? "#FF9F67" : "#FFDC67");

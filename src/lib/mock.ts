@@ -20,6 +20,7 @@ const store: Record<string, any> = {
     notifications: { toasts: true },
     feedback: { enabled: true },
     startup: { autostart: false },
+    widgets: {},
   },
   theme: { id: "daylight", label: "Daylight", translucent: true, tokens: daylight.tokens, userCss: "", available: Object.entries(bundledThemes).map(([id, t]) => ({ id, label: t.label })) },
   sidebar: { expanded: true },
@@ -189,7 +190,11 @@ const commands: Record<string, (args: any) => any> = {
   brightness_set: ({ value }) => publish("brightness", { available: true, value }),
   system_info: () => ({ os: "Windows 11 Pro 25H2 (build 26300)", host: "LENOVO ThinkPad", board: "LENOVO 21XX", cpu: "AMD Ryzen 7", gpu: "AMD Radeon", memory: "12.0 GiB / 32.0 GiB (38%)", disk: "300.0 GiB / 950.0 GiB (32%) (C:)", version: "0.1.0" }),
   config_set: ({ key, value }) => {
-    const [a, b] = key.split(".");
+    const [a, b, c] = key.split(".");
+    if (c) {
+      const tables = store.config[a] ?? {};
+      return publish("config", { ...store.config, [a]: { ...tables, [b]: { ...tables[b], [c]: value } } });
+    }
     publish("config", b ? { ...store.config, [a]: { ...store.config[a], [b]: value } } : { ...store.config, [a]: value });
   },
 };

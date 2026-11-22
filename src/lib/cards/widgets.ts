@@ -1,0 +1,114 @@
+// Sidebar widgets as Settings sees them: a title, a line about what it shows, and the
+// settings it declares (with defaults). Values live in config.toml under
+// [widgets.<name>]; anything not set there uses the default here.
+//
+// Kept apart from registry.ts (the card components) so the settings window doesn't load
+// every card. A new widget adds an entry here and one in registry.ts; Settings picks up
+// its settings automatically. Settings Rust reads too (media, installs) pass the same
+// default to config::widget_number.
+import { call } from "$lib/bridge";
+import { config } from "$lib/services";
+
+type Base = { key: string; label: string; note?: string };
+export type WidgetSetting =
+  | (Base & { kind: "toggle"; default: boolean })
+  | (Base & { kind: "choice"; default: string; options: { value: string; label: string }[] })
+  | (Base & { kind: "number"; default: number; min: number; max: number; step: number; unit?: string; zero?: string });
+
+export type WidgetInfo = { name: string; title: string; description: string; settings: WidgetSetting[] };
+
+export const WIDGETS: WidgetInfo[] = [
+  {
+    name: "clock",
+    title: "Clock",
+    description: "Time, day and battery. Click the time for the calendar, the battery for power.",
+    settings: [
+      {
+        key: "hours",
+        label: "Hours",
+        kind: "choice",
+        default: "system",
+        options: [
+          { value: "system", label: "As Windows" },
+          { value: "24", label: "24-hour" },
+          { value: "12", label: "12-hour" },
+        ],
+      },
+      { key: "battery", label: "Show battery", note: "On devices with a battery.", kind: "toggle", default: true },
+    ],
+  },
+  {
+    name: "workspaces",
+    title: "Workspaces",
+    description: "LeopardWM's workspaces and their windows. Drag a window to move it.",
+    settings: [
+      { key: "spare_row", label: "Empty workspace row", note: "A row to start a new workspace from.", kind: "toggle", default: true },
+      { key: "min_rows", label: "Minimum rows", kind: "number", default: 3, min: 1, max: 6, step: 1 },
+    ],
+  },
+  {
+    name: "media",
+    title: "Media",
+    description: "What's playing, with previous, play/pause and next.",
+    settings: [
+      {
+        key: "hide_after",
+        label: "Hide after stopping",
+        note: "Minutes the card stays once playback stops.",
+        kind: "number",
+        default: 10,
+        min: 0,
+        max: 60,
+        step: 1,
+        unit: "min",
+        zero: "Never",
+      },
+    ],
+  },
+  {
+    name: "notifications",
+    title: "Notifications",
+    description: "How many notifications there are; click for the notification center.",
+    settings: [{ key: "app_icons", label: "Recent app icons", kind: "toggle", default: true }],
+  },
+  {
+    name: "installs",
+    title: "Installs",
+    description: "Apps installing or updating through winget. Hidden while nothing installs.",
+    settings: [
+      {
+        key: "keep_finished",
+        label: "Keep finished installs",
+        note: "Seconds a finished install stays on the card.",
+        kind: "number",
+        default: 30,
+        min: 5,
+        max: 300,
+        step: 5,
+        unit: "s",
+      },
+    ],
+  },
+];
+
+export const widgetInfo = (name: string) => WIDGETS.find((w) => w.name === name);
+
+export type WidgetValues = Record<string, boolean | string | number>;
+
+/** A widget's settings: its defaults, overridden by config.toml. Reactive when read in a
+ *  $derived or template (it reads the config state). Values of the wrong type are
+ *  ignored, so a typo in config.toml falls back to the default. */
+export function widgetSettings(name: string): WidgetValues {
+  const saved = config.value?.widgets?.[name] ?? {};
+  const out: WidgetValues = {};
+  for (const s of widgetInfo(name)?.settings ?? []) {
+    const v = saved[s.key];
+    const ok = s.kind === "toggle" ? typeof v === "boolean" : s.kind === "number" ? typeof v === "number" : typeof v === "string";
+    out[s.key] = ok ? (v as boolean | string | number) : s.default;
+  }
+  return out;
+}
+
+export function setWidgetSetting(name: string, key: string, value: boolean | string | number) {
+  return call("config_set", { key: `widgets.${name}.${key}`, value });
+}

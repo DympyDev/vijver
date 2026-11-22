@@ -23,7 +23,7 @@ Pond's themes only restyle popups, panels and the settings overlay: every glass 
 ## Widgets
 
 - **planned**: More sidebar widgets. Candidates to pick from: weather, system monitor (CPU/RAM/network), calendar agenda (upcoming events), quick toggles, now-playing queue, clipboard history.
-- **planned**: Per-widget configuration. Each card declares its own settings (schema with defaults); Settings gets a section per widget; values live in `config.toml` under `[widgets.<name>]`.
+- **done**: Per-widget configuration ([docs/widgets.md](docs/widgets.md)). Each widget declares its settings with defaults (`src/lib/cards/widgets.ts`); Settings → Appearance → Sidebar has a section per widget with show/hide, order and its settings; values live in `config.toml` under `[widgets.<name>]`. First settings: clock hours and battery, workspaces spare row and minimum rows, media hide delay, notification app icons, how long finished installs stay.
 - **planned**: Widget layout beyond a single ordered list (e.g. pin to the bottom stack, collapsed-state behaviour per widget).
 - **idea**: Third-party widgets loaded from a folder (ES modules or web components) through the existing card registry.
 

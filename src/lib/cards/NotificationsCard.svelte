@@ -13,6 +13,7 @@
   import { MOTION, cardWidth, collapseHeight, collapseWidth, lerp } from "$lib/motion";
   import { Tween } from "svelte/motion";
   import bellIcon from "../../assets/pond/bell.svg";
+  import { widgetSettings } from "./widgets";
 
   let { progress }: { progress: number } = $props();
   const ctx = useSidebar();
@@ -48,7 +49,7 @@
   const width = $derived(cardWidth(progress));
   const wp = $derived(collapseWidth(progress));
 
-  const apps = $derived(recentApps(items));
+  const apps = $derived(widgetSettings("notifications").app_icons ? recentApps(items) : []);
   const caption = $derived(empty ? "Notifications" : String(count));
   const primaryWidth = $derived(14 + (empty ? 0 : 2 + Math.max(14, caption.length * 8)));
   const primaryX = $derived(Math.round(lerp(16, (width - primaryWidth) / 2, wp)));

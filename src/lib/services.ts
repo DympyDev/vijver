@@ -8,6 +8,8 @@ export type Config = {
   notifications: { toasts: boolean };
   feedback: { enabled: boolean };
   startup: { autostart: boolean };
+  /** [widgets.<name>] tables (see src/lib/cards/widgets.ts). */
+  widgets?: Record<string, Record<string, boolean | string | number>>;
 };
 
 export type Theme = {

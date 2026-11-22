@@ -1,5 +1,6 @@
 // Card registry: the names usable in config.toml `[sidebar] cards = [...]`.
-// Future widgets become new entries here (first built-in, later loaded from a folder).
+// Future widgets become new entries here (first built-in, later loaded from a folder),
+// with their title and settings in widgets.ts.
 import type { Component } from "svelte";
 import ClockCard from "./ClockCard.svelte";
 import MediaCard from "./MediaCard.svelte";

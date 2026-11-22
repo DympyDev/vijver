@@ -22,7 +22,12 @@ use windows::Media::Control::{
 };
 use windows::Storage::Streams::{Buffer, InputStreamOptions};
 
-const HIDE_DELAY: Duration = Duration::from_secs(10 * 60);
+/// `[widgets.media] hide_after`: minutes the card stays after playback stops (Pond:
+/// 10); 0 keeps it shown while a player is open.
+fn hide_delay(app: &AppHandle) -> Option<Duration> {
+    let minutes = crate::config::widget_number(app, "media", "hide_after", 10.0);
+    (minutes > 0.0).then(|| Duration::from_secs_f64(minutes.min(24.0 * 60.0) * 60.0))
+}
 
 #[derive(Serialize, Clone, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -90,7 +95,7 @@ fn read_art(session: &Session, key: &str) -> Option<String> {
     Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
-fn snapshot(manager: &Manager, last_playing: &mut Option<Instant>) -> MediaState {
+fn snapshot(manager: &Manager, last_playing: &mut Option<Instant>, hide: Option<Duration>) -> MediaState {
     let Some(session) = pick(manager) else {
         shared().lock().unwrap().session = None;
         return MediaState::default();
@@ -128,7 +133,7 @@ fn snapshot(manager: &Manager, last_playing: &mut Option<Instant>) -> MediaState
     let art_key = art_key.filter(|k| shared().lock().unwrap().art.as_ref().map(|(a, _)| a == k).unwrap_or(false));
 
     MediaState {
-        visible: playing || last_playing.map(|t| t.elapsed() < HIDE_DELAY).unwrap_or(false),
+        visible: playing || last_playing.map(|t| hide.is_none_or(|d| t.elapsed() < d)).unwrap_or(false),
         playing,
         title,
         subtitle: [album, artist].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • "),
@@ -190,7 +195,7 @@ pub fn init(app: &AppHandle) {
         let mut last_playing = None;
         let mut last = None;
         loop {
-            let state = snapshot(&manager, &mut last_playing);
+            let state = snapshot(&manager, &mut last_playing, hide_delay(&app));
             if last.as_ref() != Some(&state) {
                 state::publish(&app, "media", &state);
                 last = Some(state);
