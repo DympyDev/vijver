@@ -53,6 +53,7 @@ pub fn run() {
             services::icons::app_icon,
             services::leopard::wm_focus_workspace,
             services::leopard::wm_focus_window,
+            services::leopard::wm_move_window,
             services::media::media_play_pause,
             services::media::media_next,
             services::media::media_previous,

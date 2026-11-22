@@ -1,14 +1,15 @@
 <!-- Port of Pond's minimap/Map.qml for LeopardWM: one row per workspace with a 3-wide
      carousel of window icons that keeps the workspace's last-focused window in view.
      Collapsed: numbered rows, the active one listing its windows vertically.
-     Not ported yet: dragging windows/workspaces (needs LeopardWM move-by-id). -->
+     Window icons drag to another slot or workspace (moved on drop; LeopardWM can't
+     preview it live). Reordering whole workspaces isn't possible with LeopardWM yet. -->
 <script lang="ts">
   import Card from "$lib/ui/Card.svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import WindowIcon from "$lib/minimap/WindowIcon.svelte";
   import { call } from "$lib/bridge";
   import { appIcon } from "$lib/icons.svelte";
-  import { theme, workspaces, type WmWorkspace } from "$lib/services";
+  import { theme, workspaces, type WmWindow, type WmWorkspace } from "$lib/services";
   import { useSidebar } from "$lib/sidebar/context.svelte";
   import { collapseHeight, collapseWidth, lerp } from "$lib/motion";
   import plusIcon from "../../assets/pond/navigation/plus.svg";
@@ -78,6 +79,109 @@
     call("wm_focus_workspace", { index })
       .then(() => call("launcher_show"))
       .catch(console.warn);
+
+  // ---- drag and drop (Pond minimap/DragSession.qml) ----
+  // Drag a window icon to another slot or workspace row; on release Vijver asks
+  // LeopardWM to move it there (wm_move_window). LeopardWM can't move windows live
+  // while dragging (Pond previews the move in niri's overview), so it happens on drop.
+  type Drag = {
+    win: WmWindow;
+    fromRow: number;
+    fromSlot: number;
+    grabX: number;
+    grabY: number;
+    x: number;
+    y: number;
+    dest: { row: number; slot: number } | null;
+    settling: boolean;
+  };
+  let drag = $state<Drag | null>(null);
+  let pressed: { win: WmWindow; row: number; slot: number; sx: number; sy: number } | null = null;
+  let suppressClick = false;
+  let layer = $state<HTMLDivElement>();
+  const VIEWPORT_X = 10 + PAD; // the carousel viewport's left edge inside .expanded
+
+  function local(e: PointerEvent) {
+    const r = layer!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  /** Where an icon of `row` sits, given the row's carousel start (Pond rowOffset/slot math). */
+  const slotX = (row: Row, slot: number) => VIEWPORT_X + (slot - windowStart(row)) * PITCH;
+
+  function destination(x: number, y: number): Drag["dest"] {
+    const r = Math.floor((y - PAD + ROW_GAP / 2) / ROW_PITCH);
+    if (r < 0 || r >= rows.length || x < 0 || x > width + 10) return null;
+    const row = rows[r];
+    const others = row.windows.filter((w) => w.hwnd !== drag?.win.hwnd).length;
+    const slot = Math.floor((x - VIEWPORT_X + windowStart(row) * PITCH + GAP / 2) / PITCH);
+    return { row: r, slot: Math.max(0, Math.min(others, slot)) };
+  }
+
+  function down(e: PointerEvent, win: WmWindow, row: number, slot: number) {
+    if (e.button !== 0 || progress !== 0 || drag) return;
+    const p = local(e);
+    const el = e.currentTarget as HTMLElement;
+    pressed = { win, row, slot, sx: p.x, sy: p.y };
+    el.setPointerCapture(e.pointerId);
+  }
+  function move(e: PointerEvent) {
+    const p = local(e);
+    if (!drag && pressed && Math.hypot(p.x - pressed.sx, p.y - pressed.sy) >= 6) {
+      drag = {
+        win: pressed.win,
+        fromRow: pressed.row,
+        fromSlot: pressed.slot,
+        grabX: CONTROL / 2, // the lifted icon rides centred under the pointer
+        grabY: CONTROL / 2,
+        x: p.x,
+        y: p.y,
+        dest: null,
+        settling: false,
+      };
+    }
+    if (drag && !drag.settling) {
+      drag.x = p.x;
+      drag.y = p.y;
+      drag.dest = destination(p.x, p.y);
+    }
+  }
+  function up() {
+    const press = pressed;
+    pressed = null;
+    if (drag?.settling) return;
+    // Handle the click here: with the pointer captured by the slot, the icon button
+    // may not get its own click (and must not get it after a drag).
+    suppressClick = true;
+    setTimeout(() => (suppressClick = false), 0);
+    if (!drag) {
+      if (press) focusWindow(press.win.hwnd);
+      return;
+    }
+    const d = drag.dest;
+    const noop = !d || (d.row === drag.fromRow && d.slot === drag.fromSlot);
+    if (noop) {
+      drag = null;
+      return;
+    }
+    // Snap the lifted icon into its slot while LeopardWM catches up.
+    const row = rows[d.row];
+    drag.settling = true;
+    drag.x = slotX(row, d.slot) + drag.grabX;
+    drag.y = PAD + d.row * ROW_PITCH + drag.grabY;
+    const hwnd = drag.win.hwnd;
+    call("wm_move_window", { hwnd, workspace: row.index, slot: d.slot })
+      .catch(console.warn)
+      .finally(() => (drag = null));
+  }
+
+  /** Display position of window `i` in `row` while dragging: the dragged one leaves a
+   *  hole that closes up, and the destination row opens a gap at the drop slot. */
+  function shown(r: number, row: Row, i: number) {
+    if (!drag) return i;
+    const src = r === drag.fromRow ? drag.fromSlot : -1;
+    const compact = src >= 0 && i > src ? i - 1 : i;
+    return compact + (drag.dest?.row === r && compact >= drag.dest.slot ? 1 : 0);
+  }
 </script>
 
 {#if workspaces.value && !workspaces.value.available}
@@ -91,6 +195,8 @@
            can sit in the screen-edge gutter. -->
       <div
         class="expanded"
+        class:dragging={!!drag}
+        bind:this={layer}
         role="presentation"
         onpointerenter={() => (cardHover = true)}
         onpointerleave={() => ((cardHover = false), (hoveredRow = -1))}
@@ -104,7 +210,7 @@
             style:top="{PAD + r * ROW_PITCH}px"
             onpointerenter={() => (hoveredRow = row.index)}
           >
-            <div class="indicator" class:on={row.active} style:width="{width - 10}px"></div>
+            <div class="indicator" class:on={row.active || drag?.dest?.row === r} style:width="{width - 10}px"></div>
             <button class="row-hit" aria-label="Workspace {row.index + 1}" onclick={() => focusWorkspace(row.index)}></button>
             <div class="viewport" style:left="{10 + lerp(PAD, 8, wp)}px">
               <div
@@ -117,7 +223,19 @@
                   {@const isAdd = i === row.windows.length}
                   {@const plus = isAdd && progress === 0 && (hoveredRow === row.index || (!monitorHasWindows && row.creation))}
                   {@const size = lerp(CONTROL, 32, wp)}
-                  <div class="slot" style:left="{i * PITCH * (1 - wp)}px" style:width="{size}px" style:height="{size}px">
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <div
+                    class="slot"
+                    class:lifted={!!win && drag?.win.hwnd === win.hwnd}
+                    style:left="{(win ? shown(r, row, i) : i) * PITCH * (1 - wp)}px"
+                    style:width="{size}px"
+                    style:height="{size}px"
+                    onpointerdown={(e) => win && down(e, win, r, i)}
+                    onpointermove={move}
+                    onpointerup={up}
+                    onpointercancel={up}
+                    onclickcapture={(e) => suppressClick && (e.stopPropagation(), e.preventDefault())}
+                  >
                     {#if win}
                       <WindowIcon {win} {size} onactivate={focusWindow} />
                     {:else if i === 0 && row.active && !row.windows.length}
@@ -128,7 +246,7 @@
                     {#if isAdd}
                       <button
                         class="plus"
-                        class:revealed={plus}
+                        class:revealed={plus && !drag}
                         aria-label="Open on this workspace"
                         onclick={(e) => (e.stopPropagation(), addOn(row.index))}
                       >
@@ -149,6 +267,21 @@
             {#each { length: COLUMNS } as _}<div class="slot static"><div class="dot"></div></div>{/each}
           </div>
         {/each}
+        {#if drag?.dest && !drag.settling}
+          {@const d = drag.dest}
+          <!-- Pond: a dashed (classic) or tinted (translucent) circle where it'll land. -->
+          <div
+            class="drop"
+            class:dashed={!translucent}
+            style:left="{slotX(rows[d.row], d.slot)}px"
+            style:top="{PAD + d.row * ROW_PITCH}px"
+          ></div>
+        {/if}
+        {#if drag}
+          <div class="ghost" class:settling={drag.settling} style:left="{drag.x - drag.grabX}px" style:top="{drag.y - drag.grabY}px">
+            <WindowIcon win={drag.win} size={CONTROL} />
+          </div>
+        {/if}
       </div>
     {:else}
       <div class="collapsed" style:padding-top="{lerp(PAD, 4, hp)}px">
@@ -240,6 +373,41 @@
   }
   .slot > :global(*) {
     grid-area: 1 / 1;
+  }
+  .dragging .slot {
+    transition: left 110ms var(--hover-easing);
+  }
+  .slot.lifted {
+    opacity: 0;
+  }
+  .drop {
+    position: absolute;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--workspace-drop-fill);
+    box-shadow: inset 0 0 0 1px var(--workspace-drop-stroke);
+    pointer-events: none;
+    transition: left 110ms var(--hover-easing), top 110ms var(--hover-easing);
+  }
+  .drop.dashed {
+    box-shadow: none;
+    border: 1px dashed var(--workspace-drop-stroke);
+  }
+  .ghost {
+    position: absolute;
+    z-index: 50;
+    width: 40px;
+    height: 40px;
+    pointer-events: none;
+    cursor: grabbing;
+  }
+  .ghost.settling {
+    transition: left 110ms var(--hover-easing), top 110ms var(--hover-easing);
+  }
+  .ghost :global(.win) {
+    background: var(--workspace-drag-background);
+    box-shadow: 0 6px 16px rgb(0 0 0 / 0.35);
   }
   .slot.static {
     position: relative;

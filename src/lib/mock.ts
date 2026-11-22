@@ -113,6 +113,7 @@ const commands: Record<string, (args: any) => any> = {
     publish("workspaces", { ...store.workspaces, monitors: [{ ...m, active: index }] });
   },
   wm_focus_window: () => true,
+  wm_move_window: () => {},
   media_play_pause: () => publish("media", { ...store.media, playing: !store.media.playing }),
   media_next: () => {},
   media_previous: () => {},

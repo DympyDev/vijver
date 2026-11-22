@@ -391,6 +391,102 @@ pub async fn wm_focus_window(hwnd: isize) -> Result<bool, String> {
     Ok(win::foreground(hwnd))
 }
 
+fn lwm_run(args: &[&str]) -> Result<(), String> {
+    let out = lwm().args(args).output().map_err(|e| e.to_string())?;
+    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+}
+
+/// Poll the model (fed by the subscribe stream) until `ok` holds or `ms` passes.
+async fn wait_until(ms: u64, ok: impl Fn(&Model) -> bool) -> bool {
+    for _ in 0..ms / 30 {
+        if ok(&model().lock().unwrap()) {
+            return true;
+        }
+        tokio_sleep(30).await;
+    }
+    ok(&model().lock().unwrap())
+}
+
+impl Model {
+    /// Position of a tiled window in its workspace's column order, and how many tiled
+    /// windows that workspace has (the minimap's slots).
+    fn slot_of(&self, hwnd: isize) -> Option<(usize, usize)> {
+        let (device, i) = self.location_of(hwnd)?;
+        let members = &self.monitors.get(&device)?.workspaces.get(&i)?.members;
+        let mut ordered: Vec<isize> = self
+            .order
+            .get(&(device.clone(), i))
+            .map(|o| o.iter().copied().filter(|h| members.contains(h) && !self.floating.contains(h)).collect())
+            .unwrap_or_default();
+        for &h in members {
+            if !ordered.contains(&h) && !self.floating.contains(&h) {
+                ordered.push(h);
+            }
+        }
+        Some((ordered.iter().position(|h| *h == hwnd)?, ordered.len()))
+    }
+}
+
+/// Minimap drag-and-drop (Pond's DragSession + NiriMsg.moveWindow). LeopardWM 0.3.3 can
+/// only move the *focused* window, so: focus it, `move-to-workspace`, step its column
+/// to `slot` with `move left/right`, then give focus back to whatever had it (Pond
+/// moves without focusing). Workspaces are 0-based here.
+#[tauri::command]
+pub async fn wm_move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), String> {
+    if workspace >= WORKSPACE_COUNT {
+        return Err("no such workspace".into());
+    }
+    let (device, from, previous_focus, previous_active, floating) = {
+        let m = model().lock().unwrap();
+        let (device, from) = m.location_of(hwnd).ok_or("window isn't managed by LeopardWM")?;
+        let active = m.monitors.get(&device).map(|mon| mon.active).unwrap_or(from);
+        (device, from, m.focused_window, active, m.floating.contains(&hwnd))
+    };
+    log::info!("minimap: move window to workspace {} slot {slot}", workspace + 1);
+
+    if !wm_focus_window(hwnd).await? {
+        return Err("couldn't focus the window".into());
+    }
+    wait_until(800, |m| m.focused_window == Some(hwnd)).await;
+
+    if workspace != from {
+        lwm_run(&["move-to-workspace", &(workspace + 1).to_string()])?;
+        let target = (device.clone(), workspace);
+        if !wait_until(1500, |m| m.location_of(hwnd).as_ref() == Some(&target)).await {
+            return Err("LeopardWM didn't move the window".into());
+        }
+        // Follow it there so it can be positioned.
+        wm_focus_window(hwnd).await?;
+        wait_until(800, |m| m.focused_window == Some(hwnd)).await;
+    }
+
+    if !floating {
+        // Column order for the now-visible workspace arrives with layout_changed.
+        wait_until(600, |m| m.order.get(&(device.clone(), workspace)).is_some_and(|o| o.contains(&hwnd))).await;
+        let position = model().lock().unwrap().slot_of(hwnd);
+        if let Some((index, count)) = position {
+            let target = slot.min(count.saturating_sub(1));
+            let (step, times) = if target < index { ("left", index - target) } else { ("right", target - index) };
+            for _ in 0..times {
+                lwm_run(&["move", step])?;
+                tokio_sleep(40).await;
+            }
+        }
+    }
+
+    // Give focus back: to the window that had it, or (if that was the dragged one) to
+    // the workspace you were looking at.
+    tokio_sleep(80).await;
+    match previous_focus.filter(|f| *f != hwnd && win::is_window(*f)) {
+        Some(f) => {
+            wm_focus_window(f).await?;
+        }
+        None if previous_active != workspace => wm_focus_workspace(previous_active)?,
+        None => {}
+    }
+    Ok(())
+}
+
 async fn tokio_sleep(ms: u64) {
     let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(Duration::from_millis(ms))).await;
 }
