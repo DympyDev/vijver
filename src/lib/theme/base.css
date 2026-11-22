@@ -9,9 +9,12 @@
    --<token> (see src-tauri/themes/*.json); sizes mirror Pond's Theme.qml. */
 
 :root {
-  --font-ui: "Onest", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  /* Typefaces come from the theme (font, font-display, font-clock tokens); the
+     fallbacks cover a family that isn't installed. */
+  --font-ui: var(--font, "Onest"), "Segoe UI Variable Text", "Segoe UI", sans-serif;
   /* Pond's title face is "Pond Gramercy" (not distributable); Instrument Serif stands in. */
-  --font-title: "Instrument Serif", Georgia, serif;
+  --font-title: var(--font-display, "Instrument Serif"), Georgia, serif;
+  --font-clock-face: var(--font-clock, "Advent Pro"), "Segoe UI Variable Display", sans-serif;
   --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
 
   --sidebar-outer-margin: 10px;

@@ -54,6 +54,7 @@ features = [
   "Win32_NetworkManagement_Ndis",
   "Win32_NetworkManagement_WiFi",
   "Win32_Graphics_Dwm",
+  "Win32_Graphics_DirectWrite",
   "Win32_Globalization",
   "Win32_Graphics_Gdi",
   "Win32_Storage_EnhancedStorage",

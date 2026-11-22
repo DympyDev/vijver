@@ -53,12 +53,15 @@ A theme sets a small set of semantic tokens; everything else follows from them. 
 | Section | Tokens | Used by |
 |---|---|---|
 | Base | `text`, `accent`, `on-accent` (text on the accent), `outline` | everywhere |
+| Type | `font` (text), `font-display` (headings and serif labels), `font-clock` (the sidebar clock) | every window |
 | Cards | `card-fill`, `card-hover-fill`, `card-outline`, `card-text`, `card-control`, `card-control-hover`, `card-control-selected`, `card-radius`, `card-sheen`, `card-backdrop`, `card-blur`, `card-saturation` | everything in the sidebar: clock, minimap, media, notifications, bottom controls |
 | Panels | `panel-fill`, `panel-gradient` (replaces the fill when not `none`), `panel-outline`, `panel-text`, `panel-row`, `panel-row-hover`, `panel-control`, `panel-radius` | popups (calendar, battery, Wi-Fi, sound, Bluetooth, notification center), the launcher, toasts, feedback and the settings pages |
 | Overlay | `overlay-dim` (0–1) | the settings overlay's backdrop |
 | Controls | `control-fill`, `control-track`, `control-roundness` | sliders, toggles, buttons and minimap icons |
 
 **Glass.** On a glass theme a card is `card-fill` at its own opacity over whatever is behind the sidebar: the opacity is the transparency (Daylight 0.82, readable over a white window). `card-sheen` (0–1) adds a light diagonal highlight. With `card-backdrop` set to `"wallpaper"` (the editor's *Behind glass: Wallpaper*) the cards show a blurred copy of your wallpaper instead of the windows behind, as Pond does, drawn with `card-blur` (px) and `card-saturation` (1 = unchanged). The windows behind the sidebar can't be blurred: a page's `backdrop-filter` can't reach outside its own window, and Windows' own blur (acrylic, blur-behind) ignores the card-shaped window region and turns flat grey on a window that is never focused.
+
+**Type.** Font tokens are family names, e.g. `"font": "Bahnschrift"`, or a list with fallbacks (`"Bahnschrift, Segoe UI"`); Vijver quotes each name. Use any installed font (the editor suggests them) or one Vijver bundles: Onest, Instrument Serif, Advent Pro, IBM Plex Mono. A family that isn't installed falls back to Segoe UI (Georgia for headings), so a theme shared with someone who lacks the font still works. Daylight uses Onest, Instrument Serif and Advent Pro. Code-like values (the editor's fields, the update log) keep IBM Plex Mono.
 
 **Shape.** `card-radius` (0–28 px, Daylight 16) rounds the sidebar cards and the buttons on them in proportion. `panel-radius` (0–16 px, Daylight 8) rounds rows, fields and cards inside panels and settings. `control-roundness` runs from `0` (square toggles, sliders and icons) to `1` (round, as in Pond).
 

@@ -58,7 +58,7 @@ const mix = (v: string | number | undefined, base: Rgba, t: number) => {
 export type TokenMeta = {
   token: string;
   label: string;
-  kind: "color" | "gradient" | "number" | "choice";
+  kind: "color" | "gradient" | "number" | "choice" | "font";
   min?: number;
   max?: number;
   step?: number;
@@ -75,6 +75,15 @@ export const SEMANTIC: { name: string; note: string; tokens: TokenMeta[] }[] = [
       { token: "accent", label: "Accent", kind: "color" },
       { token: "on-accent", label: "Text on accent", kind: "color" },
       { token: "outline", label: "Outline", kind: "color" },
+    ],
+  },
+  {
+    name: "Type",
+    note: "Typefaces: any installed font or one Vijver bundles. A face that isn't installed falls back to Segoe UI.",
+    tokens: [
+      { token: "font", label: "Text", kind: "font" },
+      { token: "font-display", label: "Headings", kind: "font" },
+      { token: "font-clock", label: "Clock", kind: "font" },
     ],
   },
   {
@@ -279,8 +288,25 @@ export function derivedValue(input: Tokens, token: string) {
   return RULES[token]?.(input);
 }
 
-/** A token as a CSS value: radii and blur are pixels, everything else as written. */
+const GENERIC = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "math", "emoji"]);
+
+/** A font token as a CSS family list: each name quoted (so "Bahnschrift SemiBold" or a
+ *  name starting with a digit works), generic families and quoted names left alone. */
+export function fontFamilies(value: string) {
+  return value
+    .split(",")
+    .map((f) => f.trim())
+    .filter(Boolean)
+    .map((f) => (/^["']/.test(f) || GENERIC.has(f) || f.startsWith("ui-") ? f : `"${f.replace(/"/g, "")}"`))
+    .join(", ");
+}
+
+export const isFontToken = (token: string) => token === "font" || token === "font-display" || token === "font-clock";
+
+/** A token as a CSS value: radii and blur are pixels, fonts quoted family lists,
+ *  everything else as written. */
 export function cssValue(token: string, value: string | number) {
+  if (isFontToken(token)) return fontFamilies(String(value));
   return (token.endsWith("-radius") || token.endsWith("-blur")) && typeof value === "number" ? `${value}px` : String(value);
 }
 

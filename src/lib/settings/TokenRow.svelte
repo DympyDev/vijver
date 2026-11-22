@@ -1,9 +1,11 @@
 <!-- One token in the theme editor. Colours: a swatch (the system colour picker), an
      opacity slider and the CSS value; numbers: a slider within the token's range;
-     gradients: the CSS value. A dot marks values this theme sets itself; reset goes
+     fonts: a sample and the family, with installed fonts suggested; gradients: the CSS
+     value. A dot marks values this theme sets itself; reset goes
      back to the inherited value. -->
 <script lang="ts">
-  import { formatColor, kindOf, parseColor, toHex, type TokenMeta } from "$lib/theme/derive";
+  import { fontFamilies, formatColor, kindOf, parseColor, toHex, type TokenMeta } from "$lib/theme/derive";
+  import { fontList } from "$lib/theme/fontlist.svelte";
 
   let {
     label,
@@ -30,6 +32,9 @@
   const min = $derived(meta?.min ?? 0);
   const max = $derived(meta?.max ?? 1);
   const step = $derived(meta?.step ?? 0.01);
+  $effect(() => {
+    if (kind === "font") fontList.use();
+  });
   const unit = $derived(token.endsWith("-radius") || token.endsWith("-blur") ? "px" : "");
 
   // The text field is edited freely and applied on Enter/blur when it parses.
@@ -87,6 +92,8 @@
         <button class:on={String(value) === o.value} onclick={() => onchange(o.value)}>{o.label}</button>
       {/each}
     </span>
+  {:else if kind === "font"}
+    <span class="sample" style:font-family="{fontFamilies(String(value))}, sans-serif" title="{String(value)} sample">Aa 12:00</span>
   {:else if kind === "number"}
     <input
       class="alpha wide"
@@ -99,16 +106,22 @@
       oninput={(e) => onchange(+(e.currentTarget as HTMLInputElement).value)}
     />
   {/if}
-  {#if kind !== "choice"}<span class="value" class:long={kind === "gradient"} class:unit={!!unit} data-unit={unit}>
+  {#if kind !== "choice"}<span class="value" class:long={kind === "gradient"} class:font={kind === "font"} class:unit={!!unit} data-unit={unit}>
     <input
       class="text"
       spellcheck="false"
+      list={kind === "font" ? `fonts-${token}` : undefined}
       bind:value={draft}
       onfocus={() => (editing = true)}
       onblur={commit}
       onkeydown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
     />
   </span>{/if}
+  {#if kind === "font"}
+    <datalist id="fonts-{token}">
+      {#each fontList.value as f (f)}<option value={f}></option>{/each}
+    </datalist>
+  {/if}
   <button class="reset" title="Use the inherited value" aria-label="Reset {label}" disabled={!overridden} onclick={onreset}>↺</button>
 </div>
 
@@ -215,6 +228,18 @@
   }
   .long .text {
     width: 276px;
+  }
+  .font .text {
+    width: 200px;
+  }
+  .sample {
+    width: 76px;
+    flex: none;
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 17px;
+    line-height: 1;
+    opacity: 0.9;
   }
   .text:focus {
     background: var(--field-focus);

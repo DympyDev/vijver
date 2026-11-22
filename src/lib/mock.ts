@@ -172,6 +172,7 @@ const commands: Record<string, (args: any) => any> = {
   theme_save: ({ draft }) => draft.id ?? "my-theme",
   theme_delete: () => {},
   theme_copy: () => {},
+  fonts_list: () => ["Arial", "Bahnschrift", "Consolas", "Georgia", "Segoe UI", "Segoe UI Variable Display"],
   theme_paste: () => { throw new Error("the clipboard doesn't hold a theme"); },
   installs_dismiss: ({ id }) => publish("installs", { ...store.installs, jobs: store.installs.jobs.filter((j: any) => j.id !== id) }),
   installs_launch: () => {},

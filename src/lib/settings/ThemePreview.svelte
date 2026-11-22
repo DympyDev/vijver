@@ -95,7 +95,7 @@
   }
   .time {
     display: block;
-    font: 400 9px/1 var(--font-title);
+    font: 400 9px/1 var(--font-clock, "Advent Pro"), sans-serif;
   }
   .bar {
     display: block;

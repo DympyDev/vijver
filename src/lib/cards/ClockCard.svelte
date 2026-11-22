@@ -169,7 +169,7 @@
     gap: 4px;
   }
   .time {
-    font: 400 39px/42px "Advent Pro", var(--font-ui);
+    font: 400 39px/42px var(--font-clock-face);
     letter-spacing: -1.17px;
   }
   .period {

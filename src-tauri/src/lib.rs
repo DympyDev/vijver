@@ -58,6 +58,7 @@ pub fn run() {
             theme::theme_delete,
             theme::theme_copy,
             theme::theme_paste,
+            services::fonts::fonts_list,
             services::icons::app_icon,
             services::leopard::wm_focus_workspace,
             services::leopard::wm_focus_window,
