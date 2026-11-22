@@ -2,8 +2,9 @@
 //! (Appearance, Bluetooth, System, Information), the session buttons and the power
 //! mode selector; pages open as a centred modal.
 //!
-//! Opened rarely, so unlike the popup and launcher the window is created on open and
-//! destroyed on close (one WebView2 renderer less while it isn't showing).
+//! The window is built hidden at startup and kept warm (WebView2 trims it while
+//! hidden), so opening only moves it onto the right monitor and shows it: no wait for
+//! a cold webview between the blur and the cards.
 //! Publishes `settings` = { open, page, monitor, revision }.
 
 use super::floating;
@@ -11,7 +12,7 @@ use crate::state;
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 const LABEL: &str = "settings";
 
@@ -28,8 +29,25 @@ static STATE: Mutex<SettingsState> = Mutex::new(SettingsState { open: false, pag
 /// Focus goes back here on close.
 static PREVIOUS: Mutex<isize> = Mutex::new(0);
 
-pub fn init(app: &AppHandle) {
+/// Runs during setup on the main thread, so the style pin can install its subclass.
+pub fn init(app: &AppHandle) -> tauri::Result<()> {
     state::publish(app, "settings", &SettingsState::default());
+    let w = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("windows/settings/index.html".into()))
+        .title("Vijver settings")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .focused(false)
+        .visible(false)
+        .inner_size(800.0, 600.0)
+        .build()?;
+    // Pinned before it's ever visible, or LeopardWM tiles it.
+    floating::overlay(&w);
+    floating::memory_low(&w, true);
+    Ok(())
 }
 
 fn publish(app: &AppHandle, f: impl FnOnce(&mut SettingsState)) {
@@ -44,47 +62,21 @@ fn publish(app: &AppHandle, f: impl FnOnce(&mut SettingsState)) {
 
 pub fn open(app: &AppHandle, sidebar: &WebviewWindow, page: &str) -> Result<(), String> {
     super::popup::close(app);
-    let Some((monitor, scale)) = super::monitor_of(sidebar) else { return Err("no monitor".into()) };
+    let Some((monitor, _)) = super::monitor_of(sidebar) else { return Err("no monitor".into()) };
+    let w = app.get_webview_window(LABEL).ok_or("settings window missing")?;
     let fg = floating::foreground_hwnd();
+    if floating::hwnd(&w).map(|h| h.0 as isize) != Some(fg) {
+        *PREVIOUS.lock().unwrap() = fg;
+    }
     publish(app, |s| {
         s.open = true;
         s.page = page.to_string();
         s.monitor = Some(sidebar.label().to_string());
     });
-    if let Some(w) = app.get_webview_window(LABEL) {
-        // Already open (maybe on another monitor): move it and bring it forward.
-        let _ = w.set_position(tauri::PhysicalPosition::new(monitor.left, monitor.top));
-        let _ = w.set_size(tauri::PhysicalSize::new((monitor.right - monitor.left) as u32, (monitor.bottom - monitor.top) as u32));
-        let _ = w.set_focus();
-        return Ok(());
-    }
-    *PREVIOUS.lock().unwrap() = fg;
-    let w = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("windows/settings/index.html".into()))
-        .title("Vijver settings")
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .resizable(false)
-        .skip_taskbar(true)
-        .always_on_top(true)
-        .position(monitor.left as f64 / scale, monitor.top as f64 / scale)
-        .inner_size((monitor.right - monitor.left) as f64 / scale, (monitor.bottom - monitor.top) as f64 / scale)
-        .focused(false)
-        .visible(false)
-        .build()
-        .map_err(|e| e.to_string())?;
-    // Pin the tool-window style before the window is ever visible, or LeopardWM tiles it.
-    // On the main thread: Windows only installs a subclass from the window's own thread.
-    let (tx, rx) = std::sync::mpsc::channel();
-    let pinned = w.clone();
-    app.run_on_main_thread(move || {
-        floating::overlay(&pinned);
-        let _ = tx.send(());
-    })
-    .map_err(|e| e.to_string())?;
-    let _ = rx.recv_timeout(Duration::from_secs(2));
+    let _ = w.set_position(PhysicalPosition::new(monitor.left, monitor.top));
+    let _ = w.set_size(PhysicalSize::new((monitor.right - monitor.left) as u32, (monitor.bottom - monitor.top) as u32));
+    floating::memory_low(&w, false);
     w.show().map_err(|e| e.to_string())?;
-    log::info!("settings: opened");
     if let Some(h) = floating::hwnd(&w) {
         crate::services::win::foreground(h.0 as isize);
     }
@@ -96,24 +88,27 @@ pub fn close(app: &AppHandle) {
         return;
     }
     publish(app, |s| s.open = false);
-    log::info!("settings: closing");
-    // Let the page play its 180 ms fade before the window goes.
+    // Let the page play its 180 ms fade before the window hides.
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(190));
         if STATE.lock().unwrap().open {
             return; // reopened meanwhile
         }
-        if let Some(w) = app.get_webview_window(LABEL) {
+        // Hand focus back from the window's own (main) thread while it still holds
+        // the foreground, then hide. From this timer thread Windows refuses the switch
+        // and win::foreground would fall back to an Alt tap, which opens the app's menu.
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(w) = handle.get_webview_window(LABEL) else { return };
             let focused = w.is_focused().unwrap_or(false);
-            if let Err(e) = w.destroy() {
-                log::warn!("settings: destroy failed: {e}");
-            }
             let previous = std::mem::take(&mut *PREVIOUS.lock().unwrap());
             if focused && previous != 0 && crate::services::win::is_window(previous) {
                 crate::services::win::foreground(previous);
             }
-        }
+            let _ = w.hide();
+            floating::memory_low(&w, true);
+        });
     });
 }
 

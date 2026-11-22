@@ -9,6 +9,11 @@ mod theme;
 use tauri::RunEvent;
 use tauri_plugin_autostart::MacosLauncher;
 
+/// The elevated winget helper (see main.rs and services/installs.rs).
+pub fn update_worker(plan: &str, events: &str) -> i32 {
+    services::installs::worker_main(std::path::Path::new(plan), std::path::Path::new(events))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let ipc_call = ipc::parse(std::env::args());

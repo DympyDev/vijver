@@ -70,7 +70,6 @@
 </script>
 
 <main
-  style:--backdrop-sharp={bd ? `url(${bd.sharp})` : "none"}
   style:--backdrop-blurred={bd ? `url(${bd.blurred})` : "none"}
   style:--backdrop-size={bd ? `${bd.width}px ${bd.height}px` : "cover"}
   style:padding="{SIZE.outerMargin}px 0 {SIZE.outerMargin}px {SIZE.outerMargin}px"
@@ -113,8 +112,9 @@
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    /* The strip itself shows the bare desktop, hiding LeopardWM columns peeking in behind. */
-    background: var(--backdrop-sharp) 0 0 / var(--backdrop-size) no-repeat fixed, var(--back-surface, #131313);
+    /* Transparent like Pond's: LeopardWM columns scroll in behind the sidebar and show
+       around the cards (which carry their own blurred-wallpaper backdrop). */
+    background: transparent;
   }
   .stack {
     display: flex;

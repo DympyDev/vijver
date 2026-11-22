@@ -99,12 +99,13 @@ pub fn close(app: &AppHandle) {
     // back makes the next show() a no-op (it'd take focus while staying invisible).
     let previous = std::mem::take(&mut *PREVIOUS.lock().unwrap());
     if let Some(w) = popup(app) {
+        // Focus back first, while the popup still holds it, then hide.
         let focused = w.is_focused().unwrap_or(false);
-        let _ = w.hide();
-        floating::memory_low(&w, true);
         if focused && previous != 0 && win::is_window(previous) {
             win::foreground(previous);
         }
+        let _ = w.hide();
+        floating::memory_low(&w, true);
     }
     set_state(app, PopupState::default());
     super::toast::sync(app);

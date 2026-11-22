@@ -7,13 +7,13 @@
 //! - Updates: `winget upgrade` lists app upgrades (checked a minute after start, then
 //!   every 12 h); Windows Update's pending restart shows as "restart". Starting the
 //!   update upgrades each package in turn (`winget upgrade --id … --silent`), one job
-//!   row per package with its download progress. Machine-wide installers may still
-//!   ask for elevation (UAC).
+//!   row per package with its download progress. The batch runs in an elevated helper
+//!   (one UAC prompt), because machine-wide installers fail to upgrade otherwise.
 //!
 //! Publishes `installs` = { jobs, updates: { status, packages } }.
 
 use crate::state;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
@@ -41,7 +41,7 @@ pub struct Job {
     finished: Option<Instant>,
 }
 
-#[derive(Serialize, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Package {
     pub id: String,
@@ -216,14 +216,14 @@ fn parse_progress(line: &str) -> Option<f32> {
     Some((pct / 100.0).clamp(0.0, 1.0))
 }
 
-fn upgrade_one(app: &AppHandle, p: &Package) -> bool {
-    let job = format!("winget:{}", p.id);
-    let _ = set_job(app, &job, &p.name, "installing", -1, "");
+/// Run `winget upgrade` for one package, calling `report(percent)` as its progress bar
+/// redraws. Returns winget's exit code (0 = upgraded).
+fn run_upgrade(id: &str, mut report: impl FnMut(i32)) -> i32 {
     let child = winget()
         .args([
             "upgrade",
             "--id",
-            &p.id,
+            id,
             "--exact",
             "--silent",
             "--accept-package-agreements",
@@ -232,10 +232,7 @@ fn upgrade_one(app: &AppHandle, p: &Package) -> bool {
         ])
         .stdout(Stdio::piped())
         .spawn();
-    let Ok(mut child) = child else {
-        let _ = set_job(app, &job, &p.name, "failed", -1, "winget didn't start");
-        return false;
-    };
+    let Ok(mut child) = child else { return -1 };
     // Follow the progress bar as it redraws.
     if let Some(mut out) = child.stdout.take() {
         let mut buf = [0u8; 4096];
@@ -251,7 +248,7 @@ fn upgrade_one(app: &AppHandle, p: &Package) -> bool {
                         let pct = (f * 100.0).round() as i32;
                         if pct != last {
                             last = pct;
-                            let _ = set_job(app, &job, &p.name, "installing", pct, "");
+                            report(pct);
                         }
                     }
                     line.clear();
@@ -261,10 +258,71 @@ fn upgrade_one(app: &AppHandle, p: &Package) -> bool {
             }
         }
     }
-    let ok = child.wait().map(|s| s.success()).unwrap_or(false);
-    let _ = set_job(app, &job, &p.name, if ok { "installed" } else { "failed" }, -1, "");
-    log::info!("installs: {} {}", p.id, if ok { "upgraded" } else { "failed" });
-    ok
+    child.wait().ok().and_then(|s| s.code()).unwrap_or(-1)
+}
+
+// ---------- the elevated update worker ----------
+//
+// Machine-wide installers only upgrade from an elevated process, so "Update" runs the
+// whole batch in `vijver.exe update-worker <plan.json> <events.jsonl>`, started with
+// the "runas" verb: one UAC prompt, like running winget in an admin terminal. The
+// worker appends one JSON event per line; Vijver follows the file and fills the
+// Installs card.
+
+#[derive(Serialize, Deserialize)]
+struct WorkerEvent {
+    id: String,
+    /// "installing" | "installed" | "failed"
+    status: String,
+    percent: i32,
+    code: i32,
+}
+
+/// Entry point for `vijver.exe update-worker …` (see main.rs): no window, no Tauri.
+pub fn worker_main(plan: &std::path::Path, events: &std::path::Path) -> i32 {
+    use std::io::Write;
+    let packages: Vec<Package> = match std::fs::read_to_string(plan).ok().and_then(|s| serde_json::from_str(&s).ok()) {
+        Some(p) => p,
+        None => return 2,
+    };
+    let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(events) else { return 3 };
+    let mut emit = |id: &str, status: &str, percent: i32, code: i32| {
+        let ev = WorkerEvent { id: id.into(), status: status.into(), percent, code };
+        if let Ok(line) = serde_json::to_string(&ev) {
+            let _ = writeln!(file, "{line}");
+            let _ = file.flush();
+        }
+    };
+    for p in &packages {
+        emit(&p.id, "installing", -1, 0);
+        let code = run_upgrade(&p.id, |pct| emit(&p.id, "installing", pct, 0));
+        emit(&p.id, if code == 0 { "installed" } else { "failed" }, -1, code);
+    }
+    0
+}
+
+/// Start the elevated worker (one UAC prompt). Returns its process handle.
+fn spawn_elevated(plan: &std::path::Path, events: &std::path::Path) -> Result<windows::Win32::Foundation::HANDLE, String> {
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let file = HSTRING::from(exe.as_os_str());
+    let params = HSTRING::from(format!("update-worker \"{}\" \"{}\"", plan.display(), events.display()));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut info) }.map_err(|e| {
+        // ERROR_CANCELLED: the user said no to the UAC prompt.
+        if e.code().0 as u32 == 0x8007_04C7 { "elevation declined".to_string() } else { e.to_string() }
+    })?;
+    Ok(info.hProcess)
 }
 
 fn check(app: &AppHandle) {
@@ -337,9 +395,11 @@ pub async fn updates_check(app: AppHandle) {
     let _ = tauri::async_runtime::spawn_blocking(move || check(&app)).await;
 }
 
-/// Upgrade every listed package, one at a time.
+/// Upgrade every listed package, one at a time, in the elevated worker.
 #[tauri::command]
 pub fn updates_start(app: AppHandle) -> Result<(), String> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::WaitForSingleObject;
     let packages = {
         let s = snapshot();
         if s.updates.status == "updating" {
@@ -350,14 +410,57 @@ pub fn updates_start(app: AppHandle) -> Result<(), String> {
     if packages.is_empty() {
         return Err("nothing to update".into());
     }
+    let dir = std::env::temp_dir();
+    let tag = std::process::id();
+    let plan = dir.join(format!("vijver-update-{tag}.json"));
+    let events = dir.join(format!("vijver-update-{tag}.jsonl"));
+    std::fs::write(&plan, serde_json::to_string(&packages).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::write(&events, "").map_err(|e| e.to_string())?;
     update(&app, |s| s.updates.status = "updating".into());
+    let process = match spawn_elevated(&plan, &events) {
+        Ok(h) => h.0 as isize,
+        Err(e) => {
+            log::info!("installs: update not started: {e}");
+            update(&app, |s| s.updates.status = "available".into());
+            let _ = std::fs::remove_file(&plan);
+            let _ = std::fs::remove_file(&events);
+            return Err(e);
+        }
+    };
     std::thread::spawn(move || {
-        let mut failed = vec![];
-        for p in &packages {
-            if !upgrade_one(&app, p) {
-                failed.push(p.clone());
+        let process = HANDLE(process as *mut _);
+        let name = |id: &str| packages.iter().find(|p| p.id == id).map(|p| p.name.clone()).unwrap_or_else(|| id.to_string());
+        let mut read = 0usize;
+        let mut installed: Vec<String> = vec![];
+        loop {
+            let done = unsafe { WaitForSingleObject(process, 300) } == WAIT_OBJECT_0;
+            // Apply whole new lines (the worker may be mid-write).
+            if let Ok(text) = std::fs::read_to_string(&events) {
+                if let Some(end) = text.get(read..).and_then(|t| t.rfind('\n')).map(|i| read + i + 1) {
+                    for line in text[read..end].lines() {
+                        let Ok(ev) = serde_json::from_str::<WorkerEvent>(line) else { continue };
+                        let message = if ev.status == "failed" { format!("winget exit code {:#x}", ev.code as u32) } else { String::new() };
+                        let _ = set_job(&app, &format!("winget:{}", ev.id), &name(&ev.id), &ev.status, ev.percent, &message);
+                        if ev.status == "installed" {
+                            installed.push(ev.id.clone());
+                        }
+                        if ev.status != "installing" {
+                            log::info!("installs: {} {}{}", ev.id, ev.status, if message.is_empty() { String::new() } else { format!(" ({message})") });
+                        }
+                    }
+                    read = end;
+                }
+            }
+            if done {
+                break;
             }
         }
+        unsafe {
+            let _ = CloseHandle(process);
+        }
+        let _ = std::fs::remove_file(&plan);
+        let _ = std::fs::remove_file(&events);
+        let failed: Vec<Package> = packages.iter().filter(|p| !installed.contains(&p.id)).cloned().collect();
         let restart = restart_pending();
         update(&app, |s| {
             s.updates.packages = failed.clone();

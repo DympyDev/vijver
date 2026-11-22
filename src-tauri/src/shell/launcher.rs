@@ -134,12 +134,13 @@ pub fn hide(app: &AppHandle, restore_focus: bool) {
         state::publish(app, "launcher", &st.0);
         std::mem::take(&mut st.1)
     };
+    // Focus back first, while the launcher still holds it, then hide.
     let focused = w.is_focused().unwrap_or(false);
-    let _ = w.hide();
-    floating::memory_low(&w, true);
     if restore_focus && focused && previous != 0 && win::is_window(previous) {
         win::foreground(previous);
     }
+    let _ = w.hide();
+    floating::memory_low(&w, true);
 }
 
 #[tauri::command]

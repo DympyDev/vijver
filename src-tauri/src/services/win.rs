@@ -6,15 +6,15 @@ use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, TRUE};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_MENU,
 };
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
-    SetForegroundWindow, ShowWindow, SW_RESTORE,
+    BringWindowToTop, EnumChildWindows, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    IsWindow, SetForegroundWindow, ShowWindow, SW_RESTORE,
 };
 
 pub fn hwnd(h: isize) -> HWND {
@@ -131,6 +131,23 @@ pub fn foreground(h: isize) -> bool {
         if SetForegroundWindow(w).as_bool() && GetForegroundWindow() == w {
             return true;
         }
+        // Share the current foreground thread's input state for a moment; Windows then
+        // lets this thread move the foreground. No synthetic keys, so nothing reaches
+        // the app (an Alt tap opens a focused app's menu bar).
+        let fg = GetForegroundWindow();
+        let fg_thread = GetWindowThreadProcessId(fg, None);
+        let me = GetCurrentThreadId();
+        if fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, true).as_bool() {
+            let _ = BringWindowToTop(w);
+            let _ = SetForegroundWindow(w);
+            let _ = AttachThreadInput(me, fg_thread, false);
+            if GetForegroundWindow() == w {
+                log::debug!("foreground: via AttachThreadInput");
+                return true;
+            }
+        }
+        log::debug!("foreground: falling back to the Alt tap");
+        // Last resort: the documented foreground-lock workaround (a synthetic Alt tap).
         let key = |flags| INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_MENU, dwFlags: flags, ..Default::default() } },

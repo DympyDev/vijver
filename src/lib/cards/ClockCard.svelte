@@ -109,15 +109,24 @@
       <span class="c" style:top="86px" style:opacity={ramp(hp, 0.6, 0.92)}>{String(now.getDate()).padStart(2, "0")}</span>
       {#if present}
         <span class="divider" style:top="110px"></span>
-        <span class="glyph-box" style:background={low ? `color-mix(in srgb, ${lowColor} 10%, transparent)` : "transparent"}>
-          <span class="glyph" style:color={low || b?.charging ? batteryColor : "var(--text)"}>
-            <Icon src={outlineIcon} width={16} height={16} />
-            <span class="glyph-fill" style:height="{(9.3 * level) / 100}px"></span>
-            {#if b?.charging}<span class="bolt"><Icon src={boltIcon} width={16} height={16} /></span>{/if}
-          </span>
-        </span>
       {/if}
     </button>
+    {#if present}
+      <!-- Pond: the battery glyph is its own target and opens the battery popup. -->
+      <button
+        class="glyph-box"
+        aria-label="Battery {level}%{b?.charging ? ', charging' : ''}"
+        style:background={low ? `color-mix(in srgb, ${lowColor} 10%, transparent)` : "transparent"}
+        onclick={openBattery}
+      >
+        <span class="glyph" style:color={low || b?.charging ? batteryColor : "var(--text)"}>
+          <Icon src={outlineIcon} width={16} height={16} />
+          <span class="glyph-fill" style:height="{(9 * level) / 100}px"></span>
+          <!-- Pond battery/Indicator.qml: a 5x10 bolt just right of the outline. -->
+          {#if b?.charging}<img class="bolt" src={boltIcon} alt="" />{/if}
+        </span>
+      </button>
+    {/if}
   {/if}
 </Card>
 
@@ -273,6 +282,11 @@
     width: 32px;
     height: 32px;
     border-radius: 8px;
+    cursor: pointer;
+    transition: background-color var(--hover-duration) var(--hover-easing);
+  }
+  .glyph-box:hover {
+    background: var(--sidebar-button-hover) !important;
   }
   .glyph {
     position: absolute;
@@ -286,13 +300,15 @@
   }
   .glyph-fill {
     left: 6px;
-    bottom: 2.7px;
+    bottom: 3px;
     width: 4px;
     background: currentColor;
     border-radius: 0.5px;
   }
   .bolt {
-    inset: 0;
-    color: var(--sidebar-background);
+    left: 14px;
+    top: 1px;
+    width: 5px;
+    height: 10px;
   }
 </style>

@@ -124,7 +124,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     launcher::init(app)?;
     toast::init(app)?;
     osd::init(app)?;
-    settings::init(app);
+    settings::init(app)?;
     Ok(())
 }
 

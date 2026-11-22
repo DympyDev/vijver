@@ -1,11 +1,11 @@
-// The sidebar backdrop (Phase 0 spike D). The strip shows the sharp wallpaper; cards
-// show a pre-blurred copy. Both are monitor-sized and drawn with
+// The sidebar backdrop (Phase 0 spike D): the cards show a pre-blurred copy of the
+// wallpaper (the strip itself is transparent, like Pond's). It's drawn with
 // `background-attachment: fixed`, which lines them up because the sidebar window's
 // top-left is the monitor's top-left.
 import { call, isTauri } from "$lib/bridge";
 import { wallpaper } from "$lib/services";
 
-export type Backdrop = { sharp: string; blurred: string; width: number; height: number };
+export type Backdrop = { blurred: string; width: number; height: number };
 
 function load(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -60,20 +60,17 @@ export class BackdropState {
   private async build() {
     const dataUrl = await call<string | null>("wallpaper_data");
     if (!dataUrl) return this.swap(null);
-    const [img, { width, height, scale }] = await Promise.all([load(dataUrl), monitorSize()]);
+    const [img, { width, height }] = await Promise.all([load(dataUrl), monitorSize()]);
     // Blurred copy at quarter resolution (the blur hides the detail and it's far cheaper).
     const down = 4;
     const crop = Math.min(width, STRIP_CSS_WIDTH);
-    const [sharp, blurred] = await Promise.all([
-      render(img, width, height, crop, scale, 0),
-      render(img, width, height, crop, 1 / down, this.blurRadius / down),
-    ]);
-    this.swap({ sharp, blurred, width: crop, height });
+    const blurred = await render(img, width, height, crop, 1 / down, this.blurRadius / down);
+    this.swap({ blurred, width: crop, height });
   }
 
   private swap(next: Backdrop | null) {
     const old = this.value;
     this.value = next;
-    if (old) setTimeout(() => [old.sharp, old.blurred].forEach(URL.revokeObjectURL), 1000);
+    if (old) setTimeout(() => URL.revokeObjectURL(old.blurred), 1000);
   }
 }
