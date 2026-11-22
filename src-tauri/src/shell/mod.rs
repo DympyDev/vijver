@@ -175,6 +175,35 @@ pub fn sidebar_settled(app: AppHandle, window: WebviewWindow, expanded: bool) {
     }
 }
 
+/// Pond's input mask: the sidebar takes clicks only on its two card stacks; the gap
+/// between them passes through to the windows LeopardWM scrolls in behind it.
+/// `top_end` / `bottom_start` are where the top stack ends and the bottom stack begins
+/// (logical px, window coordinates). A window region does the job on Windows: outside
+/// it the window neither draws nor hit-tests, and the gap is transparent anyway.
+#[tauri::command]
+pub fn sidebar_input_region(window: WebviewWindow, top_end: f64, bottom_start: f64) {
+    use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, HGDIOBJ, RGN_OR};
+    let Some(h) = hwnd(&window) else { return };
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let top = (top_end * scale).ceil() as i32;
+    let bottom = (bottom_start * scale).floor() as i32;
+    // Generous right/bottom edges: the region must survive the AppBar resizing the
+    // window on collapse/expand without being recomputed.
+    const FAR: i32 = 100_000;
+    unsafe {
+        if bottom - top < 2 {
+            let _ = SetWindowRgn(h, None, true); // no gap: the whole window
+            return;
+        }
+        let region = CreateRectRgn(0, 0, FAR, top);
+        let lower = CreateRectRgn(0, bottom, FAR, FAR);
+        CombineRgn(Some(region), Some(region), Some(lower), RGN_OR);
+        let _ = DeleteObject(HGDIOBJ(lower.0));
+        // The window owns `region` from here on.
+        let _ = SetWindowRgn(h, Some(region), true);
+    }
+}
+
 pub fn shutdown() {
     appbar::detach_all();
 }

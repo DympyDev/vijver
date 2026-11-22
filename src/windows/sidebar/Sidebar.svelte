@@ -60,6 +60,36 @@
   );
   const bd = $derived(backdrop.value);
 
+  // Pond's input mask: only the two stacks take clicks; the gap between them passes
+  // through to the windows behind (shell::sidebar_input_region). Some slack keeps
+  // things that poke out of a stack (slider bubble, "Copy'd" tag) drawn and clickable.
+  let topStack: HTMLDivElement;
+  let bottomStack: HTMLDivElement;
+  $effect(() => {
+    let sent = [-1, -1];
+    let frame = 0;
+    const report = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const topEnd = Math.ceil(topStack.getBoundingClientRect().bottom + 8);
+        const bottomStart = Math.floor(bottomStack.getBoundingClientRect().top - 24);
+        if (topEnd === sent[0] && bottomStart === sent[1]) return;
+        sent = [topEnd, bottomStart];
+        call("sidebar_input_region", { topEnd, bottomStart }).catch(() => {});
+      });
+    };
+    const observer = new ResizeObserver(report);
+    observer.observe(topStack);
+    observer.observe(bottomStack);
+    window.addEventListener("resize", report);
+    report();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", report);
+      cancelAnimationFrame(frame);
+    };
+  });
+
   // Feedback drawn inside this (expanded) sidebar; otherwise the osd window shows it.
   const inlineFeedback = $derived.by(() => {
     const f = feedback.value;
@@ -74,7 +104,7 @@
   style:--backdrop-size={bd ? `${bd.width}px ${bd.height}px` : "cover"}
   style:padding="{SIZE.outerMargin}px 0 {SIZE.outerMargin}px {SIZE.outerMargin}px"
 >
-  <div class="stack top">
+  <div class="stack top" bind:this={topStack}>
     {#each cards as { name, entry } (name)}
       <entry.component progress={progress.current} {...entry.props} />
     {/each}
@@ -84,7 +114,7 @@
       </Card>
     {/if}
   </div>
-  <div class="stack">
+  <div class="stack" bind:this={bottomStack}>
     <ScreenshotPreview progress={progress.current} />
     {#if inlineFeedback === "brightness"}
       <Card width={156} height={36} radius={16}>

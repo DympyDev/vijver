@@ -103,6 +103,7 @@ const commands: Record<string, (args: any) => any> = {
   state_get: ({ name }) => store[name] ?? null,
   sidebar_toggle: () => publish("sidebar", { expanded: !store.sidebar.expanded }),
   sidebar_settled: () => {},
+  sidebar_input_region: () => {},
   wallpaper_data: () => null,
   theme_set: ({ id }) => publish("config", { ...store.config, theme: id }),
   sidebar_monitor: () => "MOCK",
