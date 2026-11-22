@@ -20,7 +20,12 @@ Vijver is a sidebar shell next to LeopardWM, modelled on the Pond shell for niri
 
 **Why:** drag-and-drop in a minimap (Pond drags windows between workspaces and reorders them). The existing `move-to-workspace` only acts on the focused window, so a drag has to steal focus, move, and then try to restore focus. niri has `move-window-to-workspace --window-id`.
 
-## 3. Nice to have
+## 3. Reorder workspaces: `lwm move-workspace <from> <to>` (optionally `--monitor`)
+
+**What:** move workspace N to position M, shifting the ones in between, with its windows, column layout and name travelling with it (niri: `move-workspace-to-index`).
+
+**Why:** Pond's minimap lets you drag a whole workspace up or down by its number. Today a client can only emulate it by moving every window of every affected workspace one at a time (each one focused first), which takes seconds, visibly shuffles windows, splits stacked/tabbed columns, and leaves the `[workspaces] names` in config.toml attached to the old positions. Vijver's window drag-and-drop works with today's CLI; workspace reordering is on hold until this exists.
+
+## 4. Nice to have
 
 - A stable window `id` in the subscribe stream next to `hwnd` (HWNDs are reused by Windows).
-- Workspace reordering (`move-workspace-to-index`), for dragging whole workspaces in the minimap.
