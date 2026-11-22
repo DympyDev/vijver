@@ -1,4 +1,4 @@
-// The sidebar backdrop (Phase 0 spike D): the cards show a pre-blurred copy of the
+// The sidebar backdrop: the cards show a pre-blurred copy of the
 // wallpaper (the strip itself is transparent, like Pond's). It's drawn with
 // `background-attachment: fixed`, which lines them up because the sidebar window's
 // top-left is the monitor's top-left.

@@ -1,10 +1,10 @@
 //! Left-edge AppBar: the Windows equivalent of a layer-shell exclusive zone.
 //!
-//! Lessons from the Phase 0 spike (docs/PLAN.md §6b):
+//! Lessons from the first prototype (docs/port-log.md):
 //! - tao re-applies its own extended styles (e.g. on `show()`), dropping WS_EX_TOOLWINDOW,
 //!   and LeopardWM then tiles us. We intercept WM_STYLECHANGING and pin the styles.
-//! - Scrolling layouts let neighbour columns peek in under the strip: stay HWND_TOPMOST,
-//!   except while a fullscreen app owns the monitor (ABN_FULLSCREENAPP).
+//! - Stay HWND_TOPMOST so the cards sit above the columns LeopardWM scrolls in behind
+//!   the strip, except while a fullscreen app owns the monitor (ABN_FULLSCREENAPP).
 //! - Clicks must not take focus from the user's app: WS_EX_NOACTIVATE + MA_NOACTIVATE.
 //! - Explorer drops the reservation when our window dies, so crashes don't leak it.
 

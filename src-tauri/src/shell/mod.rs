@@ -1,4 +1,5 @@
-//! Shell windows. Phase 1: one sidebar per monitor (Pond's `Variants { model: screens }`).
+//! Shell windows: one sidebar per monitor (like Pond's `Variants { model: screens }`), plus
+//! the shared popup, launcher, toast, feedback and settings windows.
 
 pub mod appbar;
 pub mod floating;
@@ -96,7 +97,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     });
     wallpaper::refresh(app);
 
-    // TODO(phase 2+): follow monitor hot-plug.
+    // TODO: follow monitor hot-plug (ROADMAP.md).
     for (i, monitor) in app.available_monitors()?.into_iter().enumerate() {
         let scale = monitor.scale_factor();
         let pos = monitor.position().to_logical::<f64>(scale);

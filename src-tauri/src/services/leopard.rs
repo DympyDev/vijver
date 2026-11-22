@@ -6,7 +6,7 @@
 //!   `workspace_state` re-sends full membership snapshots on change; `layout_changed`
 //!   gives column order for the visible workspace.
 //! - Actions: `lwm workspace N`; focus-by-hwnd is done with Win32 (LeopardWM 0.3.3 has
-//!   no focus-by-id; it follows foreground changes), see docs/PLAN.md §6b.
+//!   no focus-by-id; it follows foreground changes), see docs/port-log.md.
 
 use super::win;
 use crate::state;

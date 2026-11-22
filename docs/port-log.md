@@ -1,4 +1,6 @@
-# Vijver: Pond shell for Windows (analysis and plan)
+# Port log: how Vijver started as a Windows port of Pond
+
+> **Historical record.** Vijver began as a port of Butterfly Pond's Quickshell shell (phases 0 to 7 below, November 2026) and has since become a Pond-*inspired* Windows shell. This file keeps the original analysis, the phase-by-phase notes and the Windows lessons learned along the way. Upcoming work lives in [ROADMAP.md](../ROADMAP.md); this log is no longer updated for new features.
 
 Source analysed: `bflycomputer/pond-interface` @ `7825829` (2026-11-20), `shell/` folder (~17k lines QML + Python).
 License: **BSD-3-Clause** (© Butterfly Interaction Inc.). Porting is allowed. Keep the copyright notice in `LICENSE`/about screen, and don't use "Butterfly" or "Pond" to brand or endorse this project.
@@ -212,7 +214,7 @@ vijver/
 
 ## 6b. Phase 0 results (2026-11-21): all four spikes pass
 
-Code in `spikes/` (throwaway). Machine: 2880×1800 at 150%, LeopardWM 0.3.3, Windows 26H2 build 26300.
+Code was in `spikes/` (removed during the post-port cleanup; see git history). Machine: 2880×1800 at 150%, LeopardWM 0.3.3, Windows 26H2 build 26300.
 
 **A: AppBar sidebar: PASS, with three required tweaks.**
 - `ABM_NEW` + `ABM_SETPOS` (left edge) shrinks the work area as expected: 166 logical → 249 physical px, collapsed 58 → 87 px.

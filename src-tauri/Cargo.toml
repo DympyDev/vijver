@@ -1,7 +1,7 @@
 [package]
 name = "vijver"
 version = "0.1.0"
-description = "A Pond-style sidebar shell for Windows"
+description = "A Pond-inspired desktop shell for Windows"
 edition = "2024"
 
 [lib]

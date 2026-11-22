@@ -1,32 +1,32 @@
 # Vijver
 
-A Windows port of the [Butterfly Pond](https://github.com/bflycomputer/pond-interface) shell's sidebar, meant to run next to LeopardWM (a niri-style scrolling tiler for Windows). Tauri 2 + Svelte 5 + Rust. *Vijver* is Dutch for pond.
+A Pond-inspired desktop shell for Windows 11, made to sit next to LeopardWM (a niri-style scrolling tiler for Windows). *Vijver* is Dutch for pond.
 
-Status: **Phase 7 (all planned phases done)**. The sidebar reserves the left edge and collapses like Pond's. It has:
-- the clock, with calendar and battery/power-mode popups
-- the LeopardWM workspaces minimap with app icons
-- the media player
-- notifications (count, latest senders, inline preview, a notification center and toasts)
-- installs progress (winget upgrades, or anything reporting over IPC) and a screenshot preview
-- Wi-Fi, Sound and Bluetooth panels
+Vijver started as a port of [Butterfly Pond](https://github.com/bflycomputer/pond-interface)'s Quickshell shell and keeps its look and motion, but it's built for Windows: Windows' own notifications, audio, Wi-Fi, Bluetooth, power modes, winget and Start-menu apps. Built with Tauri 2, Svelte 5 and Rust.
 
-**Alt+Space** opens the launcher: apps, calculator, session commands, themes and web search. Volume, brightness and keyboard-layout changes flash Pond-style indicators. The sidebar's Settings button opens Pond's settings overlay: themes, sidebar cards, brightness, Vijver's options, system information and the session buttons. The roadmap and phase notes are in [docs/PLAN.md](docs/PLAN.md); requests for LeopardWM are drafted in [docs/leopardwm-requests.md](docs/leopardwm-requests.md).
+## What's in it
 
-## Develop
+**Sidebar** (reserves the left edge, collapses to a slim column, windows scroll in behind it):
+- clock with calendar and battery/power-mode popups
+- LeopardWM workspace minimap with app icons; drag a window to another workspace or position
+- media player for whatever is playing (Spotify, browsers, …)
+- notifications from Windows' notification center: count, latest senders, inline preview, a notification center, toasts
+- installs and app updates (winget), screenshot preview
+- Wi-Fi, Sound and Bluetooth panels; volume, brightness and keyboard-layout indicators
 
-Needs Rust (MSVC toolchain + VS Build Tools with the C++ workload), Node 24 and pnpm.
+**Launcher** (Alt+Space): Start-menu apps with fuzzy search and recents, calculator, lock/sleep/restart/shut down, themes, web search.
 
-```powershell
-pnpm install
-pnpm tauri dev        # the real shell
-pnpm dev              # UI only, in a browser, against an in-memory mock (src/lib/mock.ts)
-```
+**Settings** (the sidebar's settings button): themes, sidebar cards and order, brightness, Vijver's options, system information, session buttons, app updates.
 
-Release binary: `pnpm tauri build --no-bundle` → `src-tauri\target\release\vijver.exe`.
+What's coming next (a consistent theme system with a grid picker and an editor, more widgets, per-widget settings) is in [ROADMAP.md](ROADMAP.md).
 
-`tauri dev` can't replace a running `vijver.exe` after a Rust change; quit it first with `vijver ipc app quit`.
+## Run it
 
-Notifications need package identity: Windows only lets packaged apps read the notification center. With Developer Mode on, register the sparse package once against the build you run, then restart Vijver:
+Needs Windows 11 and the WebView2 runtime (included with Windows 11). LeopardWM is optional: without it the minimap shows a notice and everything else works.
+
+There's no installer yet; build from source (see below) and start `src-tauri\target\release\vijver.exe`. To start it at sign-in, turn on **Settings → System → Start with Windows** from the release build.
+
+Reading notifications needs package identity (Windows only lets packaged apps read the notification center). With Developer Mode on, register Vijver's sparse package once against the build you run, then restart Vijver:
 
 ```powershell
 pnpm identity            # against target\debug (pnpm tauri dev)
@@ -34,52 +34,65 @@ pnpm identity -Release   # against target\release
 pnpm identity -Remove    # undo
 ```
 
+## Develop
+
+Needs Rust (MSVC toolchain + VS Build Tools with the C++ workload), Node 24 and pnpm.
+
+```powershell
+pnpm install
+pnpm tauri dev                  # the real shell
+pnpm dev                        # UI only, in a browser, against an in-memory mock (src/lib/mock.ts)
+pnpm tauri build --no-bundle    # release exe: src-tauri\target\release\vijver.exe
+```
+
+Windows locks a running `vijver.exe`, so a rebuild can't replace it: quit Vijver first with `vijver ipc app quit`.
+
 ## Configure
 
-Everything lives in `%APPDATA%\vijver` and is applied as soon as you save. The Settings overlay edits the same files:
+Everything lives in `%APPDATA%\vijver` and applies as soon as you save. The Settings overlay edits the same files.
 
 | File | What |
 |---|---|
 | `config.toml` | theme, sidebar cards and order, launcher hotkey and web-search URL, notification toasts, feedback indicators, autostart (created with comments on first run) |
-| `launcher-history.json` | launch counts used to rank the launcher (safe to delete) |
-| `themes\*.json` | extra themes: `{ "label": "Mine", "extends": "hazel", "tokens": { "accent": "#FFB86C" } }` |
+| `themes\*.json` | your own themes: `{ "label": "Mine", "extends": "hazel", "tokens": { "accent": "#FFB86C" } }` |
 | `user.css` | CSS added to every Vijver window last, so it can override any `--token` or style |
+| `launcher-history.json` | launch counts used to rank the launcher (safe to delete) |
 
-Bundled themes are Pond's: `unthemed`, `daylight` (default), `hazel`, `wisteria`, `north`. Token names are in [src-tauri/themes/daylight.json](src-tauri/themes/daylight.json).
+Bundled themes: `unthemed`, `daylight` (default), `hazel`, `wisteria`, `north` (Pond's palettes for now; see the roadmap). Token names are in [src-tauri/themes/daylight.json](src-tauri/themes/daylight.json).
 
 ## Control it from outside
 
-Like Pond's `qs ipc call`, a second `vijver.exe` forwards its arguments to the running one:
+A second `vijver.exe` forwards its arguments to the running one, so these work from scripts, hotkey tools or LeopardWM:
 
 ```text
 vijver ipc sidebar toggle|expand|collapse
 vijver ipc panel wifi|audio|bluetooth|calendar|battery|notifications
-vijver ipc notifications clear
 vijver ipc settings toggle|open [appearance|system|information]
-vijver ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
-vijver ipc updates check|start
+vijver ipc launcher toggle|show|hide
 vijver ipc volume increase|decrease|muteOutput|muteInput
 vijver ipc media playPause|next|previous
-vijver ipc launcher toggle|show|hide
+vijver ipc notifications clear
+vijver ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
+vijver ipc updates check|start
 vijver ipc theme set <id>
 vijver ipc config reload
 vijver ipc app quit
 ```
 
-## Layout
+## Project layout
 
 ```
-src-tauri/src/   Rust core: state.rs (service pattern), config.rs, theme.rs, ipc.rs,
-                 shell/ (appbar.rs: left-edge AppBar, mod.rs: sidebar windows, popup, launcher, toast, osd, settings),
-                 services/ (one file per integration)
-src-tauri/package sparse package for identity (scripts/identity.ps1)
-src-tauri/themes Pond's themes as JSON (generated: pnpm themes <pond-interface checkout>)
-src/windows/     one entry per window type (sidebar, popup, launcher, toast, osd, settings)
-src/lib/         bridge + mock, service stores, theme application, motion, ui/, cards/, sidebar/
-tools/           port-themes.mjs (QML theme → JSON converter)
-spikes/          Phase 0 prototypes (throwaway)
+src-tauri/src/     Rust core: state.rs (service pattern), config.rs, theme.rs, ipc.rs
+  shell/           windows: appbar.rs (left-edge AppBar), sidebar, popup, launcher, toast, osd, settings
+  services/        one file per integration (LeopardWM, audio, Wi-Fi, notifications, winget, …)
+src-tauri/themes/  bundled themes (JSON)
+src-tauri/package/ sparse package that gives Vijver package identity (scripts/identity.ps1)
+src/windows/       one entry per window type
+src/lib/           bridge + mock, service stores, theme application, motion, ui/, cards/, sidebar/, settings/
+tools/             port-themes.mjs (one-off importer for Pond's QML themes)
+docs/              port-log.md (how the Pond port was built), leopardwm-requests.md
 ```
 
 ## Credits
 
-Design, motion, icons and colour schemes are ported from [pond-interface](https://github.com/bflycomputer/pond-interface) © Butterfly Interaction Inc., BSD-3-Clause ([third_party/pond-interface/LICENSE](third_party/pond-interface/LICENSE)). Vijver is not affiliated with or endorsed by Butterfly. Fonts: Onest, IBM Plex Mono and Instrument Serif (SIL OFL), via Fontsource.
+Design, motion, icons and colour schemes come from [pond-interface](https://github.com/bflycomputer/pond-interface) © Butterfly Interaction Inc., BSD-3-Clause ([third_party/pond-interface/LICENSE](third_party/pond-interface/LICENSE)). Vijver is not affiliated with or endorsed by Butterfly. Fonts: Onest, IBM Plex Mono and Instrument Serif (SIL OFL), via Fontsource.

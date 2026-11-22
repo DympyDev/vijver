@@ -1,6 +1,5 @@
-//! The desktop wallpaper, for the sidebar backdrop (Phase 0 spike D): the strip shows
-//! the sharp wallpaper and each card a blurred slice, so the sidebar reads as desktop
-//! even when LeopardWM columns peek in behind it.
+//! The desktop wallpaper, for the sidebar cards' backdrop: each card shows a blurred
+//! slice of it (the strip itself is transparent).
 //!
 //! Published as `wallpaper` = { path, revision }; windows fetch the bytes with
 //! `wallpaper_data` when the revision changes.

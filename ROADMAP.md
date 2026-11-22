@@ -1,0 +1,62 @@
+# Roadmap
+
+Vijver started as a faithful Windows port of Butterfly Pond's shell (the history is in [docs/port-log.md](docs/port-log.md)). From here on it's a **Pond-inspired Windows shell**: Pond's look and feel stay the starting point, but Vijver is free to differ where Windows, LeopardWM or its own goals call for it.
+
+Status markers: **next** (being worked on or up next), **planned**, **idea** (worth exploring, not committed to), **blocked** (waiting on something outside Vijver).
+
+## Themes
+
+Pond's themes only restyle popups, panels and the settings overlay: every glass theme (Daylight, Hazel, Wisteria, North) shares the same sidebar. Vijver's themes should be consistent across every surface.
+
+- **next**: Own theme format. One token set that covers every surface, including sidebar cards, outlines, buttons, minimap, toasts and the launcher. Versioned JSON in `src-tauri/themes`, maintained by hand instead of generated from Pond (`tools/port-themes.mjs` becomes a one-off importer, then goes).
+- **next**: Rework the bundled themes so each one changes the sidebar too (glass tint, outlines, selection colours), not just the popups.
+- **next**: Theme picker as a grid. Replace Pond's five-disc "plus" with a scrollable grid of theme cards (name, small preview of sidebar + panel colours), with bundled and user themes side by side, and room to grow.
+- **planned**: Theme editor in Settings. Edit tokens live with a preview, start from an existing theme, save as a user theme (`%APPDATA%\vijver\themes\*.json`), export/import.
+- **idea**: Theme follows the Windows light/dark setting or the accent colour; per-theme wallpaper suggestions.
+
+## Widgets
+
+- **planned**: More sidebar widgets. Candidates to pick from: weather, system monitor (CPU/RAM/network), calendar agenda (upcoming events), quick toggles, now-playing queue, clipboard history.
+- **planned**: Per-widget configuration. Each card declares its own settings (schema with defaults); Settings gets a section per widget; values live in `config.toml` under `[widgets.<name>]`.
+- **planned**: Widget layout beyond a single ordered list (e.g. pin to the bottom stack, collapsed-state behaviour per widget).
+- **idea**: Third-party widgets loaded from a folder (ES modules or web components) through the existing card registry.
+
+## Shell
+
+- **planned**: Follow monitor hot-plug (sidebars are created once at startup today).
+- **planned**: Wi-Fi hover in the bottom controls shows upload/download rates (Pond does; not ported).
+- **planned**: Fewer always-alive windows (e.g. toast and feedback in one window) to cut WebView2 memory (about 410–480 MB private today, mostly GPU and browser processes).
+- **idea**: Brightness for external monitors (DDC/CI); only the built-in panel is supported now.
+- **idea**: Wi-Fi: enterprise networks and "add a network" in Vijver instead of Windows Settings; connecting classic Bluetooth devices without Windows Settings.
+
+## Launcher
+
+- **planned**: File search (Windows Search index or Everything).
+- **planned**: Action panel per result (open, open folder, run as admin, uninstall…).
+- **idea**: Clipboard history, extensions.
+
+## Distribution
+
+- **planned**: Installer with a signed sparse package, so notifications work without Developer Mode and `pnpm identity`.
+- **planned**: Updates for Vijver itself.
+- **planned**: Pick a licence for Vijver's own code (the Pond-derived design, icons and palettes stay BSD-3-Clause, see `third_party/pond-interface/LICENSE`).
+
+## Blocked on LeopardWM
+
+Drafted requests: [docs/leopardwm-requests.md](docs/leopardwm-requests.md).
+
+- **blocked**: Reorder workspaces in the minimap (needs `move-workspace`).
+- **blocked**: Live window drag preview and moves without focus hops (need focus/move by HWND).
+- **blocked**: A "launch app" binding in LeopardWM for things like Pond's Super+Enter terminal.
+
+## Known Windows limitations
+
+Not planned unless Windows offers a clean way:
+
+- Windows still shows its own notification banners and volume/brightness flyout next to Vijver's (turn banners off per app, or use Do Not Disturb).
+- A notification's own click action (reply, open a specific chat) can't be invoked from a listener; activating focuses or opens the app instead.
+- The narrow margins and the 6 px gaps between sidebar cards still take clicks (only the big gap between the stacks is click-through, as in Pond).
+
+## Shipped
+
+The port (phases 0 to 7, plus fixes after the first full test): sidebar with clock/calendar/battery, LeopardWM minimap with window drag-and-drop, media, notifications (card, center, toasts), installs and updates via winget, screenshot preview, Wi-Fi/Sound/Bluetooth panels, volume/brightness/keyboard feedback, launcher, settings overlay with Appearance/System/Information, config file with live reload, themes and `user.css`, IPC. Details per phase: [docs/port-log.md](docs/port-log.md).

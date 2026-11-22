@@ -2,9 +2,4 @@ node_modules/
 dist/
 src-tauri/target/
 src-tauri/gen/
-spikes/**/node_modules/
-spikes/**/target/
-spikes/**/build/
-spikes/**/.svelte-kit/
-spikes/**/src-tauri/gen/
 *.log
