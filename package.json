@@ -8,7 +8,6 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "tauri": "tauri",
-    "themes": "node tools/port-themes.mjs",
     "identity": "pwsh -NoProfile -File scripts/identity.ps1"
   },
   "dependencies": {

@@ -1,37 +1,17 @@
-<!-- Pond settings/appearance/Panel.qml: the five theme discs, then rows for screen
-     brightness, wallpaper and display. Vijver adds the sidebar layout (which cards
-     show, in what order, expanded at start) and any themes from the themes folder. -->
+<!-- Appearance: the theme grid (bundled and user themes, live previews), then rows
+     for screen brightness, the sidebar layout (which cards show, in what order,
+     expanded at start), wallpaper and display. -->
 <script lang="ts">
   import { call } from "$lib/bridge";
-  import { brightness, config, theme } from "$lib/services";
+  import { brightness, config } from "$lib/services";
   import Slider from "$lib/ui/Slider.svelte";
   import Toggle from "$lib/ui/Toggle.svelte";
   import Accordion from "./Accordion.svelte";
-  import ThemeButton, { type ThemeDisc } from "./ThemeButton.svelte";
-  import northSymbol from "../../assets/pond/appearance/north-symbol.svg";
-  import daylightSymbol from "../../assets/pond/appearance/daylight-symbol.svg";
-  import unthemedSymbol from "../../assets/pond/appearance/unthemed-symbol.svg";
-  import hazelSymbol from "../../assets/pond/appearance/hazel-symbol.svg";
-  import wisteriaSymbol from "../../assets/pond/appearance/wisteria-symbol.svg";
+  import ThemeGrid from "./ThemeGrid.svelte";
   import chevron from "../../assets/pond/appearance/chevron.svg";
   import Icon from "$lib/ui/Icon.svelte";
 
   let { onnavigate }: { onnavigate: (page: string) => void } = $props();
-
-  const alpha = (hex: string, a: number) => `color-mix(in srgb, ${hex} ${a * 100}%, transparent)`;
-  const discs: ThemeDisc[] = [
-    { key: "north", label: "North", x: 247, y: 2, turn: 0, hoverFill: alpha("#B4C7E8", 0.3), hoverGlyph: "#B4C7E8", activeFill: "#B4C7E8", activeGlyph: "#2F465C", labelColor: "#B4C7E8", symbol: northSymbol },
-    { key: "daylight", label: "Daylight", x: 149, y: 101, turn: 0, hoverFill: "transparent", hoverGlyph: "#F5E4C8", activeFill: "transparent", activeGlyph: "#FFF2DD", gradient: "linear-gradient(180deg, #496070, #E7BDA7)", symbol: daylightSymbol },
-    { key: "unthemed", label: "Unthemed", x: 247, y: 101, turn: 90, hoverFill: "#4C4C4C", hoverGlyph: "white", activeFill: "rgb(255 255 255 / 0.8)", activeGlyph: "#282828", symbol: unthemedSymbol },
-    { key: "hazel", label: "Hazel", x: 345, y: 101, turn: 90, hoverFill: alpha("#D3A95A", 0.3), hoverGlyph: "#EBC98B", activeFill: "#EBC98B", activeGlyph: "#3C2E24", labelColor: "#EBC98B", symbol: hazelSymbol },
-    { key: "wisteria", label: "Wisteria", x: 247, y: 199, turn: 45, hoverFill: alpha("#D1C9FF", 0.3), hoverGlyph: "#D1C9FF", activeFill: "#D1C9FF", activeGlyph: "#38224D", labelColor: "#D1C9FF", symbol: wisteriaSymbol },
-  ];
-
-  const current = $derived(theme.value?.id ?? "");
-  const label = (key: string) => discs.find((d) => d.key === key)?.label ?? theme.value?.available.find((a) => a.id === key)?.label ?? key;
-  let preview = $state("");
-  const extra = $derived((theme.value?.available ?? []).filter((a) => !discs.some((d) => d.key === a.id)));
-  const setTheme = (id: string) => call("theme_set", { id }).catch(console.warn);
 
   let expanded = $state("");
   const toggle = (name: string) => (expanded = expanded === name ? "" : name);
@@ -66,38 +46,10 @@
 </script>
 
 <div class="themes">
-  <span class="caption" style:left="60px" style:top="135px">Theme:</span>
-  <span
-    class="caption"
-    style:left="469px"
-    style:top="135px"
-    style:opacity="1"
-    style:color={discs.find((d) => d.key === current)?.labelColor ?? "color-mix(in srgb, var(--selection) 70%, transparent)"}
-  >{label(current)}</span>
-  <span class="caption" style:left="469px" style:top="159px" style:opacity={preview && preview !== current ? 0.7 : 0}>
-    {preview && preview !== current ? label(preview) : ""}
-  </span>
-  {#each discs as d (d.key)}
-    <ThemeButton
-      theme={d}
-      selected={current === d.key}
-      onclick={() => setTheme(d.key)}
-      onhover={(h) => (h ? (preview = d.key) : preview === d.key && (preview = ""))}
-    />
-  {/each}
+  <ThemeGrid />
 </div>
 
 <div class="fields">
-  {#if extra.length}
-    <Accordion title="Your themes" summary={extra.some((e) => e.id === current) ? label(current) : `${extra.length}`} expanded={expanded === "themes"} ontoggle={() => toggle("themes")}>
-      <div class="list">
-        {#each extra as t (t.id)}
-          <button class="choice" class:on={t.id === current} onclick={() => setTheme(t.id)}>{t.label}</button>
-        {/each}
-      </div>
-    </Accordion>
-  {/if}
-
   <Accordion
     title="Screen brightness"
     summary={b?.available ? `${Math.round(b.value * 100)}%` : "Unavailable"}
@@ -145,18 +97,7 @@
 
 <style>
   .themes {
-    position: relative;
-    width: 580px;
-    height: 320px;
-  }
-  .caption {
-    position: absolute;
-    height: 25px;
-    line-height: 25px;
-    font-size: 15px;
-    color: var(--text);
-    opacity: 0.7;
-    transition: opacity 160ms cubic-bezier(0.33, 1, 0.68, 1);
+    padding: 0 30px 20px;
   }
   .fields {
     padding: 0 30px;
@@ -166,26 +107,6 @@
   }
   .slider {
     padding-top: 5px;
-  }
-  .list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .choice {
-    height: 32px;
-    padding: 0 14px;
-    border-radius: 16px;
-    background: var(--accordion-row);
-    color: var(--text);
-    font-size: 14px;
-  }
-  .choice:hover {
-    background: var(--control-hover);
-  }
-  .choice.on {
-    background: var(--accent);
-    color: var(--surface);
   }
   .cards {
     display: flex;

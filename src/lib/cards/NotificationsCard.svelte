@@ -149,14 +149,14 @@
     white-space: nowrap;
   }
   .bell {
-    color: #b7b7b7;
+    color: color-mix(in srgb, var(--sidebar-foreground) 72%, transparent);
   }
   .caption {
     min-width: 14px;
     text-align: center;
     font-weight: 500;
     font-size: 13px;
-    color: #b7b7b7;
+    color: color-mix(in srgb, var(--sidebar-foreground) 72%, transparent);
   }
   .caption.empty {
     margin-left: 6px;

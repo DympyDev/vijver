@@ -31,7 +31,7 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    color: #f8f9f9;
+    color: var(--sidebar-foreground);
     opacity: 0.6;
     font-weight: 500;
     font-size: 13px;

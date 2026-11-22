@@ -1,6 +1,13 @@
 // In-browser stand-in for the Rust core (see bridge.ts). Mirrors the `state://<name>`
 // + command shape of src-tauri/src/state.rs so services can be developed against it.
 import daylight from "../../src-tauri/themes/daylight.json";
+import hazel from "../../src-tauri/themes/hazel.json";
+import wisteria from "../../src-tauri/themes/wisteria.json";
+import north from "../../src-tauri/themes/north.json";
+import unthemed from "../../src-tauri/themes/unthemed.json";
+
+const bundledThemes = { daylight, hazel, wisteria, north, unthemed } as Record<string, any>;
+const resolveTheme = (id: string) => ({ ...daylight.tokens, ...bundledThemes[id].tokens });
 
 type Handler = (payload: any) => void;
 const listeners = new Map<string, Set<Handler>>();
@@ -14,7 +21,7 @@ const store: Record<string, any> = {
     feedback: { enabled: true },
     startup: { autostart: false },
   },
-  theme: { ...daylight, userCss: "", available: [{ id: "daylight", label: "Daylight" }] },
+  theme: { id: "daylight", label: "Daylight", translucent: true, tokens: daylight.tokens, userCss: "", available: Object.entries(bundledThemes).map(([id, t]) => ({ id, label: t.label })) },
   sidebar: { expanded: true },
   wallpaper: { path: "", revision: 1 },
   workspaces: {
@@ -152,6 +159,11 @@ const commands: Record<string, (args: any) => any> = {
   notifications_clear: () => publish("notifications", { ...store.notifications, items: [], transient: null }),
   notifications_activate: ({ id }) => commands.notifications_dismiss({ id }),
   toast_resize: () => {},
+  themes_list: () =>
+    Object.entries(bundledThemes).map(([id, t]) => ({
+      id, label: t.label, description: t.description ?? "", translucent: t.style === "glass", user: false, tokens: resolveTheme(id),
+    })),
+  themes_open_folder: () => {},
   installs_dismiss: ({ id }) => publish("installs", { ...store.installs, jobs: store.installs.jobs.filter((j: any) => j.id !== id) }),
   installs_launch: () => {},
   updates_check: () => {},

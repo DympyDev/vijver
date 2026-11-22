@@ -50,6 +50,8 @@ pub fn run() {
             shell::popup::popup_close,
             shell::popup::popup_resize,
             theme::theme_set,
+            theme::themes_list,
+            theme::themes_open_folder,
             services::icons::app_icon,
             services::leopard::wm_focus_workspace,
             services::leopard::wm_focus_window,

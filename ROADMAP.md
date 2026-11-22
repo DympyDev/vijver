@@ -6,12 +6,14 @@ Status markers: **next** (being worked on or up next), **planned**, **idea** (wo
 
 ## Themes
 
-Pond's themes only restyle popups, panels and the settings overlay: every glass theme (Daylight, Hazel, Wisteria, North) shares the same sidebar. Vijver's themes should be consistent across every surface.
+Pond's themes only restyle popups, panels and the settings overlay: every glass theme (Daylight, Hazel, Wisteria, North) shares the same sidebar. Vijver's themes are consistent across every surface.
 
-- **next**: Own theme format. One token set that covers every surface, including sidebar cards, outlines, buttons, minimap, toasts and the launcher. Versioned JSON in `src-tauri/themes`, maintained by hand instead of generated from Pond (`tools/port-themes.mjs` becomes a one-off importer, then goes).
-- **next**: Rework the bundled themes so each one changes the sidebar too (glass tint, outlines, selection colours), not just the popups.
-- **next**: Theme picker as a grid. Replace Pond's five-disc "plus" with a scrollable grid of theme cards (name, small preview of sidebar + panel colours), with bundled and user themes side by side, and room to grow.
-- **planned**: Theme editor in Settings. Edit tokens live with a preview, start from an existing theme, save as a user theme (`%APPDATA%\vijver\themes\*.json`), export/import.
+- **done**: Own theme format ([docs/themes.md](docs/themes.md)): format 1 with `style`, `extends` and a description; one token set for every surface, anything a theme leaves out falls back to Daylight; bundled themes maintained by hand (the Pond importer is gone, 19 unused Pond tokens pruned).
+- **done**: Hazel, Wisteria and North tint the sidebar (cards, outlines, dividers, buttons, minimap, notification preview) and have their own accent, instead of sharing Daylight's.
+- **done**: Theme picker as a grid in Settings → Appearance: a live preview per theme drawn with its own tokens over your wallpaper, bundled and user themes side by side, an "Add a theme" tile that opens the themes folder.
+- **next**: Theme editor in Settings. Edit tokens live with a preview (grouped like docs/themes.md), start from an existing theme, save as a user theme (`%APPDATA%\vijver\themes\*.json`), export/import.
+- **planned**: Status colours as tokens (battery, power modes, session buttons, toggles, update badge are fixed today).
+- **planned**: More bundled themes, including a light one (every surface is dark today).
 - **idea**: Theme follows the Windows light/dark setting or the accent colour; per-theme wallpaper suggestions.
 
 ## Widgets
