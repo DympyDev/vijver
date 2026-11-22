@@ -169,9 +169,14 @@
   async function paste() {
     try {
       const pasted = await call<Draft>("theme_paste");
-      draft = { ...pasted, style: pasted.style === "solid" ? "solid" : "glass", extends: pasted.extends ?? "daylight" };
+      // Pasting into a theme of yours replaces its contents: it keeps its id, so Save
+      // overwrites it (Save as new still forks). Anything else becomes a new theme.
+      const own = draft?.id && draft.user ? { id: draft.id, user: true } : { id: null, user: false };
+      // A theme can't extend itself (e.g. JSON copied from this theme's own child).
+      const base = pasted.extends && pasted.extends !== own.id ? pasted.extends : (draft?.extends ?? "daylight");
+      draft = { ...pasted, ...own, style: pasted.style === "solid" ? "solid" : "glass", extends: base };
       saved = "";
-      flash("Pasted; save to keep it");
+      flash(own.id ? "Pasted; save to replace this theme" : "Pasted; save to keep it");
     } catch (e) {
       flash(String(e));
     }
