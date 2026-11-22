@@ -13,7 +13,10 @@ type Base = { key: string; label: string; note?: string };
 export type WidgetSetting =
   | (Base & { kind: "toggle"; default: boolean })
   | (Base & { kind: "choice"; default: string; options: { value: string; label: string }[] })
-  | (Base & { kind: "number"; default: number; min: number; max: number; step: number; unit?: string; zero?: string });
+  | (Base & { kind: "number"; default: number; min: number; max: number; step: number; unit?: string; zero?: string })
+  | (Base & { kind: "text"; default: string; placeholder?: string })
+  /** Pinned apps (Start-menu app ids), edited with a search-and-add list. */
+  | (Base & { kind: "apps"; default: string[]; max: number });
 
 export type WidgetInfo = { name: string; title: string; description: string; settings: WidgetSetting[] };
 
@@ -91,9 +94,84 @@ export const WIDGETS: WidgetInfo[] = [
   },
 ];
 
+WIDGETS.push({
+  name: "shortcuts",
+  title: "Shortcuts",
+  description: "Pinned apps for one-click starts. Collapsed, they stack in one column.",
+  settings: [
+    { key: "apps", label: "Pinned apps", kind: "apps", default: [], max: 16 },
+    { key: "rows", label: "Rows", kind: "number", default: 2, min: 1, max: 4, step: 1 },
+    { key: "columns", label: "Columns", note: "Icons get smaller with four.", kind: "number", default: 3, min: 2, max: 4, step: 1 },
+  ],
+});
+
+WIDGETS.push({
+  name: "stopwatch",
+  title: "Stopwatch",
+  description: "Time what you work on (every stretch goes to stopwatch-log.csv in the config folder), or count down.",
+  settings: [
+    {
+      key: "mode",
+      label: "Mode",
+      kind: "choice",
+      default: "stopwatch",
+      options: [
+        { value: "stopwatch", label: "Stopwatch" },
+        { value: "timer", label: "Timer" },
+      ],
+    },
+    { key: "seconds", label: "Show seconds", note: "Stopwatch.", kind: "toggle", default: true },
+    { key: "today", label: "Today's total", note: "Stopwatch; click it for the work log.", kind: "toggle", default: true },
+    { key: "minutes", label: "Timer length", kind: "number", default: 25, min: 1, max: 120, step: 1, unit: "min" },
+  ],
+});
+
+WIDGETS.push({
+  name: "system",
+  title: "System monitor",
+  description: "CPU, memory, GPU and network load with small graphs. Sampled only while the widget is shown.",
+  settings: [
+    { key: "interval", label: "Update every", kind: "number", default: 2, min: 1, max: 10, step: 1, unit: "s" },
+    { key: "gpu", label: "GPU", note: "3D engine load, as in Task Manager.", kind: "toggle", default: true },
+    { key: "network", label: "Network", note: "Download and upload on your network adapters.", kind: "toggle", default: true },
+    { key: "graphs", label: "Graphs", kind: "toggle", default: true },
+  ],
+});
+
+WIDGETS.push({
+  name: "weather",
+  title: "Weather",
+  description: "Conditions and forecast from Open-Meteo (free, no account). Only the place name and its coordinates are sent; it updates every 30 minutes while shown.",
+  settings: [
+    { key: "place", label: "Place", note: "A town or city, e.g. Utrecht.", kind: "text", default: "", placeholder: "Town or city" },
+    {
+      key: "units",
+      label: "Units",
+      kind: "choice",
+      default: "metric",
+      options: [
+        { value: "metric", label: "°C, km/h" },
+        { value: "imperial", label: "°F, mph" },
+      ],
+    },
+    {
+      key: "forecast",
+      label: "Forecast",
+      kind: "choice",
+      default: "hours",
+      options: [
+        { value: "hours", label: "Hours" },
+        { value: "days", label: "Days" },
+        { value: "none", label: "None" },
+      ],
+    },
+  ],
+});
+
 export const widgetInfo = (name: string) => WIDGETS.find((w) => w.name === name);
 
-export type WidgetValues = Record<string, boolean | string | number>;
+export type WidgetValue = boolean | string | number | string[];
+export type WidgetValues = Record<string, WidgetValue>;
 
 /** A widget's settings: its defaults, overridden by config.toml. Reactive when read in a
  *  $derived or template (it reads the config state). Values of the wrong type are
@@ -103,12 +181,19 @@ export function widgetSettings(name: string): WidgetValues {
   const out: WidgetValues = {};
   for (const s of widgetInfo(name)?.settings ?? []) {
     const v = saved[s.key];
-    const ok = s.kind === "toggle" ? typeof v === "boolean" : s.kind === "number" ? typeof v === "number" : typeof v === "string";
-    out[s.key] = ok ? (v as boolean | string | number) : s.default;
+    const ok =
+      s.kind === "toggle"
+        ? typeof v === "boolean"
+        : s.kind === "number"
+          ? typeof v === "number"
+          : s.kind === "apps"
+            ? Array.isArray(v) && v.every((x) => typeof x === "string")
+            : typeof v === "string";
+    out[s.key] = ok ? (v as WidgetValue) : s.default;
   }
   return out;
 }
 
-export function setWidgetSetting(name: string, key: string, value: boolean | string | number) {
+export function setWidgetSetting(name: string, key: string, value: WidgetValue) {
   return call("config_set", { key: `widgets.${name}.${key}`, value });
 }

@@ -267,7 +267,7 @@ pub fn config_set(app: AppHandle, key: String, value: serde_json::Value) -> Resu
             }
             toml_edit::value(array)
         }
-        // widgets.<widget>.<setting>: a toggle, choice or number.
+        // widgets.<widget>.<setting>: a toggle, choice, number, text or list of strings.
         (k, v) if k.starts_with("widgets.") => {
             let parts: Vec<&str> = k.split('.').collect();
             if parts.len() != 3 || !parts[1..].iter().all(|p| plain_name(p)) {
@@ -276,6 +276,17 @@ pub fn config_set(app: AppHandle, key: String, value: serde_json::Value) -> Resu
             match v {
                 J::Bool(b) => toml_edit::value(*b),
                 J::String(s) if s.len() <= 200 => toml_edit::value(s.as_str()),
+                // A list of strings (e.g. pinned app ids).
+                J::Array(list) if list.len() <= 64 => {
+                    let mut array = toml_edit::Array::new();
+                    for item in list {
+                        match item.as_str() {
+                            Some(s) if s.len() <= 300 => array.push(s),
+                            _ => return Err(format!("{key} takes a list of short strings")),
+                        }
+                    }
+                    toml_edit::value(array)
+                }
                 J::Number(n) => match n.as_i64() {
                     Some(i) => toml_edit::value(i),
                     None => toml_edit::value(n.as_f64().ok_or("not a number")?),

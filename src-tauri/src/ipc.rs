@@ -9,6 +9,8 @@
 //!   vijver ipc volume increase|decrease|muteOutput|muteInput
 //!   vijver ipc media playPause|next|previous
 //!   vijver ipc launcher toggle|show|hide
+//!   vijver ipc stopwatch toggle|reset|label <text>
+//!   vijver ipc timer start [minutes]|cancel
 //!   vijver ipc theme set <id>
 //!   vijver ipc config reload
 //!   vijver ipc app quit
@@ -16,7 +18,7 @@
 //! The second `vijver` process hands its arguments to the running one through
 //! tauri-plugin-single-instance and exits. Bind these from LeopardWM, AutoHotkey, etc.
 
-use crate::services::{audio, media, notifications};
+use crate::services::{audio, media, notifications, stopwatch};
 use crate::{config, shell, theme};
 use tauri::AppHandle;
 
@@ -45,6 +47,15 @@ pub fn dispatch(app: &AppHandle, args: &[String]) {
         ["volume", "muteOutput"] => audio::toggle_mute("output"),
         ["volume", "muteInput"] => audio::toggle_mute("input"),
         ["notifications", "clear"] => notifications::notifications_clear(),
+        ["stopwatch", "toggle"] => Ok(stopwatch::stopwatch_toggle(app.clone())),
+        ["stopwatch", "reset"] => Ok(stopwatch::stopwatch_reset(app.clone())),
+        ["stopwatch", "label", words @ ..] => Ok(stopwatch::stopwatch_label(app.clone(), words.join(" "))),
+        ["timer", "start"] => Ok(stopwatch::timer_start(app.clone(), config::widget_number(app, "stopwatch", "minutes", 25.0))),
+        ["timer", "start", minutes] => match minutes.parse::<f64>() {
+            Ok(m) => Ok(stopwatch::timer_start(app.clone(), m)),
+            Err(_) => Err(format!("not a number of minutes: {minutes}")),
+        },
+        ["timer", "cancel"] => Ok(stopwatch::timer_cancel(app.clone())),
         ["installs", "update", id, name, status, percent, message @ ..] => match percent.parse::<i32>() {
             Ok(p) => crate::services::installs::set_job(app, id, name, status, p, &message.join(" ")),
             Err(_) => Err("percent must be a number".into()),

@@ -9,7 +9,7 @@ export type Config = {
   feedback: { enabled: boolean };
   startup: { autostart: boolean };
   /** [widgets.<name>] tables (see src/lib/cards/widgets.ts). */
-  widgets?: Record<string, Record<string, boolean | string | number>>;
+  widgets?: Record<string, Record<string, boolean | string | number | string[]>>;
 };
 
 export type Theme = {
@@ -23,6 +23,15 @@ export type Theme = {
 
 export type Sidebar = { expanded: boolean };
 export type Wallpaper = { path: string; revision: number };
+
+/** src-tauri/src/services/stopwatch.rs; times are Unix milliseconds. */
+export type Stopwatch = {
+  since: number | null;
+  bankedMs: number;
+  label: string;
+  recent: [number, number][];
+  timer: { endsAt: number; durationMs: number; done: boolean } | null;
+};
 
 export type WmWindow = { hwnd: number; title: string; app: string; iconKey: string; floating: boolean };
 export type WmWorkspace = { index: number; name: string | null; windows: WmWindow[]; activeWindow: number | null };
@@ -138,3 +147,19 @@ export type Installs = {
 export const installs = new ServiceState<Installs>("installs");
 export type Screenshot = { path: string | null; monitor: string | null; revision: number; copied: boolean };
 export const screenshot = new ServiceState<Screenshot>("screenshot");
+export const stopwatch = new ServiceState<Stopwatch>("stopwatch");
+/** src-tauri/src/services/sysmon.rs: CPU/GPU 0..1, memory bytes, network bytes per second. */
+export type SysMon = { cpu: number; gpu: number | null; memUsed: number; memTotal: number; down: number; up: number; interval: number };
+export const sysmon = new ServiceState<SysMon>("sysmon");
+/** src-tauri/src/services/weather.rs (Open-Meteo). */
+export type Weather = {
+  status: "off" | "no-place" | "loading" | "ok" | "not-found" | "error";
+  place: string;
+  units: "metric" | "imperial";
+  current: { temp: number; feels: number; code: number; day: boolean; wind: number; humidity: number } | null;
+  hours: { time: string; temp: number; code: number; day: boolean; precip: number }[];
+  days: { date: string; max: number; min: number; code: number; precip: number }[];
+  updated: number;
+  error: string;
+};
+export const weather = new ServiceState<Weather>("weather");

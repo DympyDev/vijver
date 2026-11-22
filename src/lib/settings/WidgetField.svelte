@@ -1,15 +1,25 @@
 <!-- One widget setting (src/lib/cards/widgets.ts): label and note on the left, the control
-     on the right: a toggle, a segmented choice, or a slider with its value. Sliders
-     save when released, not on every step (each save rewrites config.toml). -->
+     on the right: a toggle, a segmented choice, a slider with its value or a text field;
+     pinned apps get a list below the label. Sliders save when released and text on
+     Enter or leaving the field, not on every change (each save rewrites config.toml). -->
 <script lang="ts">
   import Toggle from "$lib/ui/Toggle.svelte";
-  import type { WidgetSetting } from "$lib/cards/widgets";
+  import type { WidgetSetting, WidgetValue } from "$lib/cards/widgets";
+  import AppListField from "./AppListField.svelte";
 
-  let {
-    setting,
-    value,
-    onchange,
-  }: { setting: WidgetSetting; value: boolean | string | number; onchange: (v: boolean | string | number) => void } = $props();
+  let { setting, value, onchange }: { setting: WidgetSetting; value: WidgetValue; onchange: (v: WidgetValue) => void } = $props();
+
+  // The text field is edited freely and saved on Enter or blur.
+  let text = $state("");
+  let editing = $state(false);
+  $effect(() => {
+    if (!editing) text = typeof value === "string" ? value : "";
+  });
+  function commitText() {
+    editing = false;
+    const v = text.trim();
+    if (v !== value) onchange(v);
+  }
 
   // The slider's value while it's being dragged.
   let dragging = $state<number | null>(null);
@@ -21,7 +31,7 @@
   });
 </script>
 
-<div class="field">
+<div class="field" class:block={setting.kind === "apps"}>
   <div class="text">
     <span class="label">{setting.label}</span>
     {#if setting.note}<span class="note">{setting.note}</span>{/if}
@@ -34,6 +44,19 @@
         <button role="radio" aria-checked={value === o.value} class:on={value === o.value} onclick={() => onchange(o.value)}>{o.label}</button>
       {/each}
     </span>
+  {:else if setting.kind === "text"}
+    <input
+      class="input"
+      bind:value={text}
+      placeholder={setting.placeholder}
+      aria-label={setting.label}
+      spellcheck="false"
+      onfocus={() => (editing = true)}
+      onblur={commitText}
+      onkeydown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
+    />
+  {:else if setting.kind === "apps"}
+    <AppListField value={Array.isArray(value) ? value : []} max={setting.max} label={setting.label} onchange={(v) => onchange(v)} />
   {:else}
     <span class="number">
       <input
@@ -61,6 +84,28 @@
     display: flex;
     align-items: center;
     gap: 16px;
+  }
+  .field.block {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding-top: 10px;
+  }
+  .input {
+    width: 220px;
+    height: 32px;
+    padding: 0 10px;
+    border: none;
+    border-radius: calc(var(--panel-radius, 8px) * 1.125);
+    outline: none;
+    background: var(--accordion-row);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+  }
+  .input:focus {
+    background: var(--field-focus);
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
   .text {
     flex: 1;

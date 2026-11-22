@@ -59,6 +59,12 @@ pub fn run() {
             theme::theme_copy,
             theme::theme_paste,
             services::fonts::fonts_list,
+            services::stopwatch::stopwatch_toggle,
+            services::stopwatch::stopwatch_reset,
+            services::stopwatch::stopwatch_label,
+            services::stopwatch::stopwatch_open_log,
+            services::stopwatch::timer_start,
+            services::stopwatch::timer_cancel,
             services::icons::app_icon,
             services::leopard::wm_focus_workspace,
             services::leopard::wm_focus_window,
@@ -93,6 +99,7 @@ pub fn run() {
             shell::launcher::launcher_show,
             shell::toast::toast_resize,
             shell::settings::settings_toggle,
+            shell::settings::settings_open_page,
             shell::settings::settings_close,
             shell::settings::settings_session,
             shell::settings::settings_bluetooth,
@@ -133,6 +140,9 @@ pub fn run() {
             services::keyboard::init(handle);
             services::installs::init(handle);
             services::screenshots::init(handle);
+            services::stopwatch::init(handle);
+            services::sysmon::init(handle);
+            services::weather::init(handle);
             log::info!("vijver started; config in {}", paths::config_dir().display());
             Ok(())
         })

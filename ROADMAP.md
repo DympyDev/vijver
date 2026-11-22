@@ -22,7 +22,9 @@ Pond's themes only restyle popups, panels and the settings overlay: every glass 
 
 ## Widgets
 
-- **planned**: More sidebar widgets. Candidates to pick from: weather, system monitor (CPU/RAM/network), calendar agenda (upcoming events), quick toggles, now-playing queue, clipboard history.
+- **done**: New widgets ([docs/widgets.md](docs/widgets.md)): Shortcuts (pinned apps in a configurable grid), Stopwatch (stopwatch with a CSV work log, or a countdown timer), System monitor (CPU, memory, GPU, network with sparklines), Weather (Open-Meteo, hourly or daily forecast).
+- **planned**: Third-party-style widgets: Docker containers (status, start/stop), Claude Code session status.
+- **idea**: More widgets: calendar agenda (upcoming events), quick toggles (Wi-Fi, Bluetooth, Do Not Disturb, night light), clipboard history.
 - **done**: Per-widget configuration ([docs/widgets.md](docs/widgets.md)). Each widget declares its settings with defaults (`src/lib/cards/widgets.ts`); Settings → Appearance → Sidebar has a section per widget with show/hide, order and its settings; values live in `config.toml` under `[widgets.<name>]`. First settings: clock hours and battery, workspaces spare row and minimum rows, media hide delay, notification app icons, how long finished installs stay.
 - **planned**: Widget layout beyond a single ordered list (e.g. pin to the bottom stack, collapsed-state behaviour per widget).
 - **idea**: Third-party widgets loaded from a folder (ES modules or web components) through the existing card registry.

@@ -132,6 +132,13 @@ pub async fn settings_toggle(app: AppHandle, window: WebviewWindow) -> Result<()
     toggle(&app, &window)
 }
 
+/// Open Settings at a page (e.g. "sidebar") from a sidebar card. Async for the same
+/// reason as settings_toggle.
+#[tauri::command]
+pub async fn settings_open_page(app: AppHandle, window: WebviewWindow, page: String) -> Result<(), String> {
+    open(&app, &window, &page)
+}
+
 /// For callers on the main thread (IPC): open or toggle on a worker instead.
 pub fn spawn_open(app: &AppHandle, sidebar: WebviewWindow, page: Option<String>) {
     let app = app.clone();

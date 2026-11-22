@@ -25,6 +25,29 @@ const store: Record<string, any> = {
   theme: { id: "daylight", label: "Daylight", translucent: true, tokens: daylight.tokens, userCss: "", available: Object.entries(bundledThemes).map(([id, t]) => ({ id, label: t.label })) },
   sidebar: { expanded: true },
   wallpaper: { path: "", revision: 1 },
+  stopwatch: { since: null, bankedMs: 0, label: "", recent: [], timer: null },
+  weather: {
+    status: "ok",
+    place: "Utrecht, NL",
+    units: "metric",
+    current: { temp: 7.4, feels: 4.1, code: 2, day: true, wind: 14, humidity: 81 },
+    hours: [
+      { time: "15:00", temp: 8, code: 2, day: true, precip: 10 },
+      { time: "16:00", temp: 7, code: 3, day: true, precip: 20 },
+      { time: "17:00", temp: 6, code: 61, day: false, precip: 60 },
+      { time: "18:00", temp: 6, code: 61, day: false, precip: 70 },
+    ],
+    days: [
+      { date: "2026-11-22", max: 9, min: 3, code: 2, precip: 40 },
+      { date: "2026-11-23", max: 8, min: 2, code: 61, precip: 80 },
+      { date: "2026-11-24", max: 6, min: 0, code: 71, precip: 50 },
+      { date: "2026-11-25", max: 7, min: 1, code: 0, precip: 0 },
+      { date: "2026-11-26", max: 10, min: 4, code: 95, precip: 70 },
+    ],
+    updated: Date.now(),
+    error: "",
+  },
+  sysmon: { cpu: 0.18, gpu: 0.05, memUsed: 9.6 * 1024 ** 3, memTotal: 32 * 1024 ** 3, down: 420 * 1024, up: 35 * 1024, interval: 2 },
   workspaces: {
     available: true,
     focusedMonitor: "MOCK",
@@ -189,6 +212,7 @@ const commands: Record<string, (args: any) => any> = {
   settings_bluetooth: () => commands.settings_close({}),
   brightness_set: ({ value }) => publish("brightness", { available: true, value }),
   system_info: () => ({ os: "Windows 11 Pro 25H2 (build 26300)", host: "LENOVO ThinkPad", board: "LENOVO 21XX", cpu: "AMD Ryzen 7", gpu: "AMD Radeon", memory: "12.0 GiB / 32.0 GiB (38%)", disk: "300.0 GiB / 950.0 GiB (32%) (C:)", version: "0.1.0" }),
+  settings_open_page: () => {},
   config_set: ({ key, value }) => {
     const [a, b, c] = key.split(".");
     if (c) {

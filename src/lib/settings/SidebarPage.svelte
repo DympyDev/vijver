@@ -4,7 +4,7 @@
 <script lang="ts">
   import { call } from "$lib/bridge";
   import { config } from "$lib/services";
-  import { WIDGETS, setWidgetSetting, widgetInfo, widgetSettings } from "$lib/cards/widgets";
+  import { WIDGETS, setWidgetSetting, widgetInfo, widgetSettings, type WidgetValue } from "$lib/cards/widgets";
   import Icon from "$lib/ui/Icon.svelte";
   import Toggle from "$lib/ui/Toggle.svelte";
   import WidgetField from "./WidgetField.svelte";
@@ -37,7 +37,7 @@
   }
 
   let open = $state("");
-  const set = (name: string, key: string, value: boolean | string | number) =>
+  const set = (name: string, key: string, value: WidgetValue) =>
     setWidgetSetting(name, key, value).catch(console.warn);
 </script>
 

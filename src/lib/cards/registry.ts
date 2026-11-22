@@ -7,6 +7,10 @@ import MediaCard from "./MediaCard.svelte";
 import MinimapCard from "./MinimapCard.svelte";
 import NotificationsCard from "./NotificationsCard.svelte";
 import InstallsCard from "./InstallsCard.svelte";
+import ShortcutsCard from "./ShortcutsCard.svelte";
+import StopwatchCard from "./StopwatchCard.svelte";
+import SystemCard from "./SystemCard.svelte";
+import WeatherCard from "./WeatherCard.svelte";
 
 export type CardEntry = { component: Component<any>; props?: Record<string, unknown> };
 
@@ -18,4 +22,8 @@ export const registry: Record<string, CardEntry | null> = {
   notifications: { component: NotificationsCard },
   // Hidden while nothing installs (Pond).
   installs: { component: InstallsCard },
+  shortcuts: { component: ShortcutsCard },
+  stopwatch: { component: StopwatchCard },
+  system: { component: SystemCard },
+  weather: { component: WeatherCard },
 };
