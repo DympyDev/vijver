@@ -53,6 +53,17 @@ New widgets start hidden: turn them on in Settings → Appearance → Sidebar (o
 - **System monitor** samples CPU (system times), memory, the GPU's 3D engine (the performance counter Task Manager uses) and network throughput on physical adapters, only while the widget is in the sidebar.
 - **Docker** uses the `docker` CLI (on PATH, or Docker Desktop's own copy): `docker ps -a` while the widget is shown, and `docker start`/`stop` from the row's hover button. When the CLI can't reach an engine the card says Docker isn't running and offers to start Docker Desktop.
 - **Claude Code** reads Claude Code's own session files (`%USERPROFILE%\.claude\projects\*\*.jsonl`), only the last 256 KB of each recently changed one, every 3 seconds while shown. It shows the session's title (or last prompt), project and branch, and its state from the newest message: *Working* (Claude is replying or a tool is running), *Tool or approval* (a tool call has been quiet for 25 seconds: a long-running tool, or Claude Code waiting for you to allow it), *Your turn* (Claude finished) or *Idle* (quiet for 15 minutes without finishing). Nothing is sent anywhere. The state is inferred, so a slow tool can read as *Tool or approval*.
+
+  **Exact states with Claude Code hooks.** The widget's settings can install Vijver's hooks into Claude Code's user settings (`%USERPROFILE%\.claude\settings.json`; a one-time backup is kept as `settings.json.vijver-backup`). Claude Code then runs `vijver.exe hook` in the background on these events, which records the session's state in `%LOCALAPPDATA%\vijver\claude-state\<session>.json` and exits without output, so it can't block or change anything Claude does:
+
+  | Event | State |
+  |---|---|
+  | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | Working |
+  | `PermissionRequest`, `Notification` (`permission_prompt`, `elicitation_dialog`) | Needs approval |
+  | `Stop`, `StopFailure`, `SessionStart`, `Notification` (`idle_prompt`) | Your turn |
+  | `SessionEnd` | left out of the list |
+
+  A hook state is used while it's at least as new as the transcript, so sessions from before the install (or after removing the hooks) fall back to inference. The hook command is this copy of `vijver.exe` with forward slashes and no spaces (so it runs in Git Bash and PowerShell alike); after moving Vijver, the settings offer *Reinstall*. *Remove* takes out only Vijver's hooks and leaves your own.
 - **Weather** comes from [Open-Meteo](https://open-meteo.com) (free, no account): the place name goes to its geocoding API, the coordinates to its forecast API, every 30 minutes while the widget is shown. Nothing else is sent.
 
 ## Adding a widget or a setting

@@ -168,6 +168,16 @@ export type DockerContainer = { id: string; name: string; image: string; state: 
 export type Docker = { status: "ok" | "stopped" | "missing" | "off"; containers: DockerContainer[]; error: string };
 export const docker = new ServiceState<Docker>("docker");
 /** src-tauri/src/services/claude.rs */
-export type ClaudeSession = { id: string; title: string; project: string; branch: string; state: "working" | "tool" | "done" | "idle"; updated: number };
+export type ClaudeSession = {
+  id: string;
+  title: string;
+  project: string;
+  branch: string;
+  /** approval: exact, from Claude Code hooks; tool: inferred (a tool runs, or approval). */
+  state: "working" | "approval" | "tool" | "done" | "idle";
+  updated: number;
+  /** From a hook rather than inferred from the transcript. */
+  exact: boolean;
+};
 export type Claude = { available: boolean; sessions: ClaudeSession[] };
 export const claude = new ServiceState<Claude>("claude");

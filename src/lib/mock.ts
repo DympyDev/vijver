@@ -59,8 +59,8 @@ const store: Record<string, any> = {
   claude: {
     available: true,
     sessions: [
-      { id: "s1", title: "Add Docker widget", project: "vijver", branch: "main", state: "working", updated: Date.now() - 5000 },
-      { id: "s2", title: "Fix login redirect", project: "web", branch: "fix/login", state: "done", updated: Date.now() - 240000 },
+      { id: "s1", title: "Add Docker widget", project: "vijver", branch: "main", state: "working", updated: Date.now() - 5000, exact: true },
+      { id: "s2", title: "Fix login redirect", project: "web", branch: "fix/login", state: "approval", updated: Date.now() - 240000, exact: true },
     ],
   },
   sysmon: { cpu: 0.18, gpu: 0.05, memUsed: 9.6 * 1024 ** 3, memTotal: 32 * 1024 ** 3, down: 420 * 1024, up: 35 * 1024, interval: 2 },
@@ -230,6 +230,9 @@ const commands: Record<string, (args: any) => any> = {
   system_info: () => ({ os: "Windows 11 Pro 25H2 (build 26300)", host: "LENOVO ThinkPad", board: "LENOVO 21XX", cpu: "AMD Ryzen 7", gpu: "AMD Radeon", memory: "12.0 GiB / 32.0 GiB (38%)", disk: "300.0 GiB / 950.0 GiB (32%) (C:)", version: "0.1.0" }),
   settings_open_page: () => {},
   docker_action: () => {},
+  claude_hooks_status: () => ({ installed: false, current: false, settingsPath: "C:\\Users\\you\\.claude\\settings.json", command: "C:/vijver.exe hook" }),
+  claude_hooks_install: () => {},
+  claude_hooks_uninstall: () => {},
   docker_desktop_start: () => {},
   config_set: ({ key, value }) => {
     const [a, b, c] = key.split(".");

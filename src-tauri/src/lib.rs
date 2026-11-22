@@ -14,6 +14,10 @@ pub fn update_worker(plan: &str, events: &str) -> i32 {
     services::installs::worker_main(std::path::Path::new(plan), std::path::Path::new(events))
 }
 
+pub fn claude_hook() -> i32 {
+    services::claude_hooks::hook_main()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let ipc_call = ipc::parse(std::env::args());
@@ -67,6 +71,9 @@ pub fn run() {
             services::stopwatch::timer_cancel,
             services::docker::docker_action,
             services::docker::docker_desktop_start,
+            services::claude_hooks::claude_hooks_status,
+            services::claude_hooks::claude_hooks_install,
+            services::claude_hooks::claude_hooks_uninstall,
             services::icons::app_icon,
             services::leopard::wm_focus_workspace,
             services::leopard::wm_focus_window,

@@ -16,7 +16,9 @@ export type WidgetSetting =
   | (Base & { kind: "number"; default: number; min: number; max: number; step: number; unit?: string; zero?: string })
   | (Base & { kind: "text"; default: string; placeholder?: string })
   /** Pinned apps (Start-menu app ids), edited with a search-and-add list. */
-  | (Base & { kind: "apps"; default: string[]; max: number });
+  | (Base & { kind: "apps"; default: string[]; max: number })
+  /** A control of its own that isn't a config.toml value (e.g. installing Claude Code hooks). */
+  | (Base & { kind: "custom"; component: "claude-hooks" });
 
 export type WidgetInfo = { name: string; title: string; description: string; settings: WidgetSetting[] };
 
@@ -187,6 +189,7 @@ WIDGETS.push({
     { key: "recent", label: "Sessions from the last", kind: "number", default: 3, min: 1, max: 48, step: 1, unit: "h" },
     { key: "max", label: "At most", kind: "number", default: 4, min: 1, max: 10, step: 1, unit: "sessions" },
     { key: "idle", label: "Idle sessions", note: "Quiet for 15 minutes without finishing.", kind: "toggle", default: true },
+    { key: "hooks", label: "Exact states", kind: "custom", component: "claude-hooks" },
   ],
 });
 
@@ -202,6 +205,7 @@ export function widgetSettings(name: string): WidgetValues {
   const saved = config.value?.widgets?.[name] ?? {};
   const out: WidgetValues = {};
   for (const s of widgetInfo(name)?.settings ?? []) {
+    if (s.kind === "custom") continue;
     const v = saved[s.key];
     const ok =
       s.kind === "toggle"

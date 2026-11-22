@@ -9,7 +9,11 @@
 //! running, or, once the file has been quiet for a while, that it waits for your
 //! approval; an assistant message that ended its turn means it's your turn.
 //!
-//! Published as `claude`: { available, sessions }.
+//! With Vijver's Claude Code hooks installed (claude_hooks.rs) the state comes from
+//! them instead, exactly, including permission prompts ("approval"). A hook state
+//! counts while it's at least as new as the transcript; sessions that ended are left out.
+//!
+//! Published as `claude`: { available, hooks, sessions }.
 
 use crate::{config, state};
 use serde::Serialize;
@@ -34,10 +38,13 @@ pub struct Session {
     pub title: String,
     pub project: String,
     pub branch: String,
-    /// "working", "tool" (a tool runs, or approval is needed), "done" (your turn), "idle".
+    /// "working", "approval" (waiting for you to allow a tool; hooks only), "tool"
+    /// (inferred: a tool runs or approval is needed), "done" (your turn), "idle".
     pub state: String,
     /// Unix ms of the last write.
     pub updated: i64,
+    /// The state came from a hook (exact) rather than the transcript.
+    pub exact: bool,
 }
 
 #[derive(Serialize, Clone, Default, PartialEq)]
@@ -157,24 +164,43 @@ fn scan(cache: &mut HashMap<PathBuf, (SystemTime, u64, Parsed)>, recent: Duratio
             if p.last.is_empty() {
                 return None; // nothing said yet
             }
+            let id = path.file_stem()?.to_string_lossy().into_owned();
             let quiet = now.duration_since(modified).unwrap_or_default();
-            let state = match p.last.as_str() {
-                "end_turn" => "done",
-                _ if quiet > IDLE => "idle",
-                "tool_use" => "tool",
-                _ => "working",
+            // A hook state counts when it's no older than the transcript's last write (with
+            // a little slack: the hook and the transcript write at about the same time).
+            let hook = super::claude_hooks::read_state(&id).filter(|(_, at)| *at + Duration::from_secs(10) >= modified);
+            let (state, exact) = match &hook {
+                Some((s, at)) => {
+                    let since = now.duration_since(*at).unwrap_or_default().min(quiet);
+                    let s = match s.as_str() {
+                        "approval" => "approval",
+                        "done" => "done",
+                        _ if since > IDLE => "idle",
+                        _ => "working",
+                    };
+                    (s, true)
+                }
+                None => {
+                    let s = match p.last.as_str() {
+                        "end_turn" => "done",
+                        _ if quiet > IDLE => "idle",
+                        "tool_use" => "tool",
+                        _ => "working",
+                    };
+                    // A tool call that's still streaming its own output keeps the file busy.
+                    (if s == "tool" && quiet < TOOL_QUIET { "working" } else { s }, false)
+                }
             };
-            // A tool call that's still streaming its own output keeps the file busy.
-            let state = if state == "tool" && quiet < TOOL_QUIET { "working" } else { state };
             let project = Path::new(&p.cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let title = [p.title.as_str(), p.prompt.as_str(), project.as_str()].into_iter().find(|t| !t.trim().is_empty()).unwrap_or("Session");
             Some(Session {
-                id: path.file_stem()?.to_string_lossy().into_owned(),
+                id,
                 title: one_line(title, 80),
                 project,
                 branch: p.branch.clone(),
                 state: state.into(),
                 updated: ms(modified),
+                exact,
             })
         })
         .collect();
@@ -186,6 +212,7 @@ pub fn init(app: &AppHandle) {
     std::thread::spawn(move || {
         let mut cache = HashMap::new();
         let mut last: Option<ClaudeState> = None;
+        super::claude_hooks::prune();
         loop {
             let shown = config::current(&app).sidebar.cards.iter().any(|c| c == "claude");
             if shown {

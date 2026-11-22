@@ -1,7 +1,8 @@
 <!-- Claude Code: recent sessions (src-tauri/src/services/claude.rs reads Claude Code's
      own transcripts) with their title, project and branch, and what they're doing:
-     working, waiting on a tool or your approval, your turn, or idle. Collapsed: one
-     dot per session. -->
+     working, needs your approval (exact, with Vijver's Claude Code hooks installed),
+     waiting on a tool or approval (inferred without hooks), your turn, or idle.
+     Collapsed: one dot per session. -->
 <script lang="ts">
   import Card from "$lib/ui/Card.svelte";
   import { claude } from "$lib/services";
@@ -14,14 +15,22 @@
   const c = $derived(claude.value);
   const sessions = $derived((c?.sessions ?? []).filter((s) => opts.idle || s.state !== "idle"));
 
-  const LABEL: Record<string, string> = { working: "Working", tool: "Tool or approval", done: "Your turn", idle: "Idle" };
+  const LABEL: Record<string, string> = {
+    working: "Working",
+    approval: "Needs approval",
+    tool: "Tool or approval",
+    done: "Your turn",
+    idle: "Idle",
+  };
   const COLOR: Record<string, string> = {
     working: "var(--accent)",
+    approval: "#FFDC67",
     tool: "#FFDC67",
     done: "var(--accent)",
     idle: "var(--sidebar-divider)",
   };
-  const attention = $derived(sessions.filter((s) => s.state === "done" || s.state === "tool").length);
+  const waiting = (state: string) => state === "done" || state === "tool" || state === "approval";
+  const attention = $derived(sessions.filter((s) => waiting(s.state)).length);
 
   // Relative times for tooltips, refreshed each minute.
   let now = $state(Date.now());
@@ -44,7 +53,7 @@
   const width = $derived(lerp(156, 48, wp));
   const detail = $derived(1 - ramp(progress, 0, 0.3));
   const tip = (s: (typeof sessions)[number]) =>
-    `${s.title}\n${[s.project, s.branch].filter(Boolean).join(" · ")}\n${LABEL[s.state]}, ${ago(s.updated)}`;
+    `${s.title}\n${[s.project, s.branch].filter(Boolean).join(" · ")}\n${LABEL[s.state]}, ${ago(s.updated)}${s.exact ? "" : " (inferred)"}`;
 </script>
 
 <Card {width} {height} radius={lerp(12, 16, wp)}>
@@ -53,7 +62,7 @@
   {:else if collapsed}
     <div class="compact">
       {#each sessions as s (s.id)}
-        <span class="dot" class:pulse={s.state === "working" || s.state === "tool"} style:background={COLOR[s.state]} title={tip(s)}></span>
+        <span class="dot" class:pulse={s.state === "working" || s.state === "tool" || s.state === "approval"} style:background={COLOR[s.state]} title={tip(s)}></span>
       {:else}
         <span class="dot" title="No recent Claude Code sessions"></span>
       {/each}
@@ -70,11 +79,11 @@
     {/if}
     {#each sessions as s, i (s.id)}
       <div class="row" style:top="{28 + i * ROW}px" style:opacity={detail} title={tip(s)}>
-        <span class="dot" class:pulse={s.state === "working" || s.state === "tool"} style:background={COLOR[s.state]}></span>
+        <span class="dot" class:pulse={s.state === "working" || s.state === "tool" || s.state === "approval"} style:background={COLOR[s.state]}></span>
         <div class="lines">
           <span class="title">{s.title}</span>
           <span class="meta">
-            <span class="state" class:strong={s.state === "done" || s.state === "tool"}>{LABEL[s.state]}</span>
+            <span class="state" class:strong={waiting(s.state)}>{LABEL[s.state]}</span>
             {#if s.project}· {s.project}{/if}{#if s.branch}&nbsp;· {s.branch}{/if}
           </span>
         </div>

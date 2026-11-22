@@ -6,6 +6,7 @@
   import Toggle from "$lib/ui/Toggle.svelte";
   import type { WidgetSetting, WidgetValue } from "$lib/cards/widgets";
   import AppListField from "./AppListField.svelte";
+  import ClaudeHooksField from "./ClaudeHooksField.svelte";
 
   let { setting, value, onchange }: { setting: WidgetSetting; value: WidgetValue; onchange: (v: WidgetValue) => void } = $props();
 
@@ -31,6 +32,9 @@
   });
 </script>
 
+{#if setting.kind === "custom"}
+  {#if setting.component === "claude-hooks"}<ClaudeHooksField />{/if}
+{:else}
 <div class="field" class:block={setting.kind === "apps"}>
   <div class="text">
     <span class="label">{setting.label}</span>
@@ -77,6 +81,7 @@
     </span>
   {/if}
 </div>
+{/if}
 
 <style>
   .field {
