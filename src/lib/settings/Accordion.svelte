@@ -54,7 +54,7 @@
 
 <style>
   .row {
-    border-radius: 12px;
+    border-radius: calc(var(--panel-radius, 8px) * 1.5);
     background: var(--accordion-row);
     transition:
       border-radius 240ms cubic-bezier(0.65, 0, 0.35, 1),
@@ -62,7 +62,7 @@
     overflow: hidden;
   }
   .row.expanded {
-    border-radius: 16px;
+    border-radius: calc(var(--panel-radius, 8px) * 2);
   }
   .row:has(> .header:not(.static):hover) {
     background: var(--control-hover);

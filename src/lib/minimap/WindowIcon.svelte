@@ -33,7 +33,7 @@
     position: relative;
     display: grid;
     place-items: center;
-    border-radius: 50%;
+    border-radius: calc(var(--control-roundness, 1) * 50%);
     box-shadow: inset 0 0 0 1px var(--workspace-icon-outline);
     background: transparent;
     transition:

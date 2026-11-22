@@ -384,7 +384,7 @@
     position: absolute;
     width: 40px;
     height: 40px;
-    border-radius: 50%;
+    border-radius: calc(var(--control-roundness, 1) * 50%);
     background: var(--workspace-drop-fill);
     box-shadow: inset 0 0 0 1px var(--workspace-drop-stroke);
     pointer-events: none;
@@ -424,14 +424,14 @@
   .empty-active {
     width: 100%;
     height: 100%;
-    border-radius: 50%;
+    border-radius: calc(var(--control-roundness, 1) * 50%);
     background: var(--workspace-launcher-active);
     box-shadow: inset 0 0 0 1px var(--workspace-active-ring);
   }
   .plus {
     width: 100%;
     height: 100%;
-    border-radius: 50%;
+    border-radius: calc(var(--control-roundness, 1) * 50%);
     display: grid;
     place-items: center;
     color: var(--sidebar-foreground);

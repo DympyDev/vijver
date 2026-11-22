@@ -59,7 +59,7 @@
   .session {
     position: absolute;
     inset: 0;
-    border-radius: 12px;
+    border-radius: calc(var(--panel-radius, 8px) * 1.5);
     background: var(--menu-card);
     box-shadow: inset 0 0 0 1px var(--menu-card-border);
     display: grid;
@@ -69,7 +69,7 @@
   .control {
     width: 80px;
     height: 80px;
-    border-radius: 40px;
+    border-radius: calc(var(--control-roundness, 1) * 40px);
     display: grid;
     place-items: center;
     background: var(--session-control);

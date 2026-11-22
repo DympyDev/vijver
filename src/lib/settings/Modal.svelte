@@ -3,13 +3,14 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { theme } from "$lib/services";
+  import { themeTokens } from "$lib/theme/apply.svelte";
   import closeIcon from "../../assets/pond/wifi/close.svg";
   import Icon from "$lib/ui/Icon.svelte";
 
-  let { title, maxHeight, onback, children }: { title: string; maxHeight: number; onback: () => void; children: Snippet } = $props();
+  let { title, maxHeight, width = 580, onback, children }: { title: string; maxHeight: number; width?: number; onback: () => void; children: Snippet } = $props();
 
   const gradient = $derived.by(() => {
-    const g = theme.value?.tokens["modal-gradient"];
+    const g = themeTokens.value["modal-gradient"];
     return g && g !== "none" ? String(g) : null;
   });
 </script>
@@ -20,6 +21,7 @@
   class:translucent={theme.value?.translucent}
   style:background={gradient ?? "var(--modal-surface)"}
   style:max-height="{maxHeight}px"
+  style:width="{width}px"
   onclick={(e) => e.stopPropagation()}
 >
   <h1>{title}</h1>
@@ -34,8 +36,8 @@
 <style>
   .modal {
     position: relative;
-    width: 580px;
-    border-radius: 32px;
+    max-width: calc(100vw - 60px);
+    border-radius: calc(var(--panel-radius, 8px) * 4);
     display: flex;
     flex-direction: column;
     color: var(--text);
@@ -60,7 +62,7 @@
     overflow-y: auto;
     scrollbar-width: none;
     padding-bottom: 30px;
-    border-radius: 0 0 32px 32px;
+    border-radius: 0 0 calc(var(--panel-radius, 8px) * 4) calc(var(--panel-radius, 8px) * 4);
   }
   .back {
     position: absolute;

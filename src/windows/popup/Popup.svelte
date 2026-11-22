@@ -4,7 +4,7 @@
 <script lang="ts">
   import { call } from "$lib/bridge";
   import { popup, theme } from "$lib/services";
-  import { useTheme } from "$lib/theme/apply.svelte";
+  import { themeTokens, useTheme } from "$lib/theme/apply.svelte";
   import Calendar from "$lib/popups/Calendar.svelte";
   import AudioPanel from "$lib/panels/AudioPanel.svelte";
   import BatteryPanel from "$lib/panels/BatteryPanel.svelte";
@@ -19,7 +19,7 @@
   // Pond PanelBackground: a theme gradient if it has one (the calendar has its own
   // token), else the panel surface.
   const gradient = $derived.by(() => {
-    const g = t?.tokens[name === "calendar" ? "calendar-gradient" : "panel-gradient"];
+    const g = themeTokens.value[name === "calendar" ? "calendar-gradient" : "panel-gradient"];
     return g && g !== "none" ? String(g) : null;
   });
 
@@ -63,7 +63,7 @@
     position: absolute;
     left: 0;
     top: 0;
-    border-radius: 8px; /* matches the DWM-rounded window corners */
+    border-radius: var(--panel-window-radius, 8px); /* matches the DWM-rounded window corners */
     box-shadow: inset 0 0 0 1px var(--panel-border);
     overflow: hidden;
   }

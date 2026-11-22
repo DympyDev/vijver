@@ -164,6 +164,15 @@ const commands: Record<string, (args: any) => any> = {
       id, label: t.label, description: t.description ?? "", translucent: t.style === "glass", user: false, tokens: resolveTheme(id),
     })),
   themes_open_folder: () => {},
+  theme_preview: () => {},
+  theme_file: ({ id }) => {
+    const t = bundledThemes[id];
+    return t ? { id, label: t.label, description: t.description ?? "", style: t.style, extends: t.extends ?? null, tokens: t.tokens, user: false } : null;
+  },
+  theme_save: ({ draft }) => draft.id ?? "my-theme",
+  theme_delete: () => {},
+  theme_copy: () => {},
+  theme_paste: () => { throw new Error("the clipboard doesn't hold a theme"); },
   installs_dismiss: ({ id }) => publish("installs", { ...store.installs, jobs: store.installs.jobs.filter((j: any) => j.id !== id) }),
   installs_launch: () => {},
   updates_check: () => {},

@@ -24,7 +24,7 @@
     position: absolute;
     width: 264px;
     height: 264px;
-    border-radius: 16px;
+    border-radius: calc(var(--panel-radius, 8px) * 2);
     overflow: hidden;
     background: var(--menu-card);
     opacity: 0;

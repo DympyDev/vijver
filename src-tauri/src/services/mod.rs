@@ -4,6 +4,7 @@
 pub mod apps;
 pub mod audio;
 pub mod bluetooth;
+pub mod clipboard;
 pub mod brightness;
 pub mod icons;
 pub mod installs;

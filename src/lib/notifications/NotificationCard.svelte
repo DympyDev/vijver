@@ -16,7 +16,7 @@
     panelRow = false,
     showDivider = false,
     closeEnabled = true,
-    radius = 16,
+    radius = "var(--card-radius, 16px)",
     onactivate,
     ondismiss,
   }: {
@@ -25,7 +25,8 @@
     panelRow?: boolean;
     showDivider?: boolean;
     closeEnabled?: boolean;
-    radius?: number;
+    /** Pixels, or any CSS length (the default follows the theme's card radius). */
+    radius?: number | string;
     onactivate?: () => void;
     ondismiss?: () => void;
   } = $props();
@@ -42,7 +43,7 @@
   class:row={panelRow}
   class:solid={!inline && !(panelRow && translucent)}
   class:hovered
-  style:border-radius="{radius}px"
+  style:border-radius={typeof radius === "number" ? `${radius}px` : radius}
   role="button"
   tabindex="-1"
   onpointerenter={() => (hovered = true)}

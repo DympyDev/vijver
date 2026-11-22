@@ -11,6 +11,7 @@
   import ProfileSelector from "$lib/settings/ProfileSelector.svelte";
   import Modal from "$lib/settings/Modal.svelte";
   import AppearancePage from "$lib/settings/AppearancePage.svelte";
+  import ThemeEditor from "$lib/settings/ThemeEditor.svelte";
   import SystemPage from "$lib/settings/SystemPage.svelte";
   import InformationPage from "$lib/settings/InformationPage.svelte";
   import UpdatesBadge from "$lib/settings/UpdatesBadge.svelte";
@@ -37,7 +38,8 @@
     { slot: 6, y: 274, action: "restart", name: "Restart", icon: restartIcon, hover: "#CEF058", control: "#1B322D" },
     { slot: 7, y: 411, action: "shutdown", name: "Power off", icon: powerIcon, hover: "#FE6146", control: "#632B0F", dot: true },
   ] as const;
-  const titles: Record<string, string> = { appearance: "Appearance", system: "System", information: "Information" };
+  const titles: Record<string, string> = { appearance: "Appearance", system: "System", information: "Information", "theme-editor": "Theme editor" };
+  let editorTarget = $state<{ id: string | null; base: string }>({ id: null, base: "daylight" });
 
   const open = $derived(settings.value?.open ?? false);
   let page = $state("");
@@ -71,6 +73,10 @@
       page = s.page;
       history = [];
       if (!s.page) reveal();
+    } else {
+      // Unmount the page so e.g. the theme editor drops its unsaved preview.
+      page = "";
+      history = [];
     }
   });
 
@@ -102,7 +108,10 @@
 
 <svelte:window
   bind:innerHeight={height}
-  onblur={close}
+  onblur={() => {
+    // The colour picker opens its own popup; that isn't leaving Settings.
+    if ((document.activeElement as HTMLInputElement | null)?.type !== "color") close();
+  }}
   onkeydown={(e) => {
     if (e.key === "Escape") page ? back() : close();
   }}
@@ -148,9 +157,11 @@
       </div>
     {:else}
       <div class="page" class:shown={open}>
-        <Modal title={titles[page] ?? page} maxHeight={Math.max(200, height - 70)} onback={back}>
+        <Modal title={titles[page] ?? page} maxHeight={Math.max(200, height - 70)} width={page === "theme-editor" ? 900 : 580} onback={back}>
           {#if page === "appearance"}
-            <AppearancePage onnavigate={navigate} />
+            <AppearancePage onnavigate={navigate} onedit={(t) => ((editorTarget = t), openPage("theme-editor"))} />
+          {:else if page === "theme-editor"}
+            {#key editorTarget}<ThemeEditor target={editorTarget} onclose={back} />{/key}
           {:else if page === "system"}
             <SystemPage onnavigate={navigate} />
           {:else if page === "information"}

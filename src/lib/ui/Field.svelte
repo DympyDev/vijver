@@ -43,7 +43,7 @@
     display: block;
     width: 276px;
     height: 44px;
-    border-radius: 12px;
+    border-radius: calc(var(--panel-radius, 8px) * 1.5);
     background: var(--drawer-fill);
     transition: background-color var(--hover-duration) var(--hover-easing);
   }

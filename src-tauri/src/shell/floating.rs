@@ -1,15 +1,21 @@
 //! Shared setup for Vijver's floating windows (popup, launcher, toast, OSD):
 //! tool-window style pinned against tao's restyling (so LeopardWM never tiles them and
-//! they stay out of the taskbar / Alt+Tab), DWM rounded corners without the DWM border
-//! (the page draws its own), and acrylic behind translucent themes.
+//! they stay out of the taskbar / Alt+Tab), DWM corners without the DWM border (the
+//! page draws its own), and acrylic behind translucent themes.
+//!
+//! DWM only rounds a window's corners by 0, 4 or 8 px, so the theme's `panel-radius`
+//! picks the nearest of those (`set_corners`, the same rule as `windowRadius` in
+//! src/lib/theme/derive.ts, which the pages use to match).
 //!
 //! `activate: false` windows (toast, OSD) never take focus: WS_EX_NOACTIVATE plus
 //! MA_NOACTIVATE on clicks, like the sidebar.
 
-use tauri::WebviewWindow;
+use std::sync::atomic::{AtomicI32, Ordering};
+use tauri::{AppHandle, Manager, WebviewWindow};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
+    DWMWCP_ROUNDSMALL, DWM_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -18,6 +24,44 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const SUBCLASS_ID: usize = 0x7669_6a70;
+
+/// The windows `prepare` set up (they follow the theme's corners).
+const FLOATING: [&str; 4] = ["popup", "launcher", "toast", "osd"];
+/// The current DWM corner preference for floating windows.
+static CORNERS: AtomicI32 = AtomicI32::new(DWMWCP_ROUND.0);
+
+/// DWM's nearest corner for a CSS radius: none, small (4 px) or round (8 px).
+fn corner_for(radius: f64) -> DWM_WINDOW_CORNER_PREFERENCE {
+    if radius <= 0.0 {
+        DWMWCP_DONOTROUND
+    } else if radius <= 6.0 {
+        DWMWCP_ROUNDSMALL
+    } else {
+        DWMWCP_ROUND
+    }
+}
+
+fn apply_corners(h: HWND, corner: DWM_WINDOW_CORNER_PREFERENCE) {
+    unsafe {
+        let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as _, 4);
+    }
+}
+
+/// Follow the theme's panel radius on every floating window (and ones created later).
+pub fn set_corners(app: &AppHandle, radius: f64) {
+    let corner = corner_for(radius);
+    if CORNERS.swap(corner.0, Ordering::Relaxed) == corner.0 {
+        return;
+    }
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        for label in FLOATING {
+            if let Some(h) = app2.get_webview_window(label).as_ref().and_then(hwnd) {
+                apply_corners(h, corner);
+            }
+        }
+    });
+}
 
 pub fn hwnd(w: &WebviewWindow) -> Option<HWND> {
     w.hwnd().ok().map(|h| HWND(h.0 as *mut _))
@@ -60,8 +104,7 @@ pub fn overlay(window: &WebviewWindow) {
     pin(window, true);
     if let Some(h) = hwnd(window) {
         unsafe {
-            let square = windows::Win32::Graphics::Dwm::DWMWCP_DONOTROUND;
-            let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &square as *const _ as _, 4);
+            apply_corners(h, DWMWCP_DONOTROUND);
             let none: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE
             let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &none as *const _ as _, 4);
         }
@@ -75,8 +118,7 @@ pub fn prepare(window: &WebviewWindow, activate: bool) {
     pin(window, activate);
     if let Some(h) = hwnd(window) {
         unsafe {
-            let round = DWMWCP_ROUND;
-            let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, 4);
+            apply_corners(h, DWM_WINDOW_CORNER_PREFERENCE(CORNERS.load(Ordering::Relaxed)));
             let none: u32 = 0xFFFF_FFFE; // DWMWA_COLOR_NONE
             let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &none as *const _ as _, 4);
         }

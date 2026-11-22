@@ -133,7 +133,7 @@
         style:width="{b.w}px"
         style:opacity={b.opacity}
         style:pointer-events={b.opacity > 0.5 ? "auto" : "none"}
-        style:border-radius={b.radii.map((r) => `${r}px`).join(" ")}
+        style:border-radius={b.radii.map((r) => `calc(${r} / 16 * var(--card-radius, 16px))`).join(" ")}
         aria-label={b.slot === 3 ? (progress < 0.5 ? "Collapse sidebar" : "Expand sidebar") : slots[b.slot].name}
         title={b.slot === 3 ? (progress < 0.5 ? "Collapse sidebar" : "Expand sidebar") : slots[b.slot].name}
         onpointerenter={() => (hovered = b.index)}

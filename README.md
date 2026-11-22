@@ -16,7 +16,7 @@ Vijver started as a port of [Butterfly Pond](https://github.com/bflycomputer/pon
 
 **Launcher** (Alt+Space): Start-menu apps with fuzzy search and recents, calculator, lock/sleep/restart/shut down, themes, web search.
 
-**Settings** (the sidebar's settings button): themes, sidebar cards and order, brightness, Vijver's options, system information, session buttons, app updates.
+**Settings** (the sidebar's settings button): theme picker and editor, sidebar cards and order, brightness, Vijver's options, system information, session buttons, app updates.
 
 What's coming next (a consistent theme system with a grid picker and an editor, more widgets, per-widget settings) is in [ROADMAP.md](ROADMAP.md).
 

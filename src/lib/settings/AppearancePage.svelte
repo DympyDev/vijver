@@ -11,7 +11,7 @@
   import chevron from "../../assets/pond/appearance/chevron.svg";
   import Icon from "$lib/ui/Icon.svelte";
 
-  let { onnavigate }: { onnavigate: (page: string) => void } = $props();
+  let { onnavigate, onedit }: { onnavigate: (page: string) => void; onedit: (target: { id: string | null; base: string }) => void } = $props();
 
   let expanded = $state("");
   const toggle = (name: string) => (expanded = expanded === name ? "" : name);
@@ -46,7 +46,7 @@
 </script>
 
 <div class="themes">
-  <ThemeGrid />
+  <ThemeGrid {onedit} />
 </div>
 
 <div class="fields">

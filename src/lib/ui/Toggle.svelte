@@ -32,7 +32,7 @@
     position: relative;
     width: 54px;
     height: 28px;
-    border-radius: 14px;
+    border-radius: calc(var(--control-roundness, 1) * 14px);
     background: rgb(255 255 255 / var(--alpha));
     transition: background-color var(--hover-duration) var(--hover-easing);
   }
@@ -65,7 +65,7 @@
     top: 2px;
     width: 24px;
     height: 24px;
-    border-radius: 12px;
+    border-radius: calc(var(--control-roundness, 1) * 12px);
     display: grid;
     place-items: center;
     background: #fb9b89;

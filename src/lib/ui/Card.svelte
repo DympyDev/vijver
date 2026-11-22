@@ -35,7 +35,7 @@
   onpointerleave={() => onhover?.(false)}
   style:width="{width}px"
   style:height={height === undefined ? undefined : `${height}px`}
-  style:border-radius="{radius}px"
+  style:border-radius="calc({radius} / 16 * var(--card-radius, 16px))"
 >
   {@render children?.()}
 </div>

@@ -7,7 +7,7 @@
   import { call } from "$lib/bridge";
   import { appIcon } from "$lib/icons.svelte";
   import { config, launcher, theme } from "$lib/services";
-  import { useTheme } from "$lib/theme/apply.svelte";
+  import { themeTokens, useTheme } from "$lib/theme/apply.svelte";
   import { boost, scoreAll, type Use } from "$lib/launcher/fuzzy";
   import { calculate, formatNumber } from "$lib/launcher/calc";
   import searchIcon from "../../assets/pond/search.svg";
@@ -184,7 +184,10 @@
   }
 
   const t = $derived(theme.value);
-  const gradient = $derived(t?.tokens["panel-gradient"] && t.tokens["panel-gradient"] !== "none" ? String(t.tokens["panel-gradient"]) : null);
+  const gradient = $derived.by(() => {
+    const g = themeTokens.value["panel-gradient"];
+    return g && g !== "none" ? String(g) : null;
+  });
 </script>
 
 <svelte:window onblur={() => hide()} {onkeydown} />

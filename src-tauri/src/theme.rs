@@ -1,7 +1,7 @@
-//! Themes. Format 1 (docs/themes.md):
+//! Themes. Format 2 (docs/themes.md):
 //!
 //! ```json
-//! { "format": 1, "label": "Mine", "description": "…", "style": "glass" | "solid",
+//! { "format": 2, "label": "Mine", "description": "…", "style": "glass" | "solid",
 //!   "extends": "hazel", "tokens": { "accent": "#FFB86C" } }
 //! ```
 //!
@@ -10,7 +10,8 @@
 //! changes: tokens come from `extends` (any other theme, user or bundled), and anything
 //! still missing from Daylight, so every theme covers every surface. Ids starting with
 //! `_` are hidden from pickers (building blocks for other themes).
-//! Published as the `theme` state; the frontend turns tokens into CSS variables.
+//! Published as the `theme` state; the frontend derives the per-element tokens from the
+//! semantic ones (src/lib/theme/derive.ts) and turns them into CSS variables.
 
 use crate::{config, paths, state};
 use serde::{Deserialize, Serialize};
@@ -160,7 +161,14 @@ pub fn reload(app: &AppHandle) {
         log::warn!("theme {wanted:?} not found, using {FALLBACK}");
         FALLBACK.to_string()
     };
-    let (translucent, tokens) = lib.resolve(&id, 0).unwrap_or_default();
+    let (mut translucent, mut tokens) = lib.resolve(&id, 0).unwrap_or_default();
+    // The theme editor's unsaved draft, shown everywhere while it's open.
+    if let Some((glass, draft)) = PREVIEW.lock().unwrap().clone() {
+        translucent = glass;
+        tokens = draft;
+    }
+    let radius = tokens.get("panel-radius").and_then(serde_json::Value::as_f64).unwrap_or(8.0);
+    crate::shell::floating::set_corners(app, radius);
     let available = lib.visible().map(|(id, _, _)| ThemeInfo { id: id.clone(), label: lib.label(id) }).collect();
     let theme = ThemeState {
         label: lib.label(&id),
@@ -196,6 +204,167 @@ pub fn themes_list() -> Vec<ThemeSummary> {
             }
         })
         .collect()
+}
+
+// ---------- theme editor ----------
+
+/// The editor's live draft (glass, complete tokens); None when nothing is being edited.
+static PREVIEW: std::sync::Mutex<Option<(bool, Tokens)>> = std::sync::Mutex::new(None);
+
+/// A theme as the editor sees it: its own fields, not resolved.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeDraft {
+    /// None when saving a new theme (an id is made from the label).
+    pub id: Option<String>,
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    /// "glass" | "solid"
+    pub style: String,
+    pub extends: Option<String>,
+    #[serde(default)]
+    pub tokens: Tokens,
+    #[serde(default)]
+    pub user: bool,
+}
+
+/// Show `tokens` (complete) everywhere without saving; None goes back to the saved theme.
+#[tauri::command]
+pub fn theme_preview(app: AppHandle, tokens: Option<Tokens>, translucent: Option<bool>) {
+    *PREVIEW.lock().unwrap() = tokens.map(|t| (translucent.unwrap_or(true), t));
+    reload(&app);
+}
+
+/// One theme's own fields, for editing.
+#[tauri::command]
+pub fn theme_file(id: String) -> Option<ThemeDraft> {
+    let lib = Library::load();
+    let (_, file, user) = lib.get(&id)?;
+    let (glass, _) = lib.resolve(&id, 0)?;
+    Some(ThemeDraft {
+        id: Some(id.clone()),
+        label: lib.label(&id),
+        description: file.description.clone().unwrap_or_default(),
+        style: if glass { "glass" } else { "solid" }.into(),
+        extends: file.extends.clone(),
+        tokens: file.tokens.clone(),
+        user: *user,
+    })
+}
+
+fn slug(label: &str) -> String {
+    let s: String = label
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let s = s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-");
+    if s.is_empty() { "theme".into() } else { s }
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with('_') && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn write_user_theme(draft: &ThemeDraft, id: &str) -> Result<(), String> {
+    let mut json = serde_json::Map::new();
+    json.insert("format".into(), 2.into());
+    json.insert("label".into(), draft.label.trim().into());
+    if !draft.description.trim().is_empty() {
+        json.insert("description".into(), draft.description.trim().into());
+    }
+    json.insert("style".into(), if draft.style == "solid" { "solid" } else { "glass" }.into());
+    if let Some(base) = draft.extends.as_ref().filter(|b| b.as_str() != id) {
+        json.insert("extends".into(), base.clone().into());
+    }
+    json.insert("tokens".into(), serde_json::to_value(&draft.tokens).map_err(|e| e.to_string())?);
+    let dir = paths::themes_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&serde_json::Value::Object(json)).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(format!("{id}.json")), text + "\n").map_err(|e| e.to_string())
+}
+
+/// A free id for a new theme called `label` (never a bundled or existing id).
+fn new_id(lib: &Library, label: &str) -> String {
+    let base = slug(label);
+    let taken = |id: &str| lib.get(id).is_some() || BUNDLED.iter().any(|(b, _)| *b == id);
+    if !taken(&base) {
+        return base;
+    }
+    (2..).map(|n| format!("{base}-{n}")).find(|id| !taken(id)).unwrap()
+}
+
+/// Save the editor's draft as a user theme and switch to it. Editing a user theme
+/// overwrites it; anything else (a bundled theme, a new one) gets a fresh id.
+#[tauri::command]
+pub fn theme_save(app: AppHandle, draft: ThemeDraft) -> Result<String, String> {
+    if draft.label.trim().is_empty() {
+        return Err("give the theme a name".into());
+    }
+    let lib = Library::load();
+    let id = match draft.id.as_deref() {
+        Some(id) if valid_id(id) && lib.get(id).is_some_and(|(_, _, user)| *user) => id.to_string(),
+        _ => new_id(&lib, &draft.label),
+    };
+    write_user_theme(&draft, &id)?;
+    *PREVIEW.lock().unwrap() = None;
+    log::info!("theme editor: saved {id}");
+    config::set_string(&app, "theme", &id)?;
+    reload(&app); // in case the config already pointed at it
+    Ok(id)
+}
+
+/// Delete a user theme (bundled ones can't be). If it was in use, fall back to the one
+/// it extended, or Daylight.
+#[tauri::command]
+pub fn theme_delete(app: AppHandle, id: String) -> Result<(), String> {
+    let lib = Library::load();
+    let (_, file, user) = lib.get(&id).ok_or("no such theme")?;
+    if !*user || !valid_id(&id) {
+        return Err("only your own themes can be deleted".into());
+    }
+    let fallback = file.extends.clone().filter(|b| lib.get(b).is_some()).unwrap_or_else(|| FALLBACK.into());
+    std::fs::remove_file(paths::themes_dir().join(format!("{id}.json"))).map_err(|e| e.to_string())?;
+    log::info!("theme editor: deleted {id}");
+    if config::current(&app).theme == id {
+        config::set_string(&app, "theme", &fallback)?;
+    }
+    reload(&app);
+    Ok(())
+}
+
+/// Copy a theme to the clipboard as a theme JSON file (to share it).
+#[tauri::command]
+pub fn theme_copy(draft: ThemeDraft) -> Result<(), String> {
+    let mut json = serde_json::json!({
+        "format": 2,
+        "label": draft.label,
+        "description": draft.description,
+        "style": draft.style,
+        "tokens": draft.tokens,
+    });
+    if let Some(base) = draft.extends {
+        json["extends"] = base.into();
+    }
+    let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())?;
+    crate::services::clipboard::set_text(&text)
+}
+
+/// Read a theme JSON from the clipboard for the editor (not saved yet).
+#[tauri::command]
+pub fn theme_paste() -> Result<ThemeDraft, String> {
+    let text = crate::services::clipboard::get_text().ok_or("the clipboard has no text")?;
+    let file: ThemeFile = serde_json::from_str(text.trim()).map_err(|_| "the clipboard doesn't hold a theme".to_string())?;
+    Ok(ThemeDraft {
+        id: None,
+        label: file.label.clone().unwrap_or_else(|| "Pasted theme".into()),
+        description: file.description.clone().unwrap_or_default(),
+        style: if file.glass().unwrap_or(true) { "glass" } else { "solid" }.into(),
+        extends: file.extends.clone(),
+        tokens: file.tokens,
+        user: false,
+    })
 }
 
 /// Open the user themes folder (created if needed), for adding theme files.

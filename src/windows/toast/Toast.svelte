@@ -27,7 +27,7 @@
   <div class="toast" bind:clientHeight={height}>
     <NotificationCard
       item={shown}
-      radius={8}
+      radius="var(--panel-window-radius, 8px)"
       onactivate={() => call("notifications_activate", { id }).catch(console.warn)}
       ondismiss={() => call("notifications_dismiss", { id }).catch(console.warn)}
     />

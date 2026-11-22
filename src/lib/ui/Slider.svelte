@@ -116,7 +116,7 @@
     right: 0;
     top: 12px;
     height: 12px;
-    border-radius: 6px;
+    border-radius: calc(var(--control-roundness, 1) * 6px);
   }
   .muted .track {
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.2);
@@ -126,7 +126,7 @@
     left: 1px;
     top: 13px;
     height: 10px;
-    border-radius: 5px;
+    border-radius: calc(var(--control-roundness, 1) * 5px);
     background: var(--slider-fill);
   }
   .muted .fill {
@@ -137,7 +137,7 @@
   }
   .handle {
     position: absolute;
-    border-radius: 50%;
+    border-radius: calc(var(--control-roundness, 1) * 50%);
     display: grid;
     place-items: center;
     background: var(--slider-fill);

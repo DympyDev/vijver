@@ -36,7 +36,7 @@
   .card {
     position: absolute;
     inset: 0;
-    border-radius: 8px; /* the DWM-rounded window corners */
+    border-radius: var(--panel-window-radius, 8px); /* the DWM-rounded window corners */
     background: var(--panel-surface);
     box-shadow: inset 0 0 0 1px var(--panel-border);
     overflow: hidden;
