@@ -181,3 +181,21 @@ export type ClaudeSession = {
 };
 export type Claude = { available: boolean; sessions: ClaudeSession[] };
 export const claude = new ServiceState<Claude>("claude");
+/** src-tauri/src/services/plugins.rs: third-party widgets from the widgets folder. */
+export type Plugin = {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  entry: string;
+  icon: string | null;
+  height: number;
+  collapsed: "icon" | "custom";
+  settings: unknown[];
+  permissions: { open: boolean };
+  folder: string;
+  error: string | null;
+};
+export type Plugins = { widgets: Plugin[]; folder: string; revision: number };
+export const plugins = new ServiceState<Plugins>("plugins");

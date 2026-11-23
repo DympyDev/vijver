@@ -312,7 +312,7 @@ pub fn init(app: &AppHandle) {
     watch(app.clone());
 }
 
-/// Watch the whole config dir: config.toml, user.css and themes\*.json.
+/// Watch the whole config dir: config.toml, user.css, themes\*.json and widgets\.
 fn watch(app: AppHandle) {
     std::thread::spawn(move || {
         let (tx, rx) = mpsc::channel();
@@ -337,6 +337,9 @@ fn watch(app: AppHandle) {
             }
             if touches(&paths::user_css()) || paths.iter().any(|p| p.starts_with(paths::themes_dir())) {
                 theme::reload(&app);
+            }
+            if paths.iter().any(|p| p.starts_with(paths::widgets_dir())) {
+                crate::services::plugins::reload(&app);
             }
         }
     });

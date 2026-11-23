@@ -1,0 +1,17 @@
+{
+  "id": "counter",
+  "name": "Counter",
+  "version": "1.0.0",
+  "author": "Vijver example",
+  "description": "A tally counter that remembers its count. An example of a third-party widget.",
+  "api": 1,
+  "entry": "index.html",
+  "icon": "icon.svg",
+  "height": 84,
+  "settings": [
+    { "key": "label", "label": "Label", "kind": "text", "default": "Counter", "placeholder": "What you're counting" },
+    { "key": "step", "label": "Step", "kind": "number", "default": 1, "min": 1, "max": 10, "step": 1 },
+    { "key": "link", "label": "Link", "note": "Opens when you click the label.", "kind": "text", "default": "", "placeholder": "https://…" }
+  ],
+  "permissions": { "open": true }
+}

@@ -16,6 +16,7 @@ pub mod keyboard;
 pub mod leopard;
 pub mod media;
 pub mod notifications;
+pub mod plugins;
 pub mod power;
 pub mod procs;
 pub mod radios;

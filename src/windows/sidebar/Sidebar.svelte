@@ -7,7 +7,9 @@
   import { MOTION, SIZE } from "$lib/motion";
   import { themeTokens, useTheme } from "$lib/theme/apply.svelte";
   import { BackdropState } from "$lib/theme/backdrop.svelte";
-  import { registry } from "$lib/cards/registry";
+  import { registry, type CardEntry } from "$lib/cards/registry";
+  import PluginCard from "$lib/cards/PluginCard.svelte";
+  import { plugins } from "$lib/services";
   import BottomControls from "$lib/sidebar/BottomControls.svelte";
   import { provideSidebar } from "$lib/sidebar/context.svelte";
   import { audio, brightness, feedback, keyboard, popup, settings, wifi } from "$lib/services";
@@ -60,7 +62,13 @@
 
   const cards = $derived(
     (config.value?.sidebar.cards ?? [])
-      .map((name) => ({ name, entry: registry[name] }))
+      .map((name) => ({
+        name,
+        // A built-in card, or a usable third-party widget with that id.
+        entry:
+          registry[name] ??
+          (plugins.value?.widgets.some((w) => w.id === name && !w.error) ? ({ component: PluginCard, props: { id: name } } as CardEntry) : null),
+      }))
       .filter((c): c is { name: string; entry: NonNullable<typeof c.entry> } => !!c.entry),
   );
 

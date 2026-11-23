@@ -47,6 +47,7 @@ const store: Record<string, any> = {
     updated: Date.now(),
     error: "",
   },
+  plugins: { widgets: [], folder: "C:\\Users\\you\\AppData\\Roaming\\vijver\\widgets", revision: 1 },
   docker: {
     status: "ok",
     error: "",
@@ -233,6 +234,9 @@ const commands: Record<string, (args: any) => any> = {
   claude_hooks_status: () => ({ installed: false, current: false, settingsPath: "C:\\Users\\you\\.claude\\settings.json", command: "C:/vijver.exe hook" }),
   claude_hooks_install: () => {},
   claude_open: () => "focused",
+  plugin_storage_get: () => ({}),
+  plugin_storage_set: () => {},
+  plugins_open_folder: () => {},
   claude_hooks_uninstall: () => {},
   docker_desktop_start: () => {},
   config_set: ({ key, value }) => {

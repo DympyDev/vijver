@@ -30,7 +30,10 @@ Pond's themes only restyle popups, panels and the settings overlay: every glass 
 - **idea**: More widgets: calendar agenda (upcoming events), quick toggles (Wi-Fi, Bluetooth, Do Not Disturb, night light), clipboard history.
 - **done**: Per-widget configuration ([docs/widgets.md](docs/widgets.md)). Each widget declares its settings with defaults (`src/lib/cards/widgets.ts`); Settings → Appearance → Sidebar has a section per widget with show/hide, order and its settings; values live in `config.toml` under `[widgets.<name>]`. First settings: clock hours and battery, workspaces spare row and minimum rows, media hide delay, notification app icons, how long finished installs stay.
 - **planned**: Widget layout beyond a single ordered list (e.g. pin to the bottom stack, collapsed-state behaviour per widget).
-- **idea**: Third-party widgets loaded from a folder (ES modules or web components) through the existing card registry.
+- **done**: Third-party widgets, phase 1 ([docs/widget-api.md](docs/widget-api.md)): folders with a `widget.json` in `%APPDATA%\vijver\widgets`, picked up live; each runs in a sandboxed iframe (no Tauri IPC) and talks to its card through a small SDK: theme variables, settings from the manifest, automatic height, badge and icon when collapsed, per-widget storage, `open` with a manifest permission. Example: `examples/widgets/counter`.
+- **next**: Third-party widgets, phase 2: `fetch` to declared hosts and allowlisted commands, with a consent prompt per widget; port Docker as the first widget on the API.
+- **planned**: Third-party widgets, phase 3: backend processes (JSON lines over stdin/stdout), live reload while developing, maybe Claude Code on the API. Later: install from a .zip, update checks.
+- **planned**: Keyboard input in widgets (the sidebar never takes focus today, so text fields, including the Stopwatch label, can't be typed into).
 
 ## Shell
 

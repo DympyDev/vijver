@@ -54,6 +54,7 @@ Everything lives in `%APPDATA%\vijver` and applies as soon as you save. The Sett
 | File | What |
 |---|---|
 | `config.toml` | theme, sidebar cards and order, per-widget settings (see [docs/widgets.md](docs/widgets.md)), launcher hotkey and web-search URL, notification toasts, feedback indicators, autostart (created with comments on first run) |
+| `widgets\<folder>\` | third-party widgets (see [docs/widget-api.md](docs/widget-api.md)) |
 | `themes\*.json` | your own themes, e.g. `{ "format": 1, "label": "Mine", "extends": "hazel", "tokens": { "accent": "#FFB86C" } }` (see [docs/themes.md](docs/themes.md)) |
 | `user.css` | CSS added to every Vijver window last, so it can override any `--token` or style |
 | `launcher-history.json` | launch counts used to rank the launcher (safe to delete) |

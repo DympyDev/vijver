@@ -23,6 +23,8 @@ pub fn run() {
     let ipc_call = ipc::parse(std::env::args());
 
     let app = tauri::Builder::default()
+        // Third-party widget files (services/plugins.rs), loaded in sandboxed frames.
+        .register_uri_scheme_protocol("vwidget", |_ctx, request| services::plugins::serve(&request))
         // Must be first: a second launch forwards its args here and exits.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| match ipc::parse(argv) {
             Some(args) => ipc::dispatch(app, &args),
@@ -73,6 +75,9 @@ pub fn run() {
             services::docker::docker_desktop_start,
             services::claude_hooks::claude_hooks_status,
             services::claude::claude_open,
+            services::plugins::plugin_storage_get,
+            services::plugins::plugin_storage_set,
+            services::plugins::plugins_open_folder,
             services::claude_hooks::claude_hooks_install,
             services::claude_hooks::claude_hooks_uninstall,
             services::icons::app_icon,
@@ -155,6 +160,7 @@ pub fn run() {
             services::weather::init(handle);
             services::docker::init(handle);
             services::claude::init(handle);
+            services::plugins::init(handle);
             log::info!("vijver started; config in {}", paths::config_dir().display());
             Ok(())
         })

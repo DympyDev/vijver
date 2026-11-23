@@ -1,0 +1,140 @@
+// Vijver widget SDK, API 1 (docs/widget-api.md). Include it in a widget's page:
+//
+//   <script src="/_sdk/vijver-widget.js"></script>
+//
+// The page runs in a sandboxed frame on its sidebar card and talks to Vijver only
+// through this API (postMessage to the card). On load it:
+// - applies the current theme as CSS variables on :root (--card-text, --accent,
+//   --card-radius, --font-ui, …) and keeps them current;
+// - gives the page a transparent background, the theme's text colour and UI font;
+// - sizes the card to the page's content (until the widget calls setHeight itself).
+//
+//   const v = await vijver.ready();      // { settings, theme, collapsed, api }
+//   vijver.on("settings", (s) => …);     // also "theme", "collapsed"
+//   vijver.setBadge("3");                // shown with the icon when collapsed
+//   vijver.open("https://example.com");  // needs "permissions": { "open": true }
+//   await vijver.storage.set({ … });     // a small JSON object, kept per widget
+//   const data = await vijver.storage.get();
+(function () {
+  "use strict";
+  const pending = new Map();
+  const listeners = { settings: [], theme: [], collapsed: [] };
+  let next = 1;
+  let manualHeight = false;
+
+  function send(method, params) {
+    const id = next++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      window.parent.postMessage({ vijver: 1, id, method, params }, "*");
+    });
+  }
+
+  const style = document.createElement("style");
+  style.id = "vijver-theme";
+  function applyTheme(theme) {
+    if (!theme) return;
+    style.textContent =
+      `:root { ${theme.vars}; color-scheme: dark; }\n` +
+      `html, body { margin: 0; background: transparent; color: var(--card-text, #f8f9f9);` +
+      ` font-family: ${theme.fonts.ui}; font-size: 13px; -webkit-font-smoothing: antialiased;` +
+      ` user-select: none; cursor: default; overflow: hidden; }`;
+    document.documentElement.dataset.translucent = String(theme.translucent);
+  }
+  (document.head || document.documentElement).prepend(style);
+
+  window.addEventListener("message", (e) => {
+    if (e.source !== window.parent) return;
+    const m = e.data;
+    if (!m || m.vijver !== 1) return;
+    if (m.reply) {
+      const p = pending.get(m.reply);
+      if (!p) return;
+      pending.delete(m.reply);
+      if ("error" in m) p.reject(new Error(m.error));
+      else p.resolve(m.result);
+      return;
+    }
+    if (m.event) {
+      if (m.event === "theme") {
+        api.theme = m.data;
+        applyTheme(m.data);
+      }
+      if (m.event === "settings") api.settings = m.data;
+      if (m.event === "collapsed") api.collapsed = m.data;
+      for (const fn of listeners[m.event] || []) {
+        try {
+          fn(m.data);
+        } catch (err) {
+          console.error(err);
+        }
+      }
+    }
+  });
+
+  // Size the card to the content until the widget takes over with setHeight.
+  let lastHeight = 0;
+  function measure() {
+    if (manualHeight || !document.body) return;
+    const h = Math.ceil(document.body.scrollHeight);
+    if (h && h !== lastHeight) {
+      lastHeight = h;
+      send("setHeight", { height: h }).catch(() => {});
+    }
+  }
+
+  let readyPromise = null;
+  const api = {
+    api: 1,
+    settings: {},
+    theme: null,
+    collapsed: false,
+    /** Handshake; resolves with the current settings, theme and collapsed state. */
+    ready() {
+      if (!readyPromise) {
+        readyPromise = send("hello", {}).then((init) => {
+          api.settings = init.settings;
+          api.theme = init.theme;
+          api.collapsed = init.collapsed;
+          applyTheme(init.theme);
+          const start = () => {
+            new ResizeObserver(measure).observe(document.body);
+            measure();
+          };
+          if (document.body) start();
+          else document.addEventListener("DOMContentLoaded", start);
+          return init;
+        });
+      }
+      return readyPromise;
+    },
+    on(event, fn) {
+      if (!listeners[event]) throw new Error(`no event "${event}"`);
+      listeners[event].push(fn);
+      return () => (listeners[event] = listeners[event].filter((f) => f !== fn));
+    },
+    /** Set the card's height in px (32–480); turns off automatic sizing. */
+    setHeight(px) {
+      manualHeight = true;
+      return send("setHeight", { height: px });
+    },
+    /** Short text shown with the icon while the sidebar is collapsed; null clears it. */
+    setBadge(text) {
+      return send("setBadge", { text: text == null ? null : String(text).slice(0, 4) });
+    },
+    /** Open an http(s) link in the browser (needs "permissions": { "open": true }). */
+    open(url) {
+      return send("open", { url: String(url) });
+    },
+    storage: {
+      get() {
+        return send("storage.get", {});
+      },
+      set(value) {
+        return send("storage.set", { value });
+      },
+    },
+  };
+  window.vijver = api;
+  api.ready();
+})();

@@ -4,7 +4,8 @@
 <script lang="ts">
   import { call } from "$lib/bridge";
   import { config } from "$lib/services";
-  import { WIDGETS, setWidgetSetting, widgetInfo, widgetSettings, type WidgetValue } from "$lib/cards/widgets";
+  import { allWidgets, setWidgetSetting, widgetInfo, widgetSettings, type WidgetValue } from "$lib/cards/widgets";
+  import { plugins } from "$lib/services";
   import Icon from "$lib/ui/Icon.svelte";
   import Toggle from "$lib/ui/Toggle.svelte";
   import WidgetField from "./WidgetField.svelte";
@@ -13,7 +14,9 @@
   const cards = $derived(config.value?.sidebar.cards ?? []);
   const rows = $derived([
     ...cards.filter((c) => widgetInfo(c)).map((c) => ({ info: widgetInfo(c)!, on: true })),
-    ...WIDGETS.filter((w) => !cards.includes(w.name)).map((info) => ({ info, on: false })),
+    ...allWidgets()
+      .filter((w) => !cards.includes(w.name))
+      .map((info) => ({ info, on: false })),
   ]);
   const shownCount = $derived(rows.filter((r) => r.on).length);
 
@@ -36,6 +39,7 @@
     setCards(v);
   }
 
+  const broken = $derived((plugins.value?.widgets ?? []).filter((w) => w.error));
   let open = $state("");
   const set = (name: string, key: string, value: WidgetValue) =>
     setWidgetSetting(name, key, value).catch(console.warn);
@@ -67,6 +71,7 @@
           onclick={() => (open = expanded ? "" : info.name)}
         >
           {info.title}
+          {#if info.plugin}<span class="tag" title="From the widgets folder ({info.plugin.folder})">Third-party</span>{/if}
         </button>
         {#if on}
           <button class="icon" aria-label="Move {info.title} up" disabled={i === 0} onclick={() => move(info.name, -1)}>
@@ -93,7 +98,12 @@
         <div class="content" class:open={expanded}>
           <div class="inner">
             <div class="pad">
-              <p class="description">{info.description}</p>
+              <p class="description">
+                {info.description}
+                {#if info.plugin}
+                  <span class="by">{[info.plugin.author && `by ${info.plugin.author}`, info.plugin.version && `version ${info.plugin.version}`].filter(Boolean).join(", ")}</span>
+                {/if}
+              </p>
               {#each info.settings as s (s.key)}
                 <WidgetField setting={s} value={values[s.key]} onchange={(v) => set(info.name, s.key, v)} />
               {/each}
@@ -103,6 +113,17 @@
       {/if}
     </div>
   {/each}
+
+  <div class="third-party">
+    <p class="hint">
+      Third-party widgets are folders with a widget.json in the widgets folder. They run sandboxed and can only use what
+      Vijver offers them.
+    </p>
+    {#each broken as w (w.folder)}
+      <p class="broken"><strong>{w.folder}</strong>: {w.error}</p>
+    {/each}
+    <button class="folder" onclick={() => call("plugins_open_folder").catch(console.warn)}>Widgets folder</button>
+  </div>
 </div>
 
 <style>
@@ -191,6 +212,46 @@
     padding: 0 20px 14px;
     display: flex;
     flex-direction: column;
+  }
+  .tag {
+    margin-left: 8px;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: var(--select-fill);
+    font-size: 11px;
+    opacity: 0.8;
+  }
+  .by {
+    display: block;
+    margin-top: 2px;
+  }
+  .third-party {
+    margin-top: 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .third-party .hint {
+    margin: 0 4px;
+  }
+  .broken {
+    margin: 0 4px;
+    font-size: 12px;
+    line-height: 17px;
+    color: #fd8a80;
+  }
+  .folder {
+    height: 32px;
+    margin: 2px 0 4px;
+    padding: 0 14px;
+    border-radius: calc(var(--panel-radius, 8px) * 1.25);
+    background: var(--accordion-row);
+    color: var(--text);
+    font-size: 13px;
+  }
+  .folder:hover {
+    background: var(--control-hover);
   }
   .description {
     margin: 0 0 6px;

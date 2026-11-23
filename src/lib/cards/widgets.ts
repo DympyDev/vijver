@@ -7,7 +7,7 @@
 // its settings automatically. Settings Rust reads too (media, installs) pass the same
 // default to config::widget_number.
 import { call } from "$lib/bridge";
-import { config } from "$lib/services";
+import { config, plugins, type Plugin } from "$lib/services";
 
 type Base = { key: string; label: string; note?: string };
 export type WidgetSetting =
@@ -20,7 +20,14 @@ export type WidgetSetting =
   /** A control of its own that isn't a config.toml value (e.g. installing Claude Code hooks). */
   | (Base & { kind: "custom"; component: "claude-hooks" });
 
-export type WidgetInfo = { name: string; title: string; description: string; settings: WidgetSetting[] };
+export type WidgetInfo = {
+  name: string;
+  title: string;
+  description: string;
+  settings: WidgetSetting[];
+  /** Set for third-party widgets (from the widgets folder). */
+  plugin?: Plugin;
+};
 
 export const WIDGETS: WidgetInfo[] = [
   {
@@ -193,7 +200,53 @@ WIDGETS.push({
   ],
 });
 
-export const widgetInfo = (name: string) => WIDGETS.find((w) => w.name === name);
+/** A third-party widget's declared settings, keeping only well-formed toggle, choice,
+ *  number and text settings (the manifest is someone else's JSON). */
+function sanitize(raw: unknown[]): WidgetSetting[] {
+  const out: WidgetSetting[] = [];
+  const keys = new Set<string>();
+  for (const r of raw) {
+    if (!r || typeof r !== "object") continue;
+    const s = r as Record<string, unknown>;
+    const key = s.key, label = s.label;
+    if (typeof key !== "string" || !/^[a-z0-9_-]{1,40}$/.test(key) || keys.has(key) || typeof label !== "string") continue;
+    const note = typeof s.note === "string" ? s.note.slice(0, 200) : undefined;
+    const base = { key, label: label.slice(0, 60), note };
+    if (s.kind === "toggle" && typeof s.default === "boolean") out.push({ ...base, kind: "toggle", default: s.default });
+    else if (s.kind === "text" && typeof s.default === "string")
+      out.push({ ...base, kind: "text", default: s.default, placeholder: typeof s.placeholder === "string" ? s.placeholder : undefined });
+    else if (s.kind === "number" && [s.default, s.min, s.max, s.step].every((n) => typeof n === "number" && Number.isFinite(n)))
+      out.push({
+        ...base,
+        kind: "number",
+        default: s.default as number,
+        min: s.min as number,
+        max: s.max as number,
+        step: s.step as number,
+        unit: typeof s.unit === "string" ? s.unit.slice(0, 12) : undefined,
+      });
+    else if (
+      s.kind === "choice" &&
+      typeof s.default === "string" &&
+      Array.isArray(s.options) &&
+      s.options.every((o) => o && typeof o.value === "string" && typeof o.label === "string")
+    )
+      out.push({ ...base, kind: "choice", default: s.default, options: (s.options as { value: string; label: string }[]).slice(0, 6) });
+    else continue;
+    keys.add(key);
+  }
+  return out;
+}
+
+/** Built-in widgets, then the usable third-party ones. Reactive (reads the plugins state). */
+export function allWidgets(): WidgetInfo[] {
+  const third = (plugins.value?.widgets ?? [])
+    .filter((p) => !p.error)
+    .map((p) => ({ name: p.id, title: p.name, description: p.description, settings: sanitize(p.settings), plugin: p }));
+  return [...WIDGETS, ...third];
+}
+
+export const widgetInfo = (name: string) => allWidgets().find((w) => w.name === name);
 
 export type WidgetValue = boolean | string | number | string[];
 export type WidgetValues = Record<string, WidgetValue>;
