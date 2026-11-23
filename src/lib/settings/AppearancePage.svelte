@@ -23,7 +23,9 @@
   let expanded = $state("");
   const toggle = (name: string) => (expanded = expanded === name ? "" : name);
 
-  const shownCount = $derived((config.value?.sidebar.cards ?? []).filter((c) => widgetInfo(c)).length);
+  const shownCount = $derived(
+    new Set([...(config.value?.sidebar.cards ?? []), ...(config.value?.sidebar.bottom ?? [])].filter((c) => widgetInfo(c))).size,
+  );
 
   const b = $derived(brightness.value);
 </script>

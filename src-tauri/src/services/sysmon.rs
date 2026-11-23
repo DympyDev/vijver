@@ -121,7 +121,7 @@ impl Gpu {
 }
 
 fn shown(app: &AppHandle) -> bool {
-    config::current(app).sidebar.cards.iter().any(|c| c == "system")
+    config::current(app).sidebar.shows("system")
 }
 
 pub fn init(app: &AppHandle) {

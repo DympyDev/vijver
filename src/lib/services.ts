@@ -3,7 +3,7 @@ import { ServiceState } from "./state.svelte";
 
 export type Config = {
   theme: string;
-  sidebar: { expanded: boolean; cards: string[]; screens?: "all" | "primary" };
+  sidebar: { expanded: boolean; cards: string[]; bottom?: string[]; hide_collapsed?: string[]; screens?: "all" | "primary" };
   launcher: { hotkey: string; search_url: string };
   notifications: { toasts: boolean };
   feedback: { enabled: boolean };

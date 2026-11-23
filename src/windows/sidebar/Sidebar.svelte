@@ -1,10 +1,10 @@
-<!-- Port of Pond's Sidebar.qml layout: a top stack of cards from config, and the
-     bottom controls. One instance per monitor. -->
+<!-- Port of Pond's Sidebar.qml layout: a top stack of cards from config, and a bottom
+     stack of cards above the controls. One instance per monitor. -->
 <script lang="ts">
   import { Tween } from "svelte/motion";
   import { call } from "$lib/bridge";
   import { config, sidebar } from "$lib/services";
-  import { MOTION, SIZE } from "$lib/motion";
+  import { MOTION, SIZE, ramp } from "$lib/motion";
   import { themeTokens, useTheme } from "$lib/theme/apply.svelte";
   import { BackdropState } from "$lib/theme/backdrop.svelte";
   import { registry, type CardEntry } from "$lib/cards/registry";
@@ -61,19 +61,33 @@
     progress.set(target).then(() => call("sidebar_settled", { expanded: s.expanded }));
   });
 
-  const cards = $derived(
-    (config.value?.sidebar.cards ?? [])
-      // A name listed twice in config.toml shows once (a duplicate would break the list).
-      .filter((name, i, all) => all.indexOf(name) === i)
-      .map((name) => ({
-        name,
+  type Placed = { name: string; entry: CardEntry; fold: boolean };
+  const stacks = $derived.by(() => {
+    const s = config.value?.sidebar;
+    const top = s?.cards ?? [];
+    // A name listed twice in config.toml shows once, in the first place it's listed (a
+    // duplicate would break the list).
+    const seen = new Set<string>();
+    const fold = new Set(s?.hide_collapsed ?? []);
+    const place = (names: string[]) =>
+      names.flatMap((name): Placed[] => {
+        if (seen.has(name)) return [];
+        seen.add(name);
         // A built-in card, or a usable third-party widget with that id.
-        entry:
+        const entry =
           registry[name] ??
-          (plugins.value?.widgets.some((w) => w.id === name && !w.error) ? ({ component: PluginCard, props: { id: name } } as CardEntry) : null),
-      }))
-      .filter((c): c is { name: string; entry: NonNullable<typeof c.entry> } => !!c.entry),
-  );
+          (plugins.value?.widgets.some((w) => w.id === name && !w.error) ? ({ component: PluginCard, props: { id: name } } as CardEntry) : null);
+        return entry ? [{ name, entry, fold: fold.has(name) }] : [];
+      });
+    return { top: place(top), bottom: place(s?.bottom ?? []) };
+  });
+
+  // Cards set to hide while collapsed fade, then fold their height away (and the gap
+  // after them), and come back the same way on expanding. Fully folded they're
+  // display: none, so they leave the window region; they stay mounted, so a widget's
+  // frame doesn't reload on every expand.
+  const fade = $derived(1 - ramp(progress.current, 0, 0.35));
+  const folded = $derived(ramp(progress.current, 0.1, 0.7));
 
   // The sidebar window exists only where its cards are (shell::sidebar_region): every
   // element marked data-region (cards, the screenshot, the slider's value bubble while
@@ -160,9 +174,26 @@
   style:--backdrop-size={bd ? `${bd.width}px ${bd.height}px` : "cover"}
   style:padding="{SIZE.outerMargin}px 0 {SIZE.outerMargin}px {SIZE.outerMargin}px"
 >
-  <div class="stack top">
-    {#each cards as { name, entry } (name)}
+  {#snippet placed({ entry, fold }: Placed)}
+    {#if fold}
+      <div
+        class="fold"
+        class:folding={folded > 0}
+        style:grid-template-rows="{1 - folded}fr"
+        style:opacity={fade}
+        style:margin-bottom="calc(var(--sidebar-card-gap) * {-folded})"
+        style:display={folded >= 1 ? "none" : undefined}
+      >
+        <div class="fold-inner"><entry.component progress={progress.current} {...entry.props} /></div>
+      </div>
+    {:else}
       <entry.component progress={progress.current} {...entry.props} />
+    {/if}
+  {/snippet}
+
+  <div class="stack top">
+    {#each stacks.top as card (card.name)}
+      {@render placed(card)}
     {/each}
     {#if inlineFeedback === "keyboard" && keyboard.value}
       <Card width={156} height={20 + 28 * keyboard.value.layouts.length} radius={12}>
@@ -171,6 +202,9 @@
     {/if}
   </div>
   <div class="stack">
+    {#each stacks.bottom as card (card.name)}
+      {@render placed(card)}
+    {/each}
     <ScreenshotPreview progress={progress.current} />
     {#if inlineFeedback === "brightness"}
       <Card width={156} height={36} radius={16}>
@@ -212,5 +246,18 @@
     min-height: 0;
     flex: 0 1 auto;
     margin-bottom: var(--sidebar-card-gap);
+  }
+  .fold {
+    display: grid;
+    flex: none;
+  }
+  .fold-inner {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  /* Clip only while folding: some cards draw past their edge (clip=false). */
+  .fold.folding .fold-inner {
+    overflow: hidden;
   }
 </style>

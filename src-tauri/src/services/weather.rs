@@ -198,7 +198,7 @@ pub fn init(app: &AppHandle) {
         let mut next: Option<Instant> = None;
         let mut last_key = String::new();
         loop {
-            let shown = config::current(&app).sidebar.cards.iter().any(|c| c == "weather");
+            let shown = config::current(&app).sidebar.shows("weather");
             let place = setting(&app, "place");
             let units = if setting(&app, "units") == "imperial" { "imperial" } else { "metric" };
             let key = format!("{place}|{units}");

@@ -308,7 +308,7 @@ pub fn init(app: &AppHandle) {
         let mut last: Option<ClaudeState> = None;
         super::claude_hooks::prune();
         loop {
-            let shown = config::current(&app).sidebar.cards.iter().any(|c| c == "claude");
+            let shown = config::current(&app).sidebar.shows("claude");
             if shown {
                 let hours = config::widget_number(&app, "claude", "recent", 3.0).clamp(0.25, 48.0);
                 let max = config::widget_number(&app, "claude", "max", 4.0).clamp(1.0, 10.0) as usize;

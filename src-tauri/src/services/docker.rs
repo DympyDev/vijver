@@ -137,7 +137,7 @@ pub fn init(app: &AppHandle) {
     std::thread::spawn(move || {
         let mut last: Option<DockerState> = None;
         loop {
-            let shown = config::current(&app).sidebar.cards.iter().any(|c| c == "docker");
+            let shown = config::current(&app).sidebar.shows("docker");
             let next = if shown { list() } else { DockerState { status: "off".into(), ..Default::default() } };
             if last.as_ref() != Some(&next) {
                 state::publish(&app, "docker", &next);

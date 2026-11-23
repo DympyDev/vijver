@@ -15,7 +15,7 @@ const listeners = new Map<string, Set<Handler>>();
 const store: Record<string, any> = {
   config: {
     theme: "daylight",
-    sidebar: { expanded: true, cards: ["clock", "workspaces", "media", "notifications", "installs"], screens: "all" },
+    sidebar: { expanded: true, cards: ["clock", "workspaces", "media", "notifications", "installs"], bottom: [], hide_collapsed: [], screens: "all" },
     launcher: { hotkey: "Alt+Space", search_url: "https://www.google.com/search?q={query}" },
     notifications: { toasts: true },
     feedback: { enabled: true },

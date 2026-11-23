@@ -1,10 +1,11 @@
-<!-- Settings → Appearance → Sidebar: every widget with a show/hide toggle, its place in
-     the top stack, and its own settings (declared in src/lib/cards/widgets.ts, saved
-     under [widgets.<name>] in config.toml). Shown widgets come first in sidebar order. -->
+<!-- Settings → Appearance → Sidebar: every widget with a show/hide toggle, its place
+     (top or bottom stack, and the order), whether it stays while collapsed, and its own
+     settings (declared in src/lib/cards/widgets.ts, saved under [widgets.<name>] in
+     config.toml). Shown widgets come first in sidebar order: top, then bottom. -->
 <script lang="ts">
   import { call } from "$lib/bridge";
   import { config } from "$lib/services";
-  import { allWidgets, setWidgetSetting, widgetInfo, widgetSettings, type WidgetInfo, type WidgetValue } from "$lib/cards/widgets";
+  import { allWidgets, setWidgetSetting, widgetInfo, widgetSettings, type WidgetSetting, type WidgetValue } from "$lib/cards/widgets";
   import { plugins } from "$lib/services";
   import { picking } from "./picking";
   import Icon from "$lib/ui/Icon.svelte";
@@ -12,37 +13,82 @@
   import WidgetField from "./WidgetField.svelte";
   import chevron from "../../assets/pond/appearance/chevron.svg";
 
+  type Place = "top" | "bottom" | null;
   const cards = $derived(config.value?.sidebar.cards ?? []);
+  const bottomCards = $derived(config.value?.sidebar.bottom ?? []);
+  const hideCollapsed = $derived(config.value?.sidebar.hide_collapsed ?? []);
+  // Known widgets in each stack; a name in both shows in the top one (as the sidebar does).
+  const top = $derived(cards.filter((c, i) => widgetInfo(c) && cards.indexOf(c) === i));
+  const bottom = $derived(bottomCards.filter((c, i) => widgetInfo(c) && !top.includes(c) && bottomCards.indexOf(c) === i));
   const rows = $derived([
-    ...cards.filter((c) => widgetInfo(c)).map((c) => ({ info: widgetInfo(c)!, on: true })),
+    ...top.map((c) => ({ info: widgetInfo(c)!, place: "top" as Place })),
+    ...bottom.map((c) => ({ info: widgetInfo(c)!, place: "bottom" as Place })),
     ...allWidgets()
-      .filter((w) => !cards.includes(w.name))
-      .map((info) => ({ info, on: false })),
+      .filter((w) => !top.includes(w.name) && !bottom.includes(w.name))
+      .map((info) => ({ info, place: null as Place })),
   ]);
-  const shownCount = $derived(rows.filter((r) => r.on).length);
+  const shownCount = $derived(top.length + bottom.length);
+  const GROUP = { top: "Top of the sidebar", bottom: "Bottom of the sidebar, above the controls", off: "Not shown" };
 
-  function setCards(next: string[]) {
-    // Keep names this version doesn't know (a newer widget, say) where they were.
-    const unknown = cards.filter((c) => !widgetInfo(c));
-    call("config_set", { key: "sidebar.cards", value: [...next, ...unknown] }).catch(console.warn);
+  // Writes only the lists that changed, keeping names this version doesn't know (a newer
+  // widget, say) where they were.
+  function setStacks(nextTop: string[], nextBottom: string[]) {
+    const save = (key: string, current: string[], known: string[], next: string[]) => {
+      const value = [...next, ...current.filter((c) => !widgetInfo(c))];
+      if (JSON.stringify(known) !== JSON.stringify(next)) call("config_set", { key, value }).catch(console.warn);
+    };
+    save("sidebar.cards", cards, top, nextTop);
+    save("sidebar.bottom", bottomCards, bottom, nextBottom);
   }
-  const visible = () => rows.filter((r) => r.on).map((r) => r.info.name);
   function show(name: string, on: boolean) {
-    const v = visible();
-    setCards(on ? [...v, name] : v.filter((c) => c !== name));
+    if (on) setStacks([...top, name], bottom);
+    else setStacks(top.filter((c) => c !== name), bottom.filter((c) => c !== name));
   }
+  // Up and down run through both stacks: down from the last top widget moves it to the
+  // start of the bottom stack, and up from the first bottom one back.
+  const DIVIDER = "";
   function move(name: string, by: number) {
-    const v = visible();
-    const i = v.indexOf(name);
+    const all = [...top, DIVIDER, ...bottom];
+    const i = all.indexOf(name);
     const j = i + by;
-    if (i < 0 || j < 0 || j >= v.length) return;
-    [v[i], v[j]] = [v[j], v[i]];
-    setCards(v);
+    if (i < 0 || j < 0 || j >= all.length) return;
+    [all[i], all[j]] = [all[j], all[i]];
+    const d = all.indexOf(DIVIDER);
+    setStacks(all.slice(0, d), all.slice(d + 1));
   }
+  function setPlace(name: string, place: string) {
+    const t = top.filter((c) => c !== name);
+    const b = bottom.filter((c) => c !== name);
+    if (place === "bottom") setStacks(t, [...b, name]);
+    else setStacks([...t, name], b);
+  }
+  function setFold(name: string, hide: boolean) {
+    const others = hideCollapsed.filter((c) => c !== name);
+    call("config_set", { key: "sidebar.hide_collapsed", value: hide ? [...others, name] : others }).catch(console.warn);
+  }
+  const PLACE: WidgetSetting = {
+    key: "place",
+    label: "Place",
+    kind: "choice",
+    default: "top",
+    options: [
+      { value: "top", label: "Top" },
+      { value: "bottom", label: "Bottom" },
+    ],
+  };
+  const COLLAPSED: WidgetSetting = {
+    key: "collapsed",
+    label: "When collapsed",
+    note: "Hide folds it away while the sidebar is collapsed.",
+    kind: "choice",
+    default: "show",
+    options: [
+      { value: "show", label: "Show" },
+      { value: "hide", label: "Hide" },
+    ],
+  };
 
   const broken = $derived((plugins.value?.widgets ?? []).filter((w) => w.error));
-  /** Has something under its arrow: settings, or (third-party) permissions and Remove. */
-  const expandable = (info: WidgetInfo) => info.settings.length > 0 || !!info.plugin;
 
   // ---- installing from a .zip (src-tauri/src/services/plugin_install.rs) ----
   type Inspection = {
@@ -142,19 +188,18 @@
     </div>
   </div>
 
-  <p class="hint">Widgets in the top of the sidebar, in order. Each one's settings are under its arrow.</p>
+  <p class="hint">Widgets in the sidebar, in order. Where each one goes and its settings are under its arrow.</p>
 
-  {#each rows as { info, on }, i (info.name)}
+  {#each rows as { info, place }, i (info.name)}
     {@const expanded = open === info.name}
     {@const values = widgetSettings(info.name)}
+    {@const on = place !== null}
+    {#if i === 0 || rows[i - 1].place !== place}
+      <p class="group">{GROUP[place ?? "off"]}</p>
+    {/if}
     <div class="row" class:off={!on} class:expanded>
       <div class="head">
-        <button
-          class="title expand"
-          disabled={!expandable(info)}
-          aria-expanded={expandable(info) ? expanded : undefined}
-          onclick={() => (open = expanded ? "" : info.name)}
-        >
+        <button class="title expand" aria-expanded={expanded} onclick={() => (open = expanded ? "" : info.name)}>
           {info.title}
           {#if info.plugin}<span class="tag" title="From the widgets folder ({info.plugin.folder})">Third-party</span>{/if}
           {#if info.plugin?.consent === "pending"}<span class="tag pending">Needs permission</span>{/if}
@@ -163,64 +208,74 @@
           <button class="icon" aria-label="Move {info.title} up" disabled={i === 0} onclick={() => move(info.name, -1)}>
             <Icon src={chevron} width={16} height={16} rotate={180} />
           </button>
-          <button class="icon" aria-label="Move {info.title} down" disabled={i === shownCount - 1} onclick={() => move(info.name, 1)}>
-            <Icon src={chevron} width={16} height={16} />
-          </button>
-        {/if}
-        <Toggle checked={on} label="Show {info.title}" onchange={(v) => show(info.name, v)} />
-        {#if expandable(info)}
+          <!-- The last top widget can still go down, into the bottom stack. -->
           <button
-            class="icon chevron"
-            aria-label="{info.title} settings"
-            aria-expanded={expanded}
-            style:rotate={expanded ? "180deg" : "0deg"}
-            onclick={() => (open = expanded ? "" : info.name)}
+            class="icon"
+            aria-label="Move {info.title} down"
+            disabled={i === shownCount - 1 && place === "bottom"}
+            onclick={() => move(info.name, 1)}
           >
             <Icon src={chevron} width={16} height={16} />
           </button>
         {/if}
+        <Toggle checked={on} label="Show {info.title}" onchange={(v) => show(info.name, v)} />
+        <button
+          class="icon chevron"
+          aria-label="{info.title} settings"
+          aria-expanded={expanded}
+          style:rotate={expanded ? "180deg" : "0deg"}
+          onclick={() => (open = expanded ? "" : info.name)}
+        >
+          <Icon src={chevron} width={16} height={16} />
+        </button>
       </div>
-      {#if expandable(info)}
-        <div class="content" class:open={expanded}>
-          <div class="inner">
-            <div class="pad">
-              <p class="description">
-                {info.description}
-                {#if info.plugin}
-                  <span class="by">{[info.plugin.author && `by ${info.plugin.author}`, info.plugin.version && `version ${info.plugin.version}`].filter(Boolean).join(", ")}</span>
-                {/if}
-              </p>
-              {#if info.plugin && info.plugin.consent !== "none"}
-                {@const p = info.plugin}
-                <div class="consent" class:granted={p.consent === "granted"}>
-                  <div class="text">
-                    <span class="label">{p.consent === "granted" ? "Allowed" : "This widget asks to"}</span>
-                    {#if p.permissions.fetch.length}<span class="note">connect to {p.permissions.fetch.join(", ")}</span>{/if}
-                    {#if p.permissions.exec.length}<span class="note">run {p.permissions.exec.join(", ")}, with any arguments, as you</span>{/if}
-                    {#if p.permissions.backend}<span class="note">keep running <code>{[p.permissions.backend.program, ...p.permissions.backend.args].join(" ")}</code> in the background while it's shown, as you</span>{/if}
-                  </div>
-                  {#if p.consent === "granted"}
-                    <button class="small" onclick={() => call("plugin_consent", { id: p.id, allow: false }).catch(console.warn)}>Withdraw</button>
-                  {:else}
-                    <button class="small primary" onclick={() => call("plugin_consent", { id: p.id, allow: true }).catch(console.warn)}>Allow</button>
-                  {/if}
-                </div>
-              {/if}
-              {#each info.settings as s (s.key)}
-                <WidgetField setting={s} value={values[s.key]} onchange={(v) => set(info.name, s.key, v)} />
-              {/each}
+      <div class="content" class:open={expanded}>
+        <div class="inner">
+          <div class="pad">
+            <p class="description">
+              {info.description}
               {#if info.plugin}
-                <div class="remove-row">
-                  <button class="small danger" onclick={() => remove(info.name)}>
-                    {confirmRemove === info.name ? "Click again to remove" : "Remove widget"}
-                  </button>
-                  <span class="note">Moves its folder to the Recycle Bin; its settings and data stay.</span>
-                </div>
+                <span class="by">{[info.plugin.author && `by ${info.plugin.author}`, info.plugin.version && `version ${info.plugin.version}`].filter(Boolean).join(", ")}</span>
               {/if}
-            </div>
+            </p>
+            {#if info.plugin && info.plugin.consent !== "none"}
+              {@const p = info.plugin}
+              <div class="consent" class:granted={p.consent === "granted"}>
+                <div class="text">
+                  <span class="label">{p.consent === "granted" ? "Allowed" : "This widget asks to"}</span>
+                  {#if p.permissions.fetch.length}<span class="note">connect to {p.permissions.fetch.join(", ")}</span>{/if}
+                  {#if p.permissions.exec.length}<span class="note">run {p.permissions.exec.join(", ")}, with any arguments, as you</span>{/if}
+                  {#if p.permissions.backend}<span class="note">keep running <code>{[p.permissions.backend.program, ...p.permissions.backend.args].join(" ")}</code> in the background while it's shown, as you</span>{/if}
+                </div>
+                {#if p.consent === "granted"}
+                  <button class="small" onclick={() => call("plugin_consent", { id: p.id, allow: false }).catch(console.warn)}>Withdraw</button>
+                {:else}
+                  <button class="small primary" onclick={() => call("plugin_consent", { id: p.id, allow: true }).catch(console.warn)}>Allow</button>
+                {/if}
+              </div>
+            {/if}
+            {#if on}
+              <WidgetField setting={PLACE} value={place ?? "top"} onchange={(v) => setPlace(info.name, String(v))} />
+            {/if}
+            <WidgetField
+              setting={COLLAPSED}
+              value={hideCollapsed.includes(info.name) ? "hide" : "show"}
+              onchange={(v) => setFold(info.name, v === "hide")}
+            />
+            {#each info.settings as s (s.key)}
+              <WidgetField setting={s} value={values[s.key]} onchange={(v) => set(info.name, s.key, v)} />
+            {/each}
+            {#if info.plugin}
+              <div class="remove-row">
+                <button class="small danger" onclick={() => remove(info.name)}>
+                  {confirmRemove === info.name ? "Click again to remove" : "Remove widget"}
+                </button>
+                <span class="note">Moves its folder to the Recycle Bin; its settings and data stay.</span>
+              </div>
+            {/if}
           </div>
         </div>
-      {/if}
+      </div>
     </div>
   {/each}
 
@@ -283,6 +338,12 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  .group {
+    margin: 8px 4px 0;
+    font-size: 12px;
+    font-weight: 600;
+    opacity: 0.7;
   }
   .hint {
     margin: 10px 4px 2px;

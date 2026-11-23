@@ -187,11 +187,11 @@ fn stop(id: &str, mut p: Proc) {
 
 /// One pass: start what should run, stop what shouldn't, notice crashes.
 fn reconcile(app: &AppHandle, sup: &mut Supervisor) {
-    let cards = config::current(app).sidebar.cards;
+    let sidebar = config::current(app).sidebar;
     let revision = super::plugins::revision();
     let wanted: HashMap<String, (super::plugins::Plugin, String)> = super::plugins::all_usable()
         .into_iter()
-        .filter(|p| p.consent == "granted" && cards.contains(&p.id))
+        .filter(|p| p.consent == "granted" && sidebar.shows(&p.id))
         .filter_map(|p| {
             let key = format!("{revision}|{}", p.permissions.backend.as_ref()?.display());
             Some((p.id.clone(), (p, key)))

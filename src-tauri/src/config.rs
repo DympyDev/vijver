@@ -32,8 +32,19 @@ pub struct SidebarConfig {
     pub expanded: bool,
     /// Top-stack cards, in order. Unknown names are ignored.
     pub cards: Vec<String>,
+    /// Bottom-stack cards (above the screenshot and the controls), in order.
+    pub bottom: Vec<String>,
+    /// Cards that fold away while the sidebar is collapsed.
+    pub hide_collapsed: Vec<String>,
     /// Which screens get a sidebar: "all" or "primary" (the main screen only).
     pub screens: String,
+}
+
+impl SidebarConfig {
+    /// The widget is in the sidebar, in either stack.
+    pub fn shows(&self, name: &str) -> bool {
+        self.cards.iter().chain(&self.bottom).any(|c| c == name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -96,6 +107,8 @@ impl Default for SidebarConfig {
         Self {
             expanded: true,
             cards: ["clock", "workspaces", "media", "notifications", "installs"].map(String::from).to_vec(),
+            bottom: Vec::new(),
+            hide_collapsed: Vec::new(),
             screens: "all".into(),
         }
     }
@@ -118,6 +131,10 @@ theme = "daylight"
 expanded = true
 # Cards in the top stack, in order. Remove a name to hide that card.
 cards = ["clock", "workspaces", "media", "notifications", "installs"]
+# Cards in the bottom stack (above the controls), in order.
+bottom = []
+# Cards that fold away while the sidebar is collapsed.
+hide_collapsed = []
 # Which screens get a sidebar: "all" or "primary" (the main screen only).
 screens = "all"
 
@@ -266,7 +283,7 @@ pub fn config_set(app: AppHandle, key: String, value: serde_json::Value) -> Resu
         }
         ("theme" | "launcher.hotkey" | "launcher.search_url", J::String(s)) => toml_edit::value(s.as_str()),
         ("sidebar.screens", J::String(s)) if s == "all" || s == "primary" => toml_edit::value(s.as_str()),
-        ("sidebar.cards", J::Array(list)) => {
+        ("sidebar.cards" | "sidebar.bottom" | "sidebar.hide_collapsed", J::Array(list)) => {
             let mut array = toml_edit::Array::new();
             for v in list {
                 array.push(v.as_str().ok_or("cards must be names")?);

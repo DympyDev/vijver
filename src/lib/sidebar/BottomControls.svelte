@@ -1,6 +1,8 @@
 <!-- Port of Pond's BottomControls.qml: Wi-Fi, Sound, Settings and Collapse. Expanded it's a
      156x48 row; collapsing first shrinks the width (the row slides left and fades),
-     then grows the height while the buttons reappear as a 48x168 column. -->
+     then grows the height while the buttons reappear as a 48x168 column. The volume
+     slider's extra height opens over whatever is above (bottom-stack widgets) instead
+     of pushing it up, so hovering Sound doesn't move the layout. -->
 <script lang="ts">
   import Card from "$lib/ui/Card.svelte";
   import Icon from "$lib/ui/Icon.svelte";
@@ -69,6 +71,8 @@
   const hp = $derived(collapseHeight(progress));
   const width = $derived(lerp(156, 48, wp));
   const height = $derived(lerp(reveal.current, 168, hp));
+  // The height the row takes in the layout: without the slider's reveal.
+  const slotHeight = $derived(lerp(48, 168, hp));
   const collapsed = $derived(progress >= 0.56);
   const translucent = $derived(theme.value?.translucent ?? true);
 
@@ -108,52 +112,67 @@
   }
 </script>
 
-<Card {width} {height} radius={translucent ? lerp(12, 16, hp) : 16} clip={false}>
-  {#if volume}
-    <div
-      class="compact-slider"
-      role="group"
-      style:opacity={soundRequested ? 1 : 0}
-      style:pointer-events={soundRequested ? "auto" : "none"}
-      onpointerenter={() => (sliderHovered = true)}
-      onpointerleave={() => (sliderHovered = false)}
-    >
-      <Slider value={volume.value} muted={volume.muted} width={132} trackColor="var(--sidebar-slider-track)" oninput={onVolume} />
-    </div>
-  {/if}
-  {#each buttons as b (b.index)}
-    {#if b.opacity > 0.001}
-      {@const on = isSelected(b.slot)}
-      {@const glyph = hovered === b.index || on || (b.slot === 1 && volumeFeedback) || (translucent && !soundRequested) ? 1 : 0.6}
-      <button
-        class="btn"
-        class:selected={on}
-        style:left="{b.x}px"
-        style:top="{b.y}px"
-        style:width="{b.w}px"
-        style:opacity={b.opacity}
-        style:pointer-events={b.opacity > 0.5 ? "auto" : "none"}
-        style:border-radius={b.radii.map((r) => `calc(${r} / 16 * var(--card-radius, 16px))`).join(" ")}
-        aria-label={b.slot === 3 ? (progress < 0.5 ? "Collapse sidebar" : "Expand sidebar") : slots[b.slot].name}
-        title={b.slot === 3 ? (progress < 0.5 ? "Collapse sidebar" : "Expand sidebar") : slots[b.slot].name}
-        onpointerenter={() => (hovered = b.index)}
-        onpointerleave={() => hovered === b.index && (hovered = -1)}
-        onclick={() => click(b.slot)}
-      >
-        {#if b.slot === 3}
-          <span class="stack">
-            <Icon src={collapseIcon} width={10.1572} height={12.3327} rotate={90} opacity={glyph * (progress >= 0.5 ? 0 : 1)} />
-            <Icon src={collapseIcon} width={10.1572} height={12.3327} rotate={-90} opacity={glyph * (progress >= 0.5 ? 1 : 0)} />
-          </span>
-        {:else}
-          <Icon src={slots[b.slot].icon} width={slots[b.slot].w} height={slots[b.slot].h} opacity={glyph} />
+<div class="slot" style:width="{width}px" style:height="{slotHeight}px">
+  <div class="float">
+    <Card {width} {height} radius={translucent ? lerp(12, 16, hp) : 16} clip={false}>
+      {#if volume}
+        <div
+          class="compact-slider"
+          role="group"
+          style:opacity={soundRequested ? 1 : 0}
+          style:pointer-events={soundRequested ? "auto" : "none"}
+          onpointerenter={() => (sliderHovered = true)}
+          onpointerleave={() => (sliderHovered = false)}
+        >
+          <Slider value={volume.value} muted={volume.muted} width={132} trackColor="var(--sidebar-slider-track)" oninput={onVolume} />
+        </div>
+      {/if}
+      {#each buttons as b (b.index)}
+        {#if b.opacity > 0.001}
+          {@const on = isSelected(b.slot)}
+          {@const glyph = hovered === b.index || on || (b.slot === 1 && volumeFeedback) || (translucent && !soundRequested) ? 1 : 0.6}
+          <button
+            class="btn"
+            class:selected={on}
+            style:left="{b.x}px"
+            style:top="{b.y}px"
+            style:width="{b.w}px"
+            style:opacity={b.opacity}
+            style:pointer-events={b.opacity > 0.5 ? "auto" : "none"}
+            style:border-radius={b.radii.map((r) => `calc(${r} / 16 * var(--card-radius, 16px))`).join(" ")}
+            aria-label={b.slot === 3 ? (progress < 0.5 ? "Collapse sidebar" : "Expand sidebar") : slots[b.slot].name}
+            title={b.slot === 3 ? (progress < 0.5 ? "Collapse sidebar" : "Expand sidebar") : slots[b.slot].name}
+            onpointerenter={() => (hovered = b.index)}
+            onpointerleave={() => hovered === b.index && (hovered = -1)}
+            onclick={() => click(b.slot)}
+          >
+            {#if b.slot === 3}
+              <span class="stack">
+                <Icon src={collapseIcon} width={10.1572} height={12.3327} rotate={90} opacity={glyph * (progress >= 0.5 ? 0 : 1)} />
+                <Icon src={collapseIcon} width={10.1572} height={12.3327} rotate={-90} opacity={glyph * (progress >= 0.5 ? 1 : 0)} />
+              </span>
+            {:else}
+              <Icon src={slots[b.slot].icon} width={slots[b.slot].w} height={slots[b.slot].h} opacity={glyph} />
+            {/if}
+          </button>
         {/if}
-      </button>
-    {/if}
-  {/each}
-</Card>
+      {/each}
+    </Card>
+  </div>
+</div>
 
 <style>
+  .slot {
+    position: relative;
+    flex: none;
+  }
+  /* Anchored to the slot's foot, so the reveal grows upward over the widget above (and
+     paints over it, coming later in the page). */
+  .float {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+  }
   .compact-slider {
     position: absolute;
     left: 12px;
