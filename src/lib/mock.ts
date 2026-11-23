@@ -242,6 +242,11 @@ const commands: Record<string, (args: any) => any> = {
   plugin_exec: () => ({ code: 0, stdout: "", stderr: "", timedOut: false }),
   plugin_backend_call: () => null,
   plugin_log: () => {},
+  plugin_pick_zip: () => null,
+  plugin_zip_inspect: () => { throw new Error("not in the browser"); },
+  plugin_zip_install: () => "",
+  plugin_zip_cancel: () => {},
+  plugin_remove: () => {},
   claude_hooks_uninstall: () => {},
   docker_desktop_start: () => {},
   config_set: ({ key, value }) => {

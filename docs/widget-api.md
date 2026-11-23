@@ -4,6 +4,18 @@ A third-party widget is a folder in `%APPDATA%\vijver\widgets\` with a `widget.j
 
 Working examples: [`examples/widgets/counter`](../examples/widgets/counter) (settings, storage, badge, `open`) [`examples/widgets/containers`](../examples/widgets/containers) (Docker containers through `exec`, with consent) and [`examples/widgets/ping`](../examples/widgets/ping) (a PowerShell backend streaming results). Copy a folder into the widgets folder to try it.
 
+## Installing, updating and removing
+
+**Install from .zip…** (Settings → Appearance → Sidebar, under the widget list) installs a zipped widget: `widget.json` at the top of the zip, or in its one top-level folder (zipping the widget's folder itself works). Before anything is installed Vijver unpacks it into a separate staging folder and shows what it is: name, version, author, whether it replaces an installed version, and what it will ask permission for. **Install** (or **Update**) moves it into the widgets folder; **Cancel** throws it away.
+
+A zip is refused when an entry points outside the widget (`..`, absolute paths) or is a link, or when it has more than 1000 files, more than 50 MB unpacked, or is over 20 MB itself, and when its `widget.json` doesn't pass the same checks as a widget in the folder.
+
+An update keeps the widget's settings and storage (they're kept by id). Consent covers exact permissions, so an update that asks for different ones waits for your OK again. If installing the new version fails, the installed one is put back.
+
+**Remove widget** (under a third-party widget's arrow) moves its folder to the Recycle Bin and forgets your consent; its settings and storage stay, in case you install it again.
+
+To share a widget, zip its folder.
+
 ## How a widget runs
 
 The page runs in an iframe on its sidebar card, sandboxed to scripts only. It has its own opaque origin: it can't reach Vijver's page, Vijver's commands (Tauri IPC), cookies or `localStorage`. Everything it can do goes through the small API below, which its card answers over `postMessage`, checking the permissions in its manifest. A widget that crashes or hangs only affects its own card.

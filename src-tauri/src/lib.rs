@@ -83,6 +83,11 @@ pub fn run() {
             services::plugin_api::plugin_exec,
             services::plugin_backend::plugin_backend_call,
             services::plugin_backend::plugin_log,
+            services::plugin_install::plugin_pick_zip,
+            services::plugin_install::plugin_zip_inspect,
+            services::plugin_install::plugin_zip_install,
+            services::plugin_install::plugin_zip_cancel,
+            services::plugin_install::plugin_remove,
             services::claude_hooks::claude_hooks_install,
             services::claude_hooks::claude_hooks_uninstall,
             services::icons::app_icon,
@@ -154,6 +159,7 @@ pub fn run() {
             services::bluetooth::init(handle);
             services::apps::init();
             // Before the sidebars exist, so their first look at the widget list finds it.
+            services::plugin_install::init();
             services::plugins::init(handle);
             shell::init(handle)?;
             // These flash shell UI (toast, feedback), so they start once it exists.

@@ -196,7 +196,7 @@ fn inside(rel: &str) -> bool {
     !rel.is_empty() && Path::new(rel).components().all(|c| matches!(c, Component::Normal(_)))
 }
 
-fn load(dir: &Path) -> Plugin {
+pub fn load(dir: &Path) -> Plugin {
     let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let broken = |error: String| Plugin {
         id: folder.clone(),

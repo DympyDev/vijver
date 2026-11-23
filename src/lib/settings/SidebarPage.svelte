@@ -6,6 +6,7 @@
   import { config } from "$lib/services";
   import { allWidgets, setWidgetSetting, widgetInfo, widgetSettings, type WidgetInfo, type WidgetValue } from "$lib/cards/widgets";
   import { plugins } from "$lib/services";
+  import { picking } from "./picking";
   import Icon from "$lib/ui/Icon.svelte";
   import Toggle from "$lib/ui/Toggle.svelte";
   import WidgetField from "./WidgetField.svelte";
@@ -40,8 +41,76 @@
   }
 
   const broken = $derived((plugins.value?.widgets ?? []).filter((w) => w.error));
-  /** Has something under its arrow: settings, or permissions to review. */
-  const expandable = (info: WidgetInfo) => info.settings.length > 0 || (!!info.plugin && info.plugin.consent !== "none");
+  /** Has something under its arrow: settings, or (third-party) permissions and Remove. */
+  const expandable = (info: WidgetInfo) => info.settings.length > 0 || !!info.plugin;
+
+  // ---- installing from a .zip (src-tauri/src/services/plugin_install.rs) ----
+  type Inspection = {
+    token: string;
+    id: string;
+    name: string;
+    version: string;
+    author: string;
+    description: string;
+    permissions: { open: boolean; fetch: string[]; exec: string[]; backend: { program: string; args: string[] } | null };
+    replaces: string | null;
+    permissionsChanged: boolean;
+    files: number;
+    bytes: number;
+  };
+  let inspection = $state<Inspection | null>(null);
+  let installMessage = $state("");
+  let installing = $state(false);
+  async function pickZip() {
+    installMessage = "";
+    picking.active = true;
+    try {
+      const path = await call<string | null>("plugin_pick_zip");
+      if (!path) return;
+      if (inspection) await call("plugin_zip_cancel", { token: inspection.token }).catch(() => {});
+      inspection = await call<Inspection>("plugin_zip_inspect", { path });
+    } catch (e) {
+      installMessage = `Can't install this: ${String(e)}`;
+    } finally {
+      picking.active = false;
+    }
+  }
+  async function install() {
+    if (!inspection) return;
+    installing = true;
+    try {
+      await call("plugin_zip_install", { token: inspection.token });
+      installMessage = inspection.replaces
+        ? `Updated ${inspection.name}.`
+        : `Installed ${inspection.name}. Turn it on in the list above.`;
+      inspection = null;
+    } catch (e) {
+      installMessage = String(e);
+    } finally {
+      installing = false;
+    }
+  }
+  function cancelInstall() {
+    if (inspection) call("plugin_zip_cancel", { token: inspection.token }).catch(() => {});
+    inspection = null;
+  }
+  const size = (b: number) => (b > 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+
+  // ---- removing (to the Recycle Bin), after a second click ----
+  let confirmRemove = $state("");
+  async function remove(id: string) {
+    if (confirmRemove !== id) {
+      confirmRemove = id;
+      setTimeout(() => confirmRemove === id && (confirmRemove = ""), 3000);
+      return;
+    }
+    confirmRemove = "";
+    try {
+      await call("plugin_remove", { id });
+    } catch (e) {
+      installMessage = String(e);
+    }
+  }
   let open = $state("");
   const set = (name: string, key: string, value: WidgetValue) =>
     setWidgetSetting(name, key, value).catch(console.warn);
@@ -126,6 +195,14 @@
               {#each info.settings as s (s.key)}
                 <WidgetField setting={s} value={values[s.key]} onchange={(v) => set(info.name, s.key, v)} />
               {/each}
+              {#if info.plugin}
+                <div class="remove-row">
+                  <button class="small danger" onclick={() => remove(info.name)}>
+                    {confirmRemove === info.name ? "Click again to remove" : "Remove widget"}
+                  </button>
+                  <span class="note">Moves its folder to the Recycle Bin; its settings and data stay.</span>
+                </div>
+              {/if}
             </div>
           </div>
         </div>
@@ -139,9 +216,50 @@
       Vijver offers them.
     </p>
     {#each broken as w (w.folder)}
-      <p class="broken"><strong>{w.folder}</strong>: {w.error}</p>
+      <p class="broken">
+        <strong>{w.folder}</strong>: {w.error}
+        <button class="link" onclick={() => remove(w.id)}>{confirmRemove === w.id ? "click again to remove" : "remove"}</button>
+      </p>
     {/each}
-    <button class="folder" onclick={() => call("plugins_open_folder").catch(console.warn)}>Widgets folder</button>
+
+    {#if inspection}
+      {@const p = inspection.permissions}
+      <div class="inspection">
+        <div class="what">
+          <strong>{inspection.name}</strong>
+          <span class="note">
+            {[inspection.version && `version ${inspection.version}`, inspection.author && `by ${inspection.author}`].filter(Boolean).join(", ")}
+            · {inspection.files} files, {size(inspection.bytes)}
+          </span>
+          {#if inspection.description}<span class="note">{inspection.description}</span>{/if}
+          <span class="note strong">
+            {inspection.replaces ? `Replaces the installed ${inspection.replaces}; its settings and data stay.` : "New widget."}
+          </span>
+          {#if p.fetch.length || p.exec.length || p.backend || p.open}
+            <span class="note">It will ask to:</span>
+            {#if p.fetch.length}<span class="note">· connect to {p.fetch.join(", ")}</span>{/if}
+            {#if p.exec.length}<span class="note">· run {p.exec.join(", ")}, with any arguments</span>{/if}
+            {#if p.backend}<span class="note">· keep running <code>{[p.backend.program, ...p.backend.args].join(" ")}</code> in the background</span>{/if}
+            {#if p.open}<span class="note">· open links in your browser</span>{/if}
+            {#if p.fetch.length || p.exec.length || p.backend}
+              <span class="note">{inspection.permissionsChanged ? "These changed since the installed version, so it waits for your OK again." : "You'll be asked to allow these before it can use them."}</span>
+            {/if}
+          {:else}
+            <span class="note">It doesn't ask for any permissions.</span>
+          {/if}
+        </div>
+        <div class="buttons">
+          <button class="small primary" disabled={installing} onclick={install}>{inspection.replaces ? "Update" : "Install"}</button>
+          <button class="small" onclick={cancelInstall}>Cancel</button>
+        </div>
+      </div>
+    {/if}
+    {#if installMessage}<p class="install-message">{installMessage}</p>{/if}
+
+    <div class="footer-buttons">
+      <button class="folder" onclick={pickZip}>Install from .zip…</button>
+      <button class="folder" onclick={() => call("plugins_open_folder").catch(console.warn)}>Widgets folder</button>
+    </div>
   </div>
 </div>
 
@@ -313,6 +431,66 @@
     font-size: 12px;
     line-height: 17px;
     color: #fd8a80;
+  }
+  .footer-buttons {
+    display: flex;
+    gap: 8px;
+  }
+  .remove-row {
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .remove-row .note,
+  .inspection .note {
+    font-size: 12px;
+    line-height: 16px;
+    opacity: 0.6;
+  }
+  .small.danger {
+    color: #ff8a80;
+  }
+  .link {
+    margin-left: 6px;
+    color: inherit;
+    text-decoration: underline;
+    font-size: 12px;
+    opacity: 0.85;
+  }
+  .inspection {
+    align-self: stretch;
+    padding: 12px 14px;
+    display: flex;
+    gap: 12px;
+    border-radius: calc(var(--panel-radius, 8px) * 1.5);
+    background: var(--accordion-row);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .inspection .what {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 14px;
+  }
+  .inspection .note.strong {
+    opacity: 0.85;
+  }
+  .inspection code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .inspection .buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .install-message {
+    margin: 0 4px;
+    font-size: 12px;
+    opacity: 0.8;
   }
   .folder {
     height: 32px;

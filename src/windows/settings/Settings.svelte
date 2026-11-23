@@ -16,6 +16,7 @@
   import SystemPage from "$lib/settings/SystemPage.svelte";
   import InformationPage from "$lib/settings/InformationPage.svelte";
   import UpdatesBadge from "$lib/settings/UpdatesBadge.svelte";
+  import { picking } from "$lib/settings/picking";
   import appearanceIcon from "../../assets/pond/settings/appearance.svg";
   import bluetoothIcon from "../../assets/pond/settings/bluetooth.svg";
   import systemIcon from "../../assets/pond/settings/system.svg";
@@ -110,7 +111,8 @@
 <svelte:window
   bind:innerHeight={height}
   onblur={() => {
-    // The colour picker opens its own popup; that isn't leaving Settings.
+    // The colour picker and Windows dialogs opened from Settings aren't leaving it.
+    if (picking.active) return;
     if ((document.activeElement as HTMLInputElement | null)?.type !== "color") close();
   }}
   onkeydown={(e) => {

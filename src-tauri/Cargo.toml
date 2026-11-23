@@ -30,6 +30,7 @@ windows-core = "0.62"
 windows-collections = "0.3"
 window-vibrancy = "0.8"
 webview2-com = "0.39"
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 
 [dependencies.windows]
 version = "0.62"
