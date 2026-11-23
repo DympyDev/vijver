@@ -4,7 +4,7 @@
 <script lang="ts">
   import { call } from "$lib/bridge";
   import { config } from "$lib/services";
-  import { allWidgets, setWidgetSetting, widgetInfo, widgetSettings, type WidgetValue } from "$lib/cards/widgets";
+  import { allWidgets, setWidgetSetting, widgetInfo, widgetSettings, type WidgetInfo, type WidgetValue } from "$lib/cards/widgets";
   import { plugins } from "$lib/services";
   import Icon from "$lib/ui/Icon.svelte";
   import Toggle from "$lib/ui/Toggle.svelte";
@@ -40,6 +40,8 @@
   }
 
   const broken = $derived((plugins.value?.widgets ?? []).filter((w) => w.error));
+  /** Has something under its arrow: settings, or permissions to review. */
+  const expandable = (info: WidgetInfo) => info.settings.length > 0 || (!!info.plugin && info.plugin.consent !== "none");
   let open = $state("");
   const set = (name: string, key: string, value: WidgetValue) =>
     setWidgetSetting(name, key, value).catch(console.warn);
@@ -66,12 +68,13 @@
       <div class="head">
         <button
           class="title expand"
-          disabled={!info.settings.length}
-          aria-expanded={info.settings.length ? expanded : undefined}
+          disabled={!expandable(info)}
+          aria-expanded={expandable(info) ? expanded : undefined}
           onclick={() => (open = expanded ? "" : info.name)}
         >
           {info.title}
           {#if info.plugin}<span class="tag" title="From the widgets folder ({info.plugin.folder})">Third-party</span>{/if}
+          {#if info.plugin?.consent === "pending"}<span class="tag pending">Needs permission</span>{/if}
         </button>
         {#if on}
           <button class="icon" aria-label="Move {info.title} up" disabled={i === 0} onclick={() => move(info.name, -1)}>
@@ -82,7 +85,7 @@
           </button>
         {/if}
         <Toggle checked={on} label="Show {info.title}" onchange={(v) => show(info.name, v)} />
-        {#if info.settings.length}
+        {#if expandable(info)}
           <button
             class="icon chevron"
             aria-label="{info.title} settings"
@@ -94,7 +97,7 @@
           </button>
         {/if}
       </div>
-      {#if info.settings.length}
+      {#if expandable(info)}
         <div class="content" class:open={expanded}>
           <div class="inner">
             <div class="pad">
@@ -104,6 +107,21 @@
                   <span class="by">{[info.plugin.author && `by ${info.plugin.author}`, info.plugin.version && `version ${info.plugin.version}`].filter(Boolean).join(", ")}</span>
                 {/if}
               </p>
+              {#if info.plugin && info.plugin.consent !== "none"}
+                {@const p = info.plugin}
+                <div class="consent" class:granted={p.consent === "granted"}>
+                  <div class="text">
+                    <span class="label">{p.consent === "granted" ? "Allowed" : "This widget asks to"}</span>
+                    {#if p.permissions.fetch.length}<span class="note">connect to {p.permissions.fetch.join(", ")}</span>{/if}
+                    {#if p.permissions.exec.length}<span class="note">run {p.permissions.exec.join(", ")}, with any arguments, as you</span>{/if}
+                  </div>
+                  {#if p.consent === "granted"}
+                    <button class="small" onclick={() => call("plugin_consent", { id: p.id, allow: false }).catch(console.warn)}>Withdraw</button>
+                  {:else}
+                    <button class="small primary" onclick={() => call("plugin_consent", { id: p.id, allow: true }).catch(console.warn)}>Allow</button>
+                  {/if}
+                </div>
+              {/if}
               {#each info.settings as s (s.key)}
                 <WidgetField setting={s} value={values[s.key]} onchange={(v) => set(info.name, s.key, v)} />
               {/each}
@@ -220,6 +238,56 @@
     background: var(--select-fill);
     font-size: 11px;
     opacity: 0.8;
+  }
+  .tag.pending {
+    background: #ffdc67;
+    color: #2b2410;
+    opacity: 1;
+  }
+  .consent {
+    margin: 4px 0 8px;
+    padding: 10px 12px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border-radius: calc(var(--panel-radius, 8px) * 1.25);
+    background: color-mix(in srgb, #ffdc67 14%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, #ffdc67 40%, transparent);
+  }
+  .consent.granted {
+    background: var(--accordion-row);
+    box-shadow: none;
+  }
+  .consent .text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .consent .label {
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .consent .note {
+    font-size: 12px;
+    line-height: 16px;
+    opacity: 0.7;
+    overflow-wrap: anywhere;
+  }
+  .small {
+    height: 28px;
+    padding: 0 12px;
+    flex: none;
+    border-radius: var(--panel-radius, 8px);
+    background: var(--accordion-row);
+    color: var(--text);
+    font-size: 12px;
+  }
+  .small.primary {
+    background: var(--accent);
+    color: var(--on-accent, #1a1a1a);
+    font-weight: 600;
   }
   .by {
     display: block;

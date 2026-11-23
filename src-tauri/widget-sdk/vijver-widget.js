@@ -15,6 +15,12 @@
 //   vijver.open("https://example.com");  // needs "permissions": { "open": true }
 //   await vijver.storage.set({ … });     // a small JSON object, kept per widget
 //   const data = await vijver.storage.get();
+//
+// API 2, after you allowed the widget's permissions in Settings:
+//   const r = await vijver.fetch("https://api.github.com/…", { headers: { … } });
+//   r.status, r.ok, r.text, r.json()     // only https, only "permissions.fetch" hosts
+//   const p = await vijver.exec("docker", ["ps", "-a"]);
+//   p.code, p.stdout, p.stderr           // only "permissions.exec" programs, no shell
 (function () {
   "use strict";
   const pending = new Map();
@@ -85,7 +91,7 @@
 
   let readyPromise = null;
   const api = {
-    api: 1,
+    api: 2,
     settings: {},
     theme: null,
     collapsed: false,
@@ -125,6 +131,29 @@
     /** Open an http(s) link in the browser (needs "permissions": { "open": true }). */
     open(url) {
       return send("open", { url: String(url) });
+    },
+    /** An https request to a host in the manifest's permissions.fetch. */
+    async fetch(url, options = {}) {
+      const r = await send("fetch", {
+        url: String(url),
+        method: options.method,
+        headers: options.headers,
+        body: options.body == null ? undefined : typeof options.body === "string" ? options.body : JSON.stringify(options.body),
+      });
+      return {
+        status: r.status,
+        ok: r.status >= 200 && r.status < 300,
+        contentType: r.contentType,
+        text: r.body,
+        truncated: r.truncated,
+        json() {
+          return JSON.parse(r.body);
+        },
+      };
+    },
+    /** Run a program in the manifest's permissions.exec (no shell); { code, stdout, stderr, timedOut }. */
+    exec(program, args = []) {
+      return send("exec", { program: String(program), args: args.map(String) });
     },
     storage: {
       get() {

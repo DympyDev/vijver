@@ -1,0 +1,180 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <script src="/_sdk/vijver-widget.js"></script>
+    <style>
+      body {
+        padding: 8px 4px 6px;
+      }
+      .head {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 2px 8px 6px 10px;
+        font-size: 11px;
+        opacity: 0.6;
+        white-space: nowrap;
+      }
+      .message {
+        padding: 6px 10px 8px;
+        font-size: 12px;
+        opacity: 0.6;
+      }
+      .row {
+        height: 28px;
+        padding: 0 6px 0 10px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border-radius: 10px;
+      }
+      .row:hover {
+        background: var(--install-hover, rgba(255, 255, 255, 0.05));
+      }
+      .led {
+        width: 8px;
+        height: 8px;
+        flex: none;
+        border-radius: calc(var(--control-roundness, 1) * 4px);
+        background: var(--sidebar-divider, rgba(255, 255, 255, 0.2));
+      }
+      .led.running {
+        background: #cbe25b;
+      }
+      .led.paused,
+      .led.restarting {
+        background: #ffdc67;
+      }
+      .name {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        font-size: 13px;
+        font-weight: 500;
+      }
+      .status {
+        flex: none;
+        font-size: 11px;
+        opacity: 0.55;
+      }
+      .act {
+        display: none;
+        flex: none;
+        height: 22px;
+        padding: 0 9px;
+        border: none;
+        border-radius: calc(var(--control-roundness, 1) * 11px);
+        background: var(--sidebar-button-selected, rgba(255, 255, 255, 0.1));
+        color: inherit;
+        font: 500 11px var(--font-ui);
+        cursor: pointer;
+      }
+      .row:hover .act {
+        display: block;
+      }
+      .row:hover .status {
+        display: none;
+      }
+      .error {
+        padding: 2px 10px 4px;
+        font-size: 11px;
+        color: #fd6164;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"><div class="message">Checking Docker…</div></div>
+    <script>
+      const root = document.getElementById("root");
+      let settings = {};
+      let containers = [];
+      let state = "loading"; // loading | ok | stopped | missing | permission
+      let error = "";
+      let timer;
+
+      const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+      /** "Up 2 hours" → "2h", "Exited (0) 3 days ago" → "Exited". */
+      function short(status) {
+        if (!status.startsWith("Up ")) return status.replace(/ \(.*$/, "");
+        const m = /^(?:about an? |(\d+) )(second|minute|hour|day|week|month|year)/i.exec(status.slice(3));
+        if (!m) return status.slice(3);
+        const unit = { second: "s", minute: "m", hour: "h", day: "d", week: "w", month: "mo", year: "y" }[m[2].toLowerCase()];
+        return `${m[1] || 1}${unit}`;
+      }
+
+      function render() {
+        const running = containers.filter((c) => c.State === "running").length;
+        vijver.setBadge(state === "ok" ? String(running) : null);
+        if (state !== "ok") {
+          const text = {
+            loading: "Checking Docker…",
+            stopped: "Docker isn't running",
+            missing: "Docker isn't installed",
+            permission: "Allow this widget in Settings to see your containers",
+          }[state];
+          root.innerHTML = `<div class="message">${esc(text)}</div>`;
+          return;
+        }
+        const shown = (settings.all ? containers : containers.filter((c) => c.State === "running")).slice(0, settings.rows || 6);
+        root.innerHTML =
+          `<div class="head"><span>Containers</span><span title="${running} of ${containers.length} running">${running} running</span></div>` +
+          (shown.length ? "" : `<div class="message">${containers.length ? "None running" : "No containers"}</div>`) +
+          shown
+            .map(
+              (c) =>
+                `<div class="row" title="${esc(c.Names)}\n${esc(c.Image)}\n${esc(c.Status)}">` +
+                `<span class="led ${esc(c.State)}"></span><span class="name">${esc(c.Names)}</span>` +
+                `<span class="status">${esc(short(c.Status))}</span>` +
+                `<button class="act" data-id="${esc(c.ID)}" data-action="${c.State === "running" ? "stop" : "start"}">${c.State === "running" ? "Stop" : "Start"}</button></div>`,
+            )
+            .join("") +
+          (error ? `<div class="error">${esc(error)}</div>` : "");
+      }
+
+      async function refresh() {
+        clearTimeout(timer);
+        try {
+          const r = await vijver.exec("docker", ["ps", "-a", "--no-trunc", "--format", "{{json .}}"]);
+          if (r.code === 0) {
+            containers = r.stdout.split("\n").filter(Boolean).map((l) => JSON.parse(l));
+            containers.sort((a, b) => (a.State !== "running") - (b.State !== "running") || a.Names.localeCompare(b.Names));
+            state = "ok";
+          } else {
+            state = "stopped"; // the CLI is there but can't reach an engine
+          }
+        } catch (e) {
+          const msg = String(e.message || e);
+          state = /permissions in Settings/.test(msg) ? "permission" : /isn't installed/.test(msg) ? "missing" : "stopped";
+        }
+        render();
+        timer = setTimeout(refresh, (settings.interval || 5) * 1000);
+      }
+
+      root.addEventListener("click", async (e) => {
+        const b = e.target.closest("button.act");
+        if (!b) return;
+        b.textContent = "…";
+        b.disabled = true;
+        try {
+          const r = await vijver.exec("docker", [b.dataset.action, b.dataset.id.slice(0, 12)]);
+          error = r.code === 0 ? "" : r.stderr.trim().split("\n")[0];
+        } catch (err) {
+          error = String(err.message || err);
+        }
+        refresh();
+      });
+
+      vijver.ready().then((v) => {
+        settings = v.settings;
+        refresh();
+      });
+      vijver.on("settings", (s) => {
+        settings = s;
+        refresh();
+      });
+    </script>
+  </body>
+</html>

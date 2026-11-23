@@ -76,7 +76,7 @@
       case "hello":
         started = true;
         failed = false;
-        return { api: 1, settings: $state.snapshot(settings), theme: themePayload, collapsed };
+        return { api: 2, settings: $state.snapshot(settings), theme: themePayload, collapsed };
       case "setHeight": {
         const h = Number(params.height);
         if (!Number.isFinite(h)) throw new Error("height must be a number");
@@ -92,6 +92,20 @@
         if (!/^https?:\/\//i.test(url)) throw new Error("only http(s) links");
         return call("open_url", { url });
       }
+      case "fetch":
+        return call("plugin_fetch", {
+          id,
+          url: String(params.url ?? ""),
+          method: typeof params.method === "string" ? params.method : null,
+          headers: params.headers && typeof params.headers === "object" ? params.headers : null,
+          body: typeof params.body === "string" ? params.body : null,
+        });
+      case "exec":
+        return call("plugin_exec", {
+          id,
+          program: String(params.program ?? ""),
+          args: Array.isArray(params.args) ? params.args.map(String) : [],
+        });
       case "storage.get":
         return call("plugin_storage_get", { id });
       case "storage.set":
@@ -122,7 +136,9 @@
   const width = $derived(lerp(156, 48, wp));
   const expandedHeight = $derived(reported ?? plugin?.height ?? 80);
   const collapsedHeight = $derived(custom ? (reported ?? 48) : badge ? 64 : 48);
-  const height = $derived(plugin ? lerp(expandedHeight, collapsedHeight, hp) : 48);
+  // Room for the consent banner under the page while it waits for your OK.
+  const banner = $derived(plugin?.consent === "pending" ? 28 : 0);
+  const height = $derived(plugin ? lerp(expandedHeight + banner, collapsedHeight, hp) : 48);
   // Icon mode: the page fades out as the card narrows (it keeps running underneath).
   const pageOpacity = $derived(custom ? 1 : 1 - ramp(progress, 0, 0.3));
 </script>
@@ -154,6 +170,11 @@
         {#if badge}<span class="badge">{badge}</span>{/if}
       </div>
     {/if}
+    {#if plugin.consent === "pending" && !collapsed}
+      <button class="consent" onclick={() => call("settings_open_page", { page: "sidebar" }).catch(console.warn)}>
+        Needs permission · Review
+      </button>
+    {/if}
     {#if failed && !started}
       <span class="message overlay">{plugin.name} didn't start</span>
     {/if}
@@ -180,6 +201,21 @@
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--sidebar-foreground);
+  }
+  .consent {
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    bottom: 4px;
+    height: 24px;
+    border-radius: 8px;
+    background: #ffdc67;
+    color: #2b2410;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .icon-mode {
     position: absolute;

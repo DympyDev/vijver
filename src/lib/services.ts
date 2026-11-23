@@ -193,7 +193,9 @@ export type Plugin = {
   height: number;
   collapsed: "icon" | "custom";
   settings: unknown[];
-  permissions: { open: boolean };
+  permissions: { open: boolean; fetch: string[]; exec: string[] };
+  /** none: asks for nothing that needs consent; pending: waits for your OK; granted. */
+  consent: "none" | "pending" | "granted";
   folder: string;
   error: string | null;
 };

@@ -20,7 +20,7 @@ use tauri::http::{Request, Response, StatusCode};
 use tauri::AppHandle;
 
 /// The API version this Vijver speaks; manifests declare the one they were written for.
-pub const API: u32 = 1;
+pub const API: u32 = 2;
 /// Built-in widget names; a third-party widget can't take one.
 const RESERVED: [&str; 13] = [
     "clock", "workspaces", "media", "notifications", "installs", "shortcuts", "stopwatch", "system", "weather", "docker", "claude",
@@ -56,6 +56,38 @@ struct Manifest {
 pub struct Permissions {
     /// May open http(s) links in the browser.
     pub open: bool,
+    /// Hosts it may fetch from over https: "api.github.com", or "*.example.com" for
+    /// its subdomains. Needs your consent.
+    pub fetch: Vec<String>,
+    /// Programs it may run (no shell): a name found on PATH ("docker"), or an absolute
+    /// path to an .exe. Needs your consent.
+    pub exec: Vec<String>,
+}
+
+impl Permissions {
+    /// What consent covers, written out; a different list needs consent again.
+    pub fn signature(&self) -> String {
+        let mut fetch = self.fetch.clone();
+        let mut exec = self.exec.clone();
+        fetch.sort();
+        exec.sort();
+        format!("fetch:{}|exec:{}", fetch.join(","), exec.join(","))
+    }
+    pub fn needs_consent(&self) -> bool {
+        !self.fetch.is_empty() || !self.exec.is_empty()
+    }
+}
+
+fn valid_host(h: &str) -> bool {
+    let bare = h.strip_prefix("*.").unwrap_or(h);
+    let labels: Vec<&str> = bare.split('.').collect();
+    labels.len() >= 2 && labels.iter().all(|l| !l.is_empty() && l.len() <= 63 && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+}
+
+fn valid_program(p: &str) -> bool {
+    let name = !p.is_empty() && p.len() <= 64 && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    let path = Path::new(p);
+    name || (path.is_absolute() && p.to_ascii_lowercase().ends_with(".exe") && path.is_file())
 }
 
 #[derive(Serialize, Clone, PartialEq)]
@@ -78,6 +110,9 @@ pub struct Plugin {
     /// Settings as declared; the frontend keeps the valid ones (src/lib/cards/widgets.ts).
     pub settings: Vec<Value>,
     pub permissions: Permissions,
+    /// "none" (asks for nothing that needs it), "pending" (waiting for your OK) or
+    /// "granted" (for exactly this list of permissions).
+    pub consent: String,
     pub folder: String,
     /// Why it can't be used, if it can't.
     pub error: Option<String>,
@@ -93,6 +128,14 @@ pub struct PluginsState {
 }
 
 static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The usable widgets by id, for permission checks.
+static USABLE: Mutex<Vec<(String, Plugin)>> = Mutex::new(Vec::new());
+
+/// A usable widget's current manifest entry.
+pub fn usable(id: &str) -> Option<Plugin> {
+    USABLE.lock().unwrap().iter().find(|(i, _)| i == id).map(|(_, p)| p.clone())
+}
 
 /// id → folder of the usable widgets, for serving files.
 static FOLDERS: Mutex<Option<HashMap<String, PathBuf>>> = Mutex::new(None);
@@ -120,6 +163,7 @@ fn load(dir: &Path) -> Plugin {
         collapsed: "icon".into(),
         settings: Vec::new(),
         permissions: Permissions::default(),
+        consent: "none".into(),
         folder: folder.clone(),
         error: Some(error),
     };
@@ -141,6 +185,10 @@ fn load(dir: &Path) -> Plugin {
         Some(format!("written for widget API {api}; this Vijver has API {API}"))
     } else if !inside(&entry) || !dir.join(&entry).is_file() {
         Some(format!("entry \"{entry}\" isn't a file in the widget's folder"))
+    } else if let Some(h) = m.permissions.fetch.iter().find(|h| !valid_host(h)) {
+        Some(format!("\"{h}\" in permissions.fetch isn't a host name (like api.github.com or *.example.com)"))
+    } else if let Some(p) = m.permissions.exec.iter().find(|p| !valid_program(p)) {
+        Some(format!("\"{p}\" in permissions.exec isn't a program name or an existing .exe path"))
     } else {
         None
     };
@@ -156,6 +204,7 @@ fn load(dir: &Path) -> Plugin {
         height: m.height.unwrap_or(80.0).clamp(32.0, 480.0),
         collapsed: if m.collapsed.as_deref() == Some("custom") { "custom".into() } else { "icon".into() },
         settings: m.settings,
+        consent: if m.permissions.needs_consent() { "pending".into() } else { "none".into() },
         permissions: m.permissions,
         folder,
         error,
@@ -182,8 +231,16 @@ pub fn reload(app: &AppHandle) {
             w.error = Some(format!("another widget folder also uses the id \"{}\"", w.id));
         }
     }
+    // Consent you gave, for exactly the permissions each widget asks for now.
+    let consent = super::plugin_api::consents();
+    for w in widgets.iter_mut().filter(|w| w.consent == "pending") {
+        if consent.get(&w.id) == Some(&w.permissions.signature()) {
+            w.consent = "granted".into();
+        }
+    }
     let folders = widgets.iter().filter(|w| w.error.is_none()).map(|w| (w.id.clone(), dir.join(&w.folder))).collect();
     *FOLDERS.lock().unwrap() = Some(folders);
+    *USABLE.lock().unwrap() = widgets.iter().filter(|w| w.error.is_none()).map(|w| (w.id.clone(), w.clone())).collect();
     log::info!("widgets: {} found in {}", widgets.len(), dir.display());
     let revision = REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
     state::publish(app, "plugins", &PluginsState { widgets, folder: dir.display().to_string(), revision });

@@ -237,6 +237,9 @@ const commands: Record<string, (args: any) => any> = {
   plugin_storage_get: () => ({}),
   plugin_storage_set: () => {},
   plugins_open_folder: () => {},
+  plugin_consent: () => {},
+  plugin_fetch: () => ({ status: 200, contentType: "application/json", body: "{}", truncated: false }),
+  plugin_exec: () => ({ code: 0, stdout: "", stderr: "", timedOut: false }),
   claude_hooks_uninstall: () => {},
   docker_desktop_start: () => {},
   config_set: ({ key, value }) => {
