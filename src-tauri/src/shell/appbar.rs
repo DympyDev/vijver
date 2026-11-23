@@ -33,6 +33,8 @@ const SUBCLASS_ID: usize = 0x7669_6a76; // "vijv"
 /// Things the window procedure reports back to the app.
 pub enum Notice {
     WallpaperChanged,
+    /// A screen was added, removed or changed (sent once per sidebar).
+    DisplayChanged,
 }
 
 struct Bar {
@@ -141,7 +143,7 @@ fn reposition(hwnd: HWND) {
     }
 }
 
-fn detach(hwnd: HWND) {
+pub fn detach(hwnd: HWND) {
     BARS.lock().unwrap().as_mut().map(|b| b.remove(&key(hwnd)));
     unsafe {
         let mut abd = data(hwnd);
@@ -199,6 +201,9 @@ unsafe extern "system" fn subclass_proc(
             WM_DISPLAYCHANGE => {
                 let result = DefSubclassProc(hwnd, msg, wparam, lparam);
                 reposition(hwnd);
+                if let Some(n) = NOTIFY.get() {
+                    n(Notice::DisplayChanged);
+                }
                 return result;
             }
             WM_DPICHANGED => {

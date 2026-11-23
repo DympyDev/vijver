@@ -94,15 +94,98 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
     appbar::set_notifier(move |notice| match notice {
         appbar::Notice::WallpaperChanged => wallpaper::refresh(&handle),
+        // Sync straight away instead of waiting for watch_monitors' next check, so a
+        // sidebar Windows moved off an unplugged screen goes quickly. Every sidebar gets
+        // the message, so they're bundled into one sync, run off this window thread
+        // (building a sidebar needs it free).
+        appbar::Notice::DisplayChanged => {
+            if !SYNC_PENDING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                let app = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    SYNC_PENDING.store(false, std::sync::atomic::Ordering::Release);
+                    log::info!("display changed: syncing sidebars");
+                    sync_sidebars(&app);
+                });
+            }
+        }
     });
     wallpaper::refresh(app);
 
-    // TODO: follow monitor hot-plug (ROADMAP.md).
-    for (i, monitor) in app.available_monitors()?.into_iter().enumerate() {
+    // One sidebar per screen (or only the main one), following screens as they come
+    // and go (sync_sidebars).
+    sync_sidebars(app);
+    watch_monitors(app.clone());
+    popup::init(app)?;
+    launcher::init(app)?;
+    toast::init(app)?;
+    osd::init(app)?;
+    settings::init(app)?;
+    Ok(())
+}
+
+// ---------- one sidebar per screen ----------
+
+/// Monitor device name (`\\.\DISPLAY1`) → the label of its sidebar window.
+static SIDEBARS: Mutex<Option<std::collections::HashMap<String, String>>> = Mutex::new(None);
+static NEXT_SIDEBAR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// A display-change sync is already queued (see init).
+static SYNC_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn monitor_name(m: &tauri::Monitor) -> String {
+    m.name().cloned().unwrap_or_default()
+}
+
+/// The screens that should have a sidebar, per `[sidebar] screens`.
+fn wanted_monitors(app: &AppHandle) -> Vec<tauri::Monitor> {
+    let monitors = app.available_monitors().unwrap_or_default();
+    if config::current(app).sidebar.screens != "primary" {
+        return monitors;
+    }
+    let primary = app.primary_monitor().ok().flatten().map(|m| monitor_name(&m));
+    monitors.into_iter().filter(|m| Some(monitor_name(m)) == primary).collect()
+}
+
+/// Give every wanted screen a sidebar and remove the others: a screen that was
+/// unplugged (Windows moves its windows to another screen, which then showed two), or
+/// one that `screens = "primary"` leaves out.
+pub fn sync_sidebars(app: &AppHandle) {
+    let wanted = wanted_monitors(app);
+    let expanded = app.state::<Sidebar>().0.lock().unwrap().expanded;
+    let mut guard = SIDEBARS.lock().unwrap();
+    let map = guard.get_or_insert_with(Default::default);
+
+    // Remove sidebars whose screen is gone or no longer wanted (and lost windows).
+    let stale: Vec<(String, String)> = map
+        .iter()
+        .filter(|(name, label)| !wanted.iter().any(|m| monitor_name(m) == **name) || app.get_webview_window(label).is_none())
+        .map(|(n, l)| (n.clone(), l.clone()))
+        .collect();
+    for (name, label) in stale {
+        map.remove(&name);
+        if let Some(window) = app.get_webview_window(&label) {
+            let w = window.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(h) = hwnd(&w) {
+                    appbar::detach(h);
+                }
+                let _ = w.destroy();
+            });
+        }
+        log::info!("{label}: removed ({name} is gone or not wanted)");
+    }
+
+    // Add one for each wanted screen without.
+    for monitor in &wanted {
+        let name = monitor_name(monitor);
+        if map.contains_key(&name) {
+            continue;
+        }
+        let label = format!("sidebar-{}", NEXT_SIDEBAR.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let scale = monitor.scale_factor();
         let pos = monitor.position().to_logical::<f64>(scale);
         let size = monitor.size().to_logical::<f64>(scale);
-        let window = WebviewWindowBuilder::new(app, format!("sidebar-{i}"), WebviewUrl::App("windows/sidebar/index.html".into()))
+        let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("windows/sidebar/index.html".into()))
             .title("Vijver sidebar")
             .decorations(false)
             .transparent(true)
@@ -113,20 +196,55 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
             .visible(false)
             .position(pos.x, pos.y)
             .inner_size(reserved_width(expanded), size.height)
-            .build()?;
-        if let Some(h) = hwnd(&window) {
-            appbar::attach(h, reserved_width(expanded));
-        }
-        // Styles are pinned by the AppBar subclass, so tao's show() can't undo them.
-        window.show()?;
-        log::info!("sidebar-{i} on {:?} ({}x{} @ {scale})", monitor.name(), size.width, size.height);
+            .build();
+        let window = match built {
+            Ok(w) => w,
+            Err(e) => {
+                log::error!("{label}: couldn't create a sidebar on {name}: {e}");
+                continue;
+            }
+        };
+        // The AppBar subclass must be installed on the window's own (main) thread.
+        let w = window.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(h) = hwnd(&w) {
+                appbar::attach(h, reserved_width(expanded));
+            }
+            // Styles are pinned by the AppBar subclass, so tao's show() can't undo them.
+            let _ = w.show();
+        });
+        log::info!("{label} on {name} ({}x{} @ {scale})", size.width, size.height);
+        map.insert(name, label);
     }
-    popup::init(app)?;
-    launcher::init(app)?;
-    toast::init(app)?;
-    osd::init(app)?;
-    settings::init(app)?;
-    Ok(())
+}
+
+/// Watch the screens (and the setting) and sync the sidebars when they change.
+fn watch_monitors(app: AppHandle) {
+    std::thread::spawn(move || {
+        let signature = |app: &AppHandle| {
+            let mut s: Vec<String> = app
+                .available_monitors()
+                .unwrap_or_default()
+                .iter()
+                .map(|m| format!("{}@{:?}/{:?}/{}", monitor_name(m), m.position(), m.size(), m.scale_factor()))
+                .collect();
+            s.sort();
+            s.push(config::current(app).sidebar.screens);
+            s.join("|")
+        };
+        let mut last = signature(&app);
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let now = signature(&app);
+            if now != last {
+                log::info!("screens changed: {now}");
+                last = now;
+                // Give Windows a moment to settle the new layout.
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                sync_sidebars(&app);
+            }
+        }
+    });
 }
 
 /// The LeopardWM monitor device name (e.g. `\\.\DISPLAY1`) a sidebar sits on.

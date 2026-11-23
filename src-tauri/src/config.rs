@@ -32,6 +32,8 @@ pub struct SidebarConfig {
     pub expanded: bool,
     /// Top-stack cards, in order. Unknown names are ignored.
     pub cards: Vec<String>,
+    /// Which screens get a sidebar: "all" or "primary" (the main screen only).
+    pub screens: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -94,6 +96,7 @@ impl Default for SidebarConfig {
         Self {
             expanded: true,
             cards: ["clock", "workspaces", "media", "notifications", "installs"].map(String::from).to_vec(),
+            screens: "all".into(),
         }
     }
 }
@@ -115,6 +118,8 @@ theme = "daylight"
 expanded = true
 # Cards in the top stack, in order. Remove a name to hide that card.
 cards = ["clock", "workspaces", "media", "notifications", "installs"]
+# Which screens get a sidebar: "all" or "primary" (the main screen only).
+screens = "all"
 
 [launcher]
 # Any combination like "Ctrl+Alt+Space" or "Super+Space" (the latter only if Windows lets go of it).
@@ -260,6 +265,7 @@ pub fn config_set(app: AppHandle, key: String, value: serde_json::Value) -> Resu
             toml_edit::value(*b)
         }
         ("theme" | "launcher.hotkey" | "launcher.search_url", J::String(s)) => toml_edit::value(s.as_str()),
+        ("sidebar.screens", J::String(s)) if s == "all" || s == "primary" => toml_edit::value(s.as_str()),
         ("sidebar.cards", J::Array(list)) => {
             let mut array = toml_edit::Array::new();
             for v in list {

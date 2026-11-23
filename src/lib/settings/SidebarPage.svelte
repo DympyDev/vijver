@@ -128,6 +128,20 @@
     </div>
   </div>
 
+  <div class="row static">
+    <div class="head">
+      <span class="title">Show on</span>
+      <span class="choice" role="radiogroup" aria-label="Screens with a sidebar">
+        {#each [{ value: "all", label: "All screens" }, { value: "primary", label: "Main screen only" }] as o (o.value)}
+          {@const on = (config.value?.sidebar.screens ?? "all") === o.value}
+          <button role="radio" aria-checked={on} class:on onclick={() => call("config_set", { key: "sidebar.screens", value: o.value }).catch(console.warn)}>
+            {o.label}
+          </button>
+        {/each}
+      </span>
+    </div>
+  </div>
+
   <p class="hint">Widgets in the top of the sidebar, in order. Each one's settings are under its arrow.</p>
 
   {#each rows as { info, on }, i (info.name)}
@@ -431,6 +445,25 @@
     font-size: 12px;
     line-height: 17px;
     color: #fd8a80;
+  }
+  .choice {
+    display: flex;
+    gap: 3px;
+    padding: 3px;
+    border-radius: calc(var(--panel-radius, 8px) * 1.25);
+    background: var(--accordion-row);
+  }
+  .choice button {
+    height: 28px;
+    padding: 0 12px;
+    border-radius: calc(var(--panel-radius, 8px) * 0.875);
+    color: var(--text);
+    font-size: 13px;
+    opacity: 0.7;
+  }
+  .choice button.on {
+    background: var(--select-fill);
+    opacity: 1;
   }
   .footer-buttons {
     display: flex;

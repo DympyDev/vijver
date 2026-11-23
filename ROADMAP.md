@@ -41,7 +41,7 @@ Pond's themes only restyle popups, panels and the settings overlay: every glass 
 
 ## Shell
 
-- **planned**: Follow monitor hot-plug (sidebars are created once at startup today).
+- **done**: Sidebars follow the screens: plugging a screen in gives it a sidebar, unplugging removes its sidebar (Windows used to move it onto another screen), and `[sidebar] screens = "all" | "primary"` (Settings → Appearance → Sidebar, *Show on*) limits them to the main screen.
 - **planned**: Wi-Fi hover in the bottom controls shows upload/download rates (Pond does; not ported).
 - **planned**: Fewer always-alive windows (e.g. toast and feedback in one window) to cut WebView2 memory (about 410–480 MB private today, mostly GPU and browser processes).
 - **idea**: Brightness for external monitors (DDC/CI); only the built-in panel is supported now.
