@@ -1,8 +1,8 @@
-# Third-party widgets (API 2)
+# Third-party widgets (API 3)
 
 A third-party widget is a folder in `%APPDATA%\vijver\widgets\` with a `widget.json` and a web page. Vijver picks up new and changed folders right away; turn a widget on in **Settings → Appearance → Sidebar**, where it's marked *Third-party*. The **Widgets folder** button there opens the folder, and widgets that can't load are listed with the reason.
 
-Working examples: [`examples/widgets/counter`](../examples/widgets/counter) (settings, storage, badge, `open`) and [`examples/widgets/containers`](../examples/widgets/containers) (Docker containers through `exec`, with consent). Copy a folder into the widgets folder to try it.
+Working examples: [`examples/widgets/counter`](../examples/widgets/counter) (settings, storage, badge, `open`) [`examples/widgets/containers`](../examples/widgets/containers) (Docker containers through `exec`, with consent) and [`examples/widgets/ping`](../examples/widgets/ping) (a PowerShell backend streaming results). Copy a folder into the widgets folder to try it.
 
 ## How a widget runs
 
@@ -37,19 +37,42 @@ Files are served from the widget's own folder only, as `http://vwidget.localhost
 |---|---|
 | `id` | Lowercase letters, digits, `-`, `_` (at most 40). Unique, and not a built-in widget's name. It's the name in `[sidebar] cards` and the settings table `[widgets.<id>]`. |
 | `name`, `description`, `author`, `version` | Shown in Settings. |
-| `api` | The widget API it was written for (1 or 2). A widget for a newer API than Vijver's isn't loaded. |
+| `api` | The widget API it was written for (1, 2 or 3). A widget for a newer API than Vijver's isn't loaded. |
 | `entry` | The page, relative to the folder (default `index.html`). |
 | `icon` | Shown when the sidebar is collapsed (24 px; SVG or PNG). Without one, the name's first letter. |
 | `height` | The card's starting height (32–480 px); the SDK then sizes it to the content. |
 | `collapsed` | `"icon"` (default): collapsed, Vijver shows the icon and the badge. `"custom"`: the page stays visible at 48 px wide and gets `collapsed: true` to draw its own layout. |
 | `settings` | Same kinds as the built-in widgets: `toggle` (`default` true/false), `choice` (`options: [{ value, label }]`), `number` (`min`, `max`, `step`, optional `unit`), `text` (optional `placeholder`). Each has `key`, `label` and optional `note`. Settings shows them; values are saved in `config.toml` under `[widgets.<id>]`. Malformed entries are skipped. |
 | `permissions` | `open`: may open http(s) links in the browser. `fetch`: hosts it may request over https (`"api.github.com"`, or `"*.example.com"` for subdomains). `exec`: programs it may run, by name on PATH (`"docker"`) or as an absolute path to an `.exe`. `fetch` and `exec` need your consent (below). |
+| `backend` | `{ "program", "args" }`: a helper Vijver keeps running while the widget is shown (see *Backends*). `program` is a name on PATH (`"powershell"`, `"node"`) or an `.exe` in the widget's folder; it starts in the widget's folder. Needs your consent. |
 
 ## Consent
 
-A widget whose manifest asks for `fetch` or `exec` can't use them until you allow it. Its card shows *Needs permission · Review*, and in **Settings → Appearance → Sidebar** its row is marked *Needs permission*; under its arrow Vijver lists exactly what it asks for ("connect to api.github.com", "run docker, with any arguments, as you") with **Allow**. **Withdraw** takes it back. Consent covers that exact list: when an update asks for a different one, the widget waits for your OK again. Consent is kept in `%APPDATA%\vijver\widget-consent.json`.
+A widget whose manifest asks for `fetch`, `exec` or a `backend` can't use them until you allow it. Its card shows *Needs permission · Review*, and in **Settings → Appearance → Sidebar** its row is marked *Needs permission*; under its arrow Vijver lists exactly what it asks for ("connect to api.github.com", "run docker, with any arguments, as you") with **Allow**. **Withdraw** takes it back. Consent covers that exact list: when an update asks for a different one, the widget waits for your OK again. Consent is kept in `%APPDATA%\vijver\widget-consent.json`.
 
 Allowing `exec` is a real grant: the widget may run that program with any arguments, as you (`docker` can start any container, for instance). Only allow widgets you trust.
+
+## Backends
+
+A backend is for what one `exec` call can't do: keep watching something, hold a connection, stream updates. Vijver starts it once you allowed the widget and while the widget is in the sidebar, and stops it when you hide the widget or withdraw consent. It runs without a window, in the widget's folder, with `VIJVER_WIDGET_ID` set, inside a job object that ends it (and anything it starts) when Vijver exits.
+
+They talk in JSON lines, one object per line:
+
+| Direction | Message |
+|---|---|
+| Vijver → backend | `{"type":"settings","data":{…}}` when it starts and whenever a setting changes (defaults filled in) |
+| Vijver → backend | `{"type":"request","id":7,"method":"refresh","params":{…}}` from `vijver.backend.call` |
+| backend → Vijver | `{"type":"state","data":…}`: pushed to the page (and kept for pages that load later) |
+| backend → Vijver | `{"type":"reply","id":7,"result":…}`, or `"error":"…"` |
+| backend → Vijver | `{"type":"log","message":"…"}`, into Vijver's log; stderr goes there too |
+
+When stdin closes, the backend should exit. If it stops by itself Vijver starts it again after 1, 2, 4 … 30 seconds; after 5 crashes in a row (each within 30 seconds of starting) it gives up and the card says *Backend stopped* with the exit code, until the widget changes or you allow it again. Calls time out after 30 seconds.
+
+## Developing a widget
+
+- Edit the files in place: any change in the widget's folder reloads its card and restarts its backend.
+- `vijver.log(...)` and the backend's `log` messages and stderr go to Vijver's log (`%LOCALAPPDATA%\dev.vijver.shell\logs\vijver.log`), tagged `widget <id>`.
+- Settings → Appearance → Sidebar lists widgets that fail to load, with the reason.
 
 ## The SDK
 
@@ -69,16 +92,19 @@ On load it applies the theme as CSS variables on `:root` (every theme token, e.g
 | `vijver.open(url)` | Open an http(s) link (needs `"open": true`). |
 | `await vijver.fetch(url, { method, headers, body })` | An https request to a `permissions.fetch` host; returns `{ status, ok, contentType, text, truncated, json() }`. Methods GET, POST, PUT, PATCH, DELETE, HEAD; a `body` object is sent as JSON. Vijver makes the request: redirects aren't followed, 20 s limit, bodies over 2 MB are cut off. |
 | `await vijver.exec(program, args)` | Run a `permissions.exec` program with these arguments, directly (no shell, no window); returns `{ code, stdout, stderr, timedOut }`. 30 s limit, output over 2 MB is cut off. |
+| `vijver.on("backend", fn)`, `vijver.backend.state` | What the backend last sent as `state`. |
+| `await vijver.backend.call(method, params)` | A request to the backend; resolves with its reply's `result`, rejects with its `error`. |
+| `vijver.log(...parts)` | A line in Vijver's log. |
 | `await vijver.storage.get()` / `vijver.storage.set(obj)` | A JSON object of at most 64 KB, kept per widget in `%APPDATA%\vijver\widget-data\<id>.json`. |
 
 Calls return promises that reject with a reason (e.g. a missing permission).
 
 The wire format, for widgets that don't use the SDK: the page posts `{ vijver: 1, id, method, params }` to `window.parent`; the card replies `{ vijver: 1, reply: id, result }` or `{ …, error }`, and sends events as `{ vijver: 1, event, data }`. The first call must be `hello`.
 
-## Limits in API 2
+## Limits in API 3
 
 - No keyboard input: the sidebar never takes focus (so clicking it doesn't take focus from your apps), so text fields in a widget can't be typed into. Clicks, hovers and scrolling work.
 - The page's own `fetch`/`XMLHttpRequest` to other sites mostly fails (the sandbox's opaque origin); use `vijver.fetch`. There's no file access yet; read files through an allowed program if you must.
-- No long-running helpers yet (a program per `exec` call, 30 s at most); backend processes are planned for API 3.
+- One backend per widget; it runs as you, so only allow widgets you trust.
 - Fonts that Vijver bundles (Onest, Instrument Serif, Advent Pro) aren't available inside the frame; a theme using them falls back to Segoe UI there. Installed fonts work.
 - Built-in widgets aren't on this API yet.

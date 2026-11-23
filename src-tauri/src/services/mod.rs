@@ -17,6 +17,7 @@ pub mod leopard;
 pub mod media;
 pub mod notifications;
 pub mod plugin_api;
+pub mod plugin_backend;
 pub mod plugins;
 pub mod power;
 pub mod procs;

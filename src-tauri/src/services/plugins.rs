@@ -20,7 +20,7 @@ use tauri::http::{Request, Response, StatusCode};
 use tauri::AppHandle;
 
 /// The API version this Vijver speaks; manifests declare the one they were written for.
-pub const API: u32 = 2;
+pub const API: u32 = 3;
 /// Built-in widget names; a third-party widget can't take one.
 const RESERVED: [&str; 13] = [
     "clock", "workspaces", "media", "notifications", "installs", "shortcuts", "stopwatch", "system", "weather", "docker", "claude",
@@ -49,6 +49,25 @@ struct Manifest {
     settings: Vec<Value>,
     #[serde(default)]
     permissions: Permissions,
+    /// A helper program Vijver keeps running while the widget is shown (API 3).
+    backend: Option<Backend>,
+}
+
+/// A widget's background helper: a program on PATH or an .exe in the widget's folder,
+/// started in that folder with these arguments; JSON lines over stdin/stdout
+/// (plugin_backend.rs).
+#[derive(Deserialize, Serialize, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Backend {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+impl Backend {
+    /// The command line as you'd read it ("powershell -File backend.ps1").
+    pub fn display(&self) -> String {
+        std::iter::once(self.program.as_str()).chain(self.args.iter().map(String::as_str)).collect::<Vec<_>>().join(" ")
+    }
 }
 
 #[derive(Deserialize, Serialize, Clone, Default, PartialEq)]
@@ -62,6 +81,9 @@ pub struct Permissions {
     /// Programs it may run (no shell): a name found on PATH ("docker"), or an absolute
     /// path to an .exe. Needs your consent.
     pub exec: Vec<String>,
+    /// The manifest's top-level "backend", kept here because consent covers it too.
+    #[serde(skip_deserializing)]
+    pub backend: Option<Backend>,
 }
 
 impl Permissions {
@@ -71,11 +93,26 @@ impl Permissions {
         let mut exec = self.exec.clone();
         fetch.sort();
         exec.sort();
-        format!("fetch:{}|exec:{}", fetch.join(","), exec.join(","))
+        let backend = self.backend.as_ref().map(Backend::display).unwrap_or_default();
+        format!("fetch:{}|exec:{}|backend:{backend}", fetch.join(","), exec.join(","))
     }
     pub fn needs_consent(&self) -> bool {
-        !self.fetch.is_empty() || !self.exec.is_empty()
+        !self.fetch.is_empty() || !self.exec.is_empty() || self.backend.is_some()
     }
+}
+
+/// Why a backend can't be used, if it can't: the program must be a name on PATH or an
+/// .exe inside the widget's folder, with at most 32 short arguments.
+fn backend_problem(b: &Backend, dir: &Path) -> Option<String> {
+    let name = !b.program.is_empty() && b.program.len() <= 64 && b.program.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'));
+    let local = inside(&b.program) && b.program.to_ascii_lowercase().ends_with(".exe") && dir.join(&b.program).is_file();
+    if !name && !local {
+        return Some(format!("\"{}\" isn't a program name or an .exe in the widget's folder", b.program));
+    }
+    if b.args.len() > 32 || b.args.iter().any(|a| a.len() > 1024 || a.contains('\0')) {
+        return Some("at most 32 arguments of 1024 characters".into());
+    }
+    None
 }
 
 fn valid_host(h: &str) -> bool {
@@ -132,6 +169,16 @@ static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 /// The usable widgets by id, for permission checks.
 static USABLE: Mutex<Vec<(String, Plugin)>> = Mutex::new(Vec::new());
 
+/// Every usable widget, for the backend supervisor.
+pub fn all_usable() -> Vec<Plugin> {
+    USABLE.lock().unwrap().iter().map(|(_, p)| p.clone()).collect()
+}
+
+/// The current widgets revision (bumped on every rescan).
+pub fn revision() -> u64 {
+    REVISION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A usable widget's current manifest entry.
 pub fn usable(id: &str) -> Option<Plugin> {
     USABLE.lock().unwrap().iter().find(|(i, _)| i == id).map(|(_, p)| p.clone())
@@ -187,6 +234,8 @@ fn load(dir: &Path) -> Plugin {
         Some(format!("entry \"{entry}\" isn't a file in the widget's folder"))
     } else if let Some(h) = m.permissions.fetch.iter().find(|h| !valid_host(h)) {
         Some(format!("\"{h}\" in permissions.fetch isn't a host name (like api.github.com or *.example.com)"))
+    } else if let Some(problem) = m.backend.as_ref().and_then(|b| backend_problem(b, dir)) {
+        Some(format!("backend: {problem}"))
     } else if let Some(p) = m.permissions.exec.iter().find(|p| !valid_program(p)) {
         Some(format!("\"{p}\" in permissions.exec isn't a program name or an existing .exe path"))
     } else {
@@ -204,8 +253,8 @@ fn load(dir: &Path) -> Plugin {
         height: m.height.unwrap_or(80.0).clamp(32.0, 480.0),
         collapsed: if m.collapsed.as_deref() == Some("custom") { "custom".into() } else { "icon".into() },
         settings: m.settings,
-        consent: if m.permissions.needs_consent() { "pending".into() } else { "none".into() },
-        permissions: m.permissions,
+        consent: if m.permissions.needs_consent() || m.backend.is_some() { "pending".into() } else { "none".into() },
+        permissions: Permissions { backend: m.backend, ..m.permissions },
         folder,
         error,
     }

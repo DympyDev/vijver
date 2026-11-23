@@ -7,10 +7,16 @@ export class ServiceState<T> {
 
   constructor(readonly name: string) {
     // Subscribe first so nothing published between the two steps is missed.
-    on<T>(`state://${name}`, (v) => (this.value = v)).then(() =>
+    // A service that publishes once (e.g. the widget list) could publish while this window
+    // is still starting; if the first read finds nothing, look again a little later.
+    const read = () =>
       call<T | null>("state_get", { name }).then((v) => {
         if (v !== null && this.value === undefined) this.value = v;
-      }),
-    );
+      });
+    on<T>(`state://${name}`, (v) => (this.value = v))
+      .then(read)
+      .then(() => {
+        for (const ms of [500, 2000, 5000]) setTimeout(() => this.value === undefined && read(), ms);
+      });
   }
 }

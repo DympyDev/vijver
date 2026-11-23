@@ -240,6 +240,8 @@ const commands: Record<string, (args: any) => any> = {
   plugin_consent: () => {},
   plugin_fetch: () => ({ status: 200, contentType: "application/json", body: "{}", truncated: false }),
   plugin_exec: () => ({ code: 0, stdout: "", stderr: "", timedOut: false }),
+  plugin_backend_call: () => null,
+  plugin_log: () => {},
   claude_hooks_uninstall: () => {},
   docker_desktop_start: () => {},
   config_set: ({ key, value }) => {

@@ -33,7 +33,9 @@ Pond's themes only restyle popups, panels and the settings overlay: every glass 
 - **done**: Third-party widgets, phase 1 ([docs/widget-api.md](docs/widget-api.md)): folders with a `widget.json` in `%APPDATA%\vijver\widgets`, picked up live; each runs in a sandboxed iframe (no Tauri IPC) and talks to its card through a small SDK: theme variables, settings from the manifest, automatic height, badge and icon when collapsed, per-widget storage, `open` with a manifest permission. Example: `examples/widgets/counter`.
 - **done**: Third-party widgets, phase 2 (API 2): `vijver.fetch` to declared https hosts and `vijver.exec` for allowlisted programs, both only after you allow the widget's exact permissions in Settings. Example: `examples/widgets/containers`, Docker on the public API.
 - **idea**: Replace the built-in Docker widget with the Containers example once it covers everything (Start Docker Desktop needs an `exec` path).
-- **planned**: Third-party widgets, phase 3: backend processes (JSON lines over stdin/stdout), live reload while developing, maybe Claude Code on the API. Later: install from a .zip, update checks.
+- **done**: Third-party widgets, phase 3 (API 3): backends, helper programs Vijver keeps running while a widget is shown (JSON lines over stdin/stdout: state, requests, settings, logs), restarted on crashes with back-off and on every change to the widget's files, killed with Vijver through a job object; `vijver.log`. Example: `examples/widgets/ping` (PowerShell).
+- **planned**: Install a widget from a .zip or a folder picker, update checks.
+- **idea**: Built-in widgets on the widget API (Docker first, then maybe Claude Code with a backend).
 - **planned**: Keyboard input in widgets (the sidebar never takes focus today, so text fields, including the Stopwatch label, can't be typed into).
 
 ## Shell

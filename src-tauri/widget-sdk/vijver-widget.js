@@ -21,10 +21,15 @@
 //   r.status, r.ok, r.text, r.json()     // only https, only "permissions.fetch" hosts
 //   const p = await vijver.exec("docker", ["ps", "-a"]);
 //   p.code, p.stdout, p.stderr           // only "permissions.exec" programs, no shell
+//
+// API 3, with a "backend" in the manifest (also after your OK):
+//   vijver.on("backend", (state) => …);  // what the backend last sent as {"type":"state"}
+//   await vijver.backend.call("refresh", { … });  // a request it answers with a reply
+//   vijver.log("something happened");    // into Vijver's log, tagged with the widget id
 (function () {
   "use strict";
   const pending = new Map();
-  const listeners = { settings: [], theme: [], collapsed: [] };
+  const listeners = { settings: [], theme: [], collapsed: [], backend: [] };
   let next = 1;
   let manualHeight = false;
 
@@ -68,6 +73,7 @@
       }
       if (m.event === "settings") api.settings = m.data;
       if (m.event === "collapsed") api.collapsed = m.data;
+      if (m.event === "backend") api.backend.state = m.data;
       for (const fn of listeners[m.event] || []) {
         try {
           fn(m.data);
@@ -91,7 +97,7 @@
 
   let readyPromise = null;
   const api = {
-    api: 2,
+    api: 3,
     settings: {},
     theme: null,
     collapsed: false,
@@ -102,6 +108,7 @@
           api.settings = init.settings;
           api.theme = init.theme;
           api.collapsed = init.collapsed;
+          api.backend.state = init.backend ?? null;
           applyTheme(init.theme);
           const start = () => {
             new ResizeObserver(measure).observe(document.body);
@@ -154,6 +161,18 @@
     /** Run a program in the manifest's permissions.exec (no shell); { code, stdout, stderr, timedOut }. */
     exec(program, args = []) {
       return send("exec", { program: String(program), args: args.map(String) });
+    },
+    backend: {
+      /** What the backend last sent as state (also delivered as the "backend" event). */
+      state: null,
+      /** Call a method on the backend; resolves with its reply's result. */
+      call(method, params = {}) {
+        return send("backend.call", { method: String(method), params });
+      },
+    },
+    /** A line into Vijver's log, tagged with this widget's id. */
+    log(...parts) {
+      return send("log", { message: parts.map((p) => (typeof p === "string" ? p : JSON.stringify(p))).join(" ") }).catch(() => {});
     },
     storage: {
       get() {

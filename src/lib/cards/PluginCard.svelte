@@ -7,8 +7,8 @@
      icon and badge unless the manifest asks to draw that itself ("collapsed": "custom"). -->
 <script lang="ts">
   import Card from "$lib/ui/Card.svelte";
-  import { call } from "$lib/bridge";
-  import { plugins } from "$lib/services";
+  import { call, on } from "$lib/bridge";
+  import { pluginBackends, plugins } from "$lib/services";
   import { themeTokens } from "$lib/theme/apply.svelte";
   import { cssVars } from "$lib/theme/derive";
   import { theme } from "$lib/services";
@@ -42,6 +42,24 @@
   });
 
   const settings = $derived(widgetSettings(id));
+
+  // The backend's latest state (plugin_backend.rs publishes it as plugin/<id>).
+  let backendState = $state.raw<unknown>(null);
+  $effect(() => {
+    const name = `plugin/${id}`;
+    let stop: (() => void) | undefined;
+    let gone = false;
+    on<unknown>(`state://${name}`, (v) => (backendState = v)).then((unlisten) => {
+      if (gone) unlisten();
+      else stop = unlisten;
+      call<unknown>("state_get", { name }).then((v) => v !== null && backendState === null && (backendState = v)).catch(() => {});
+    });
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  });
+  const backendStatus = $derived(pluginBackends.value?.[id]);
   const collapsed = $derived(progress >= 0.56);
   const themePayload = $derived.by(() => {
     const css = getComputedStyle(document.documentElement);
@@ -70,13 +88,17 @@
     const data = collapsed;
     if (started) post({ event: "collapsed", data });
   });
+  $effect(() => {
+    const data = backendState;
+    if (started) post({ event: "backend", data });
+  });
 
   async function handle(method: string, params: Record<string, unknown>): Promise<unknown> {
     switch (method) {
       case "hello":
         started = true;
         failed = false;
-        return { api: 2, settings: $state.snapshot(settings), theme: themePayload, collapsed };
+        return { api: 3, settings: $state.snapshot(settings), theme: themePayload, collapsed, backend: backendState };
       case "setHeight": {
         const h = Number(params.height);
         if (!Number.isFinite(h)) throw new Error("height must be a number");
@@ -106,6 +128,15 @@
           program: String(params.program ?? ""),
           args: Array.isArray(params.args) ? params.args.map(String) : [],
         });
+      case "backend.call":
+        if (!plugin?.permissions.backend) throw new Error('needs a "backend" in widget.json');
+        return call("plugin_backend_call", {
+          id,
+          method: String(params.method ?? ""),
+          params: params.params ?? null,
+        });
+      case "log":
+        return call("plugin_log", { id, message: String(params.message ?? "") });
       case "storage.get":
         return call("plugin_storage_get", { id });
       case "storage.set":
@@ -175,6 +206,9 @@
         Needs permission · Review
       </button>
     {/if}
+    {#if backendStatus?.status === "failed" && !collapsed}
+      <span class="backend-failed" title={backendStatus.error}>Backend stopped: {backendStatus.error}</span>
+    {/if}
     {#if failed && !started}
       <span class="message overlay">{plugin.name} didn't start</span>
     {/if}
@@ -213,6 +247,17 @@
     color: #2b2410;
     font-size: 11px;
     font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .backend-failed {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 6px;
+    font-size: 11px;
+    color: #fd6164;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

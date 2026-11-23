@@ -81,6 +81,8 @@ pub fn run() {
             services::plugin_api::plugin_consent,
             services::plugin_api::plugin_fetch,
             services::plugin_api::plugin_exec,
+            services::plugin_backend::plugin_backend_call,
+            services::plugin_backend::plugin_log,
             services::claude_hooks::claude_hooks_install,
             services::claude_hooks::claude_hooks_uninstall,
             services::icons::app_icon,
@@ -151,6 +153,8 @@ pub fn run() {
             services::wifi::init(handle);
             services::bluetooth::init(handle);
             services::apps::init();
+            // Before the sidebars exist, so their first look at the widget list finds it.
+            services::plugins::init(handle);
             shell::init(handle)?;
             // These flash shell UI (toast, feedback), so they start once it exists.
             services::notifications::init(handle);
@@ -163,7 +167,7 @@ pub fn run() {
             services::weather::init(handle);
             services::docker::init(handle);
             services::claude::init(handle);
-            services::plugins::init(handle);
+            services::plugin_backend::init(handle);
             log::info!("vijver started; config in {}", paths::config_dir().display());
             Ok(())
         })

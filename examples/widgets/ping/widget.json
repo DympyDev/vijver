@@ -1,0 +1,19 @@
+{
+  "id": "ping",
+  "name": "Ping",
+  "version": "1.0.0",
+  "author": "Vijver example",
+  "description": "Latency to a few hosts, measured by a background PowerShell script. An example of a widget with a backend.",
+  "api": 3,
+  "entry": "index.html",
+  "icon": "icon.svg",
+  "height": 96,
+  "settings": [
+    { "key": "hosts", "label": "Hosts", "note": "Comma-separated, at most 5.", "kind": "text", "default": "1.1.1.1, github.com", "placeholder": "1.1.1.1, github.com" },
+    { "key": "interval", "label": "Ping every", "kind": "number", "default": 5, "min": 1, "max": 60, "step": 1, "unit": "s" }
+  ],
+  "backend": {
+    "program": "powershell",
+    "args": ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "backend.ps1"]
+  }
+}

@@ -114,6 +114,7 @@
                     <span class="label">{p.consent === "granted" ? "Allowed" : "This widget asks to"}</span>
                     {#if p.permissions.fetch.length}<span class="note">connect to {p.permissions.fetch.join(", ")}</span>{/if}
                     {#if p.permissions.exec.length}<span class="note">run {p.permissions.exec.join(", ")}, with any arguments, as you</span>{/if}
+                    {#if p.permissions.backend}<span class="note">keep running <code>{[p.permissions.backend.program, ...p.permissions.backend.args].join(" ")}</code> in the background while it's shown, as you</span>{/if}
                   </div>
                   {#if p.consent === "granted"}
                     <button class="small" onclick={() => call("plugin_consent", { id: p.id, allow: false }).catch(console.warn)}>Withdraw</button>
@@ -268,6 +269,10 @@
   .consent .label {
     font-size: 13px;
     font-weight: 500;
+  }
+  .consent code {
+    font-family: var(--font-mono);
+    font-size: 11px;
   }
   .consent .note {
     font-size: 12px;

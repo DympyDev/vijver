@@ -193,7 +193,7 @@ export type Plugin = {
   height: number;
   collapsed: "icon" | "custom";
   settings: unknown[];
-  permissions: { open: boolean; fetch: string[]; exec: string[] };
+  permissions: { open: boolean; fetch: string[]; exec: string[]; backend: { program: string; args: string[] } | null };
   /** none: asks for nothing that needs consent; pending: waits for your OK; granted. */
   consent: "none" | "pending" | "granted";
   folder: string;
@@ -201,3 +201,6 @@ export type Plugin = {
 };
 export type Plugins = { widgets: Plugin[]; folder: string; revision: number };
 export const plugins = new ServiceState<Plugins>("plugins");
+/** src-tauri/src/services/plugin_backend.rs: status of each widget backend that should run. */
+export type BackendStatus = { status: "running" | "restarting" | "failed"; error: string; restarts: number };
+export const pluginBackends = new ServiceState<Record<string, BackendStatus>>("plugin-backends");
