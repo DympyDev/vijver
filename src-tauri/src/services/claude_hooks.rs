@@ -11,7 +11,8 @@
 //! Events → state: UserPromptSubmit, PreToolUse, PostToolUse(Failure) → working;
 //! PermissionRequest, Notification permission_prompt / elicitation_dialog → approval;
 //! Stop, StopFailure, Notification idle_prompt, SessionStart → done; SessionEnd →
-//! the file is removed.
+//! ended (kept, so the card knows the session isn't open anywhere and may resume it).
+//! Each record also lists the processes above the hook (see procs.rs).
 
 use serde_json::{json, Value};
 use std::io::Read;
@@ -77,30 +78,58 @@ pub fn hook_main() -> i32 {
         return 0;
     }
     let path = dir.join(format!("{id}.json"));
-    if state == "ended" {
-        let _ = std::fs::remove_file(path);
-        return 0;
-    }
     let _ = std::fs::create_dir_all(&dir);
+    // The processes above this hook: the shell Claude Code runs hooks in, Claude Code
+    // itself, then whatever hosts it (a terminal, an editor, the Claude desktop app).
+    // Lets the card check the session still runs and bring its window to the front.
+    let chain: Vec<Value> = super::procs::ancestors(std::process::id(), 10).into_iter().map(|(pid, name)| json!([pid, name])).collect();
     let record = json!({
         "state": state,
         "event": event["hook_event_name"],
         "at": now_ms(),
         "cwd": event["cwd"],
+        "processes": chain,
     });
     let _ = std::fs::write(path, record.to_string());
     0
 }
 
-/// A session's hook state ("working", "approval", "done") and when it was written.
-pub fn read_state(id: &str) -> Option<(String, SystemTime)> {
+/// What the hooks last recorded for a session.
+pub struct HookState {
+    /// "working", "approval", "done" or "ended".
+    pub state: String,
+    pub written: SystemTime,
+    /// Processes above the hook, nearest first: (pid, exe name).
+    pub processes: Vec<(u32, String)>,
+}
+
+pub fn read(id: &str) -> Option<HookState> {
     if !safe_id(id) {
         return None;
     }
     let path = state_dir()?.join(format!("{id}.json"));
     let written = std::fs::metadata(&path).ok()?.modified().ok()?;
     let j: Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
-    Some((j["state"].as_str()?.to_string(), written))
+    let processes = j["processes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some((p[0].as_u64()? as u32, p[1].as_str()?.to_string())))
+        .collect();
+    Some(HookState { state: j["state"].as_str()?.to_string(), written, processes })
+}
+
+/// A session's hook state and when it was written.
+pub fn read_state(id: &str) -> Option<(String, SystemTime)> {
+    read(id).map(|h| (h.state, h.written))
+}
+
+/// Shells Claude Code runs hooks through; the process above them is Claude Code.
+const SHELLS: [&str; 6] = ["bash.exe", "sh.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe"];
+
+/// Claude Code's own process from a recorded chain: the first one that isn't a shell.
+pub fn claude_process(chain: &[(u32, String)]) -> Option<&(u32, String)> {
+    chain.iter().find(|(_, name)| !SHELLS.iter().any(|s| name.eq_ignore_ascii_case(s)))
 }
 
 /// Drop state files of sessions not touched for two days.

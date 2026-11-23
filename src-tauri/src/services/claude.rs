@@ -64,6 +64,8 @@ struct Parsed {
     branch: String,
     /// "user", "tool_use", "end_turn" (or another final stop reason).
     last: String,
+    /// Where the session runs: "cli", "claude-desktop", an editor…
+    entrypoint: String,
 }
 
 fn projects_dir() -> Option<PathBuf> {
@@ -111,6 +113,7 @@ fn parse(text: &str) -> Parsed {
                 if p.cwd.is_empty() {
                     p.cwd = s("cwd");
                     p.branch = s("gitBranch");
+                    p.entrypoint = s("entrypoint");
                 }
             }
             _ => {}
@@ -169,6 +172,9 @@ fn scan(cache: &mut HashMap<PathBuf, (SystemTime, u64, Parsed)>, recent: Duratio
             // A hook state counts when it's no older than the transcript's last write (with
             // a little slack: the hook and the transcript write at about the same time).
             let hook = super::claude_hooks::read_state(&id).filter(|(_, at)| *at + Duration::from_secs(10) >= modified);
+            if hook.as_ref().is_some_and(|(s, _)| s == "ended") {
+                return None; // closed
+            }
             let (state, exact) = match &hook {
                 Some((s, at)) => {
                     let since = now.duration_since(*at).unwrap_or_default().min(quiet);
@@ -205,6 +211,94 @@ fn scan(cache: &mut HashMap<PathBuf, (SystemTime, u64, Parsed)>, recent: Duratio
         })
         .collect();
     ClaudeState { available: true, sessions }
+}
+
+// ---------- opening a session ----------
+
+fn find_transcript(id: &str) -> Option<PathBuf> {
+    let file = format!("{id}.jsonl");
+    std::fs::read_dir(projects_dir()?).ok()?.flatten().map(|d| d.path().join(&file)).find(|p| p.is_file())
+}
+
+/// The Claude desktop app's main window (the claude.exe that owns one).
+fn desktop_window() -> Option<isize> {
+    super::procs::table()
+        .into_iter()
+        .filter(|(_, (_, name))| name.eq_ignore_ascii_case("claude.exe"))
+        .find_map(|(pid, _)| super::procs::main_window(pid))
+}
+
+/// A new terminal in the session's folder running `claude --resume <id>` (Windows
+/// Terminal when it's there, a console window otherwise).
+fn resume_in_terminal(id: &str, cwd: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let dir = Some(PathBuf::from(cwd)).filter(|d| d.is_dir()).or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from)).ok_or("no folder to start in")?;
+    let wt = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Microsoft\\WindowsApps\\wt.exe")).filter(|p| p.exists());
+    let result = match wt {
+        Some(wt) => std::process::Command::new(wt).arg("-d").arg(&dir).args(["cmd", "/k", "claude", "--resume", id]).spawn(),
+        // `start` opens a console window of its own; the cmd running it stays hidden.
+        None => std::process::Command::new("cmd")
+            .args(["/c", "start", "", "/D"])
+            .arg(&dir)
+            .args(["cmd", "/k", "claude", "--resume", id])
+            .creation_flags(0x0800_0000)
+            .spawn(),
+    };
+    result.map(|_| ()).map_err(|e| format!("couldn't open a terminal: {e}"))
+}
+
+/// Open a session from the card:
+/// - still running (per the hooks): bring the window hosting it to the front (its
+///   terminal, editor or the Claude desktop app);
+/// - not running: desktop sessions bring up the Claude app (no link opens a specific
+///   session there); other sessions resume in a new terminal, but only when the hooks
+///   say they aren't open anywhere, since two processes on one session lose messages.
+#[tauri::command]
+pub async fn claude_open(app: AppHandle, id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || open(&app, &id)).await.map_err(|e| e.to_string())?
+}
+
+fn open(app: &AppHandle, id: &str) -> Result<String, String> {
+    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("not a session id".into());
+    }
+    let path = find_transcript(id).ok_or("session not found")?;
+    let p = parse(&read_tail(&path).ok_or("can't read the session")?);
+    let desktop = p.entrypoint == "claude-desktop";
+    let focus = |w: isize| {
+        let _ = app.run_on_main_thread(move || {
+            let ok = super::win::foreground(w);
+            log::info!("claude: focus window {w:#x}: {}", if ok { "done" } else { "refused" });
+        });
+    };
+    let hook = super::claude_hooks::read(id);
+    if let Some(h) = &hook {
+        let table = super::procs::table();
+        let alive = |pid: u32, name: &str| table.get(&pid).is_some_and(|(_, n)| n.eq_ignore_ascii_case(name));
+        let running = h.state != "ended" && super::claude_hooks::claude_process(&h.processes).is_some_and(|(pid, name)| alive(*pid, name));
+        if running {
+            // From Claude Code's own process up: the first live one with a window.
+            let from = super::claude_hooks::claude_process(&h.processes).and_then(|c| h.processes.iter().position(|x| x == c)).unwrap_or(0);
+            let window = h.processes[from..].iter().filter(|(pid, name)| alive(*pid, name)).find_map(|(pid, _)| super::procs::main_window(*pid));
+            return match window.or_else(|| desktop.then(desktop_window).flatten()) {
+                Some(w) => {
+                    focus(w);
+                    Ok("focused".into())
+                }
+                None => Err("It's running, but its window wasn't found".into()),
+            };
+        }
+    }
+    if desktop {
+        let w = desktop_window().ok_or("The Claude app isn't open")?;
+        focus(w);
+        return Ok("desktop".into());
+    }
+    if hook.is_none() {
+        return Err("Install the hooks so Vijver can tell it isn't open somewhere else".into());
+    }
+    resume_in_terminal(id, &p.cwd)?;
+    Ok("resumed".into())
 }
 
 pub fn init(app: &AppHandle) {

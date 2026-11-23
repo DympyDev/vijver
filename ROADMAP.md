@@ -25,7 +25,8 @@ Pond's themes only restyle popups, panels and the settings overlay: every glass 
 - **done**: New widgets ([docs/widgets.md](docs/widgets.md)): Shortcuts (pinned apps in a configurable grid), Stopwatch (stopwatch with a CSV work log, or a countdown timer), System monitor (CPU, memory, GPU, network with sparklines), Weather (Open-Meteo, hourly or daily forecast).
 - **done**: Docker (containers via the docker CLI, start/stop, start Docker Desktop) and Claude Code (recent sessions and their state, read from Claude Code's session files) widgets.
 - **done**: Exact Claude Code states through Claude Code hooks (install/remove from the widget's settings; `vijver.exe hook` records each session's state, including permission prompts).
-- **idea**: Open or focus a Claude Code session from the card.
+- **done**: Open a Claude Code session from the card: focus the window hosting it while it runs, bring up the Claude app for desktop sessions, or resume an ended terminal session with `claude --resume`.
+- **idea**: Jump to the exact Claude desktop session once the app documents a link for it.
 - **idea**: More widgets: calendar agenda (upcoming events), quick toggles (Wi-Fi, Bluetooth, Do Not Disturb, night light), clipboard history.
 - **done**: Per-widget configuration ([docs/widgets.md](docs/widgets.md)). Each widget declares its settings with defaults (`src/lib/cards/widgets.ts`); Settings → Appearance → Sidebar has a section per widget with show/hide, order and its settings; values live in `config.toml` under `[widgets.<name>]`. First settings: clock hours and battery, workspaces spare row and minimum rows, media hide delay, notification app icons, how long finished installs stay.
 - **planned**: Widget layout beyond a single ordered list (e.g. pin to the bottom stack, collapsed-state behaviour per widget).

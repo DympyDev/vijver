@@ -64,6 +64,8 @@ New widgets start hidden: turn them on in Settings → Appearance → Sidebar (o
   | `SessionEnd` | left out of the list |
 
   A hook state is used while it's at least as new as the transcript, so sessions from before the install (or after removing the hooks) fall back to inference. The hook command is this copy of `vijver.exe` with forward slashes and no spaces (so it runs in Git Bash and PowerShell alike); after moving Vijver, the settings offer *Reinstall*. *Remove* takes out only Vijver's hooks and leaves your own.
+
+  **Opening a session.** Click a session on the card. With hook data, Vijver knows the processes behind the session (each hook records the chain of processes above it): while Claude Code's process still runs, the window hosting it comes to the front (the terminal, editor or Claude desktop app). A desktop-app session that isn't running brings up the Claude app, where it's in the session list; no documented link opens a specific local session there. Any other session that has ended (`SessionEnd`, or its process is gone) resumes in a new terminal in its folder: `claude --resume <id>` in Windows Terminal, or a console window without it. Without hook data Vijver never resumes a terminal session, because it can't tell whether it's still open somewhere, and two processes on one session lose messages.
 - **Weather** comes from [Open-Meteo](https://open-meteo.com) (free, no account): the place name goes to its geocoding API, the coordinates to its forecast API, every 30 minutes while the widget is shown. Nothing else is sent.
 
 ## Adding a widget or a setting

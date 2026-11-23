@@ -72,6 +72,7 @@ pub fn run() {
             services::docker::docker_action,
             services::docker::docker_desktop_start,
             services::claude_hooks::claude_hooks_status,
+            services::claude::claude_open,
             services::claude_hooks::claude_hooks_install,
             services::claude_hooks::claude_hooks_uninstall,
             services::icons::app_icon,

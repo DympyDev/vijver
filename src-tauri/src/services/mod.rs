@@ -17,6 +17,7 @@ pub mod leopard;
 pub mod media;
 pub mod notifications;
 pub mod power;
+pub mod procs;
 pub mod radios;
 pub mod screenshots;
 pub mod stopwatch;

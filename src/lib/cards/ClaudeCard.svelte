@@ -2,9 +2,11 @@
      own transcripts) with their title, project and branch, and what they're doing:
      working, needs your approval (exact, with Vijver's Claude Code hooks installed),
      waiting on a tool or approval (inferred without hooks), your turn, or idle.
-     Collapsed: one dot per session. -->
+     Collapsed: one dot per session. Clicking a session brings its window to the
+     front, or resumes it in a terminal once it has ended (claude_open). -->
 <script lang="ts">
   import Card from "$lib/ui/Card.svelte";
+  import { call } from "$lib/bridge";
   import { claude } from "$lib/services";
   import { collapseHeight, collapseWidth, lerp, ramp } from "$lib/motion";
   import { widgetSettings } from "./widgets";
@@ -43,17 +45,31 @@
     return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`;
   }
 
+  /** Why the last click couldn't open a session, shown for a few seconds. */
+  let error = $state("");
   const wp = $derived(collapseWidth(progress));
   const hp = $derived(collapseHeight(progress));
   const collapsed = $derived(progress >= 0.56);
   const ROW = 44;
-  const expandedHeight = $derived(30 + Math.max(1, sessions.length) * ROW + 4);
+  const expandedHeight = $derived(30 + Math.max(1, sessions.length) * ROW + 4 + (error ? 18 : 0));
   const collapsedHeight = $derived(16 + Math.max(1, sessions.length) * 16);
   const height = $derived(c ? lerp(expandedHeight, collapsedHeight, hp) : 48);
   const width = $derived(lerp(156, 48, wp));
   const detail = $derived(1 - ramp(progress, 0, 0.3));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  async function open(id: string) {
+    try {
+      await call("claude_open", { id });
+      error = "";
+    } catch (e) {
+      error = String(e);
+      clearTimeout(timer);
+      timer = setTimeout(() => (error = ""), 4000);
+    }
+  }
+
   const tip = (s: (typeof sessions)[number]) =>
-    `${s.title}\n${[s.project, s.branch].filter(Boolean).join(" · ")}\n${LABEL[s.state]}, ${ago(s.updated)}${s.exact ? "" : " (inferred)"}`;
+    `${s.title}\n${[s.project, s.branch].filter(Boolean).join(" · ")}\n${LABEL[s.state]}, ${ago(s.updated)}${s.exact ? "" : " (inferred)"}\nClick to open`;
 </script>
 
 <Card {width} {height} radius={lerp(12, 16, wp)}>
@@ -62,7 +78,9 @@
   {:else if collapsed}
     <div class="compact">
       {#each sessions as s (s.id)}
-        <span class="dot" class:pulse={s.state === "working" || s.state === "tool" || s.state === "approval"} style:background={COLOR[s.state]} title={tip(s)}></span>
+        <button class="dot-button" title={tip(s)} aria-label="Open {s.title}" onclick={() => open(s.id)}>
+          <span class="dot" class:pulse={s.state === "working" || s.state === "tool" || s.state === "approval"} style:background={COLOR[s.state]}></span>
+        </button>
       {:else}
         <span class="dot" title="No recent Claude Code sessions"></span>
       {/each}
@@ -78,7 +96,7 @@
       <span class="empty" style:opacity={detail}>No recent sessions</span>
     {/if}
     {#each sessions as s, i (s.id)}
-      <div class="row" style:top="{28 + i * ROW}px" style:opacity={detail} title={tip(s)}>
+      <button class="row" style:top="{28 + i * ROW}px" style:opacity={detail} title={tip(s)} onclick={() => open(s.id)}>
         <span class="dot" class:pulse={s.state === "working" || s.state === "tool" || s.state === "approval"} style:background={COLOR[s.state]}></span>
         <div class="lines">
           <span class="title">{s.title}</span>
@@ -87,8 +105,9 @@
             {#if s.project}· {s.project}{/if}{#if s.branch}&nbsp;· {s.branch}{/if}
           </span>
         </div>
-      </div>
+      </button>
     {/each}
+    {#if error}<span class="error" title={error}>{error}</span>{/if}
   {/if}
 </Card>
 
@@ -139,6 +158,33 @@
     gap: 9px;
     border-radius: 10px;
     color: var(--sidebar-foreground);
+    text-align: left;
+    cursor: pointer;
+    transition: background-color var(--hover-duration) var(--hover-easing);
+  }
+  .row:hover {
+    background: var(--install-hover);
+  }
+  .error {
+    position: absolute;
+    left: 14px;
+    right: 12px;
+    bottom: 6px;
+    font-size: 11px;
+    color: #fd6164;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dot-button {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 16px;
+    border-radius: 6px;
+  }
+  .dot-button:hover {
+    background: var(--install-hover);
   }
   .lines {
     flex: 1;

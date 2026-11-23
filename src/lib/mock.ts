@@ -232,6 +232,7 @@ const commands: Record<string, (args: any) => any> = {
   docker_action: () => {},
   claude_hooks_status: () => ({ installed: false, current: false, settingsPath: "C:\\Users\\you\\.claude\\settings.json", command: "C:/vijver.exe hook" }),
   claude_hooks_install: () => {},
+  claude_open: () => "focused",
   claude_hooks_uninstall: () => {},
   docker_desktop_start: () => {},
   config_set: ({ key, value }) => {
