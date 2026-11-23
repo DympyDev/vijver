@@ -247,6 +247,7 @@ const commands: Record<string, (args: any) => any> = {
   plugin_zip_install: () => "",
   plugin_zip_cancel: () => {},
   plugin_remove: () => {},
+  sidebar_keyboard: () => {},
   claude_hooks_uninstall: () => {},
   docker_desktop_start: () => {},
   config_set: ({ key, value }) => {

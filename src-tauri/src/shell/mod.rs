@@ -220,6 +220,44 @@ pub fn sidebar_region(window: WebviewWindow, shapes: Vec<Shape>) {
     }
 }
 
+/// The window that was in front before a sidebar took focus for typing, per sidebar.
+static BEFORE_TYPING: Mutex<Option<std::collections::HashMap<String, isize>>> = Mutex::new(None);
+
+/// Keyboard input in the sidebar: while a text field in it is being edited (`on`), the
+/// sidebar may take focus, so keys reach it; afterwards it goes back to never taking
+/// focus and, if it still has it, hands it back to the window that had it before.
+/// Runs on the main thread (a sync command), where focus changes work.
+#[tauri::command]
+pub fn sidebar_keyboard(window: WebviewWindow, on: bool) {
+    let Some(h) = hwnd(&window) else { return };
+    if !appbar::set_typing(h, on) {
+        return;
+    }
+    let label = window.label().to_string();
+    let mut before = BEFORE_TYPING.lock().unwrap();
+    let before = before.get_or_insert_with(Default::default);
+    if on {
+        let fg = unsafe { GetForegroundWindow() };
+        if fg != h {
+            before.insert(label.clone(), fg.0 as isize);
+        }
+        // win::foreground gets past Windows' foreground lock (tao's set_focus doesn't for
+        // a window that normally never activates); activating it focuses the page itself.
+        let ok = crate::services::win::foreground(h.0 as isize);
+        // (Don't also call the webview's MoveFocus here: on top of the activation it makes
+        // focus bounce away, which blurs the field that asked for the keyboard.)
+        log::info!("{label}: keyboard on ({})", if ok { "has focus" } else { "Windows refused focus" });
+    } else {
+        let previous = before.remove(&label);
+        // Only if the sidebar still has focus: clicking another window keeps that one.
+        let ours = unsafe { GetForegroundWindow() } == h;
+        if let (true, Some(prev)) = (ours, previous.filter(|p| *p != 0)) {
+            crate::services::win::foreground(prev);
+        }
+        log::info!("{label}: keyboard off ({})", if ours { "focus handed back" } else { "another window has focus" });
+    }
+}
+
 pub fn shutdown() {
     appbar::detach_all();
 }

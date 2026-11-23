@@ -37,7 +37,7 @@ Pond's themes only restyle popups, panels and the settings overlay: every glass 
 - **done**: Install widgets from a .zip in Settings (unpacked and checked in a staging folder first, shown with its permissions before installing; updates keep settings and data and put the old version back if installing fails) and remove them to the Recycle Bin.
 - **planned**: Update checks (a manifest URL to compare versions against), and installing by dropping a .zip on Settings.
 - **idea**: Built-in widgets on the widget API (Docker first, then maybe Claude Code with a backend).
-- **planned**: Keyboard input in widgets (the sidebar never takes focus today, so text fields, including the Stopwatch label, can't be typed into).
+- **done**: Keyboard input in the sidebar: while a text field (the Stopwatch label, a widget's field) has focus the sidebar takes focus, and hands it back to the window you came from afterwards.
 
 ## Shell
 

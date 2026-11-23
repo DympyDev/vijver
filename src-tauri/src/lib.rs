@@ -50,6 +50,7 @@ pub fn run() {
             shell::sidebar_toggle,
             shell::sidebar_settled,
             shell::sidebar_region,
+            shell::sidebar_keyboard,
             shell::sidebar_monitor,
             shell::wallpaper::wallpaper_data,
             shell::popup::popup_toggle,

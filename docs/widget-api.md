@@ -113,9 +113,12 @@ Calls return promises that reject with a reason (e.g. a missing permission).
 
 The wire format, for widgets that don't use the SDK: the page posts `{ vijver: 1, id, method, params }` to `window.parent`; the card replies `{ vijver: 1, reply: id, result }` or `{ …, error }`, and sends events as `{ vijver: 1, event, data }`. The first call must be `hello`.
 
+## Keyboard input
+
+The sidebar doesn't take focus when you click it, so your app keeps it. A text field (`input`, `textarea`, `contenteditable`) is the exception: while one in a widget has focus, the SDK tells the card, the sidebar takes focus so keys reach it, and afterwards focus goes back to the window you came from (unless you clicked another one). Nothing to do in the widget beyond using normal fields with the SDK loaded.
+
 ## Limits in API 3
 
-- No keyboard input: the sidebar never takes focus (so clicking it doesn't take focus from your apps), so text fields in a widget can't be typed into. Clicks, hovers and scrolling work.
 - The page's own `fetch`/`XMLHttpRequest` to other sites mostly fails (the sandbox's opaque origin); use `vijver.fetch`. There's no file access yet; read files through an allowed program if you must.
 - One backend per widget; it runs as you, so only allow widgets you trust.
 - Fonts that Vijver bundles (Onest, Instrument Serif, Advent Pro) aren't available inside the frame; a theme using them falls back to Segoe UI there. Installed fonts work.

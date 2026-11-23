@@ -14,6 +14,8 @@
   import { theme } from "$lib/services";
   import { collapseHeight, collapseWidth, lerp, ramp } from "$lib/motion";
   import { widgetSettings } from "./widgets";
+  import { wantKeyboard } from "$lib/sidebar/keyboard";
+  import { onDestroy } from "svelte";
 
   let { progress, id }: { progress: number; id: string } = $props();
 
@@ -135,6 +137,10 @@
           method: String(params.method ?? ""),
           params: params.params ?? null,
         });
+      case "keyboard":
+        // A field in the widget's frame has focus (or lost it).
+        wantKeyboard(`frame:${id}`, params.on === true);
+        return null;
       case "log":
         return call("plugin_log", { id, message: String(params.message ?? "") });
       case "storage.get":
@@ -161,6 +167,8 @@
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   });
+
+  onDestroy(() => wantKeyboard(`frame:${id}`, false));
 
   const wp = $derived(collapseWidth(progress));
   const hp = $derived(collapseHeight(progress));

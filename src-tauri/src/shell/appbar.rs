@@ -5,7 +5,9 @@
 //!   and LeopardWM then tiles us. We intercept WM_STYLECHANGING and pin the styles.
 //! - Stay HWND_TOPMOST so the cards sit above the columns LeopardWM scrolls in behind
 //!   the strip, except while a fullscreen app owns the monitor (ABN_FULLSCREENAPP).
-//! - Clicks must not take focus from the user's app: WS_EX_NOACTIVATE + MA_NOACTIVATE.
+//! - Clicks must not take focus from the user's app: WS_EX_NOACTIVATE + MA_NOACTIVATE,
+//!   except while a text field is being edited (`set_typing`), when the sidebar may
+//!   take focus so keystrokes reach it.
 //! - Explorer drops the reservation when our window dies, so crashes don't leak it.
 
 use std::collections::HashMap;
@@ -36,6 +38,8 @@ pub enum Notice {
 struct Bar {
     logical_width: f64,
     fullscreen: bool,
+    /// A text field is being edited: the sidebar may take focus.
+    typing: bool,
 }
 
 static BARS: Mutex<Option<HashMap<isize, Bar>>> = Mutex::new(None);
@@ -60,20 +64,43 @@ fn data(hwnd: HWND) -> APPBARDATA {
     }
 }
 
-fn pinned_ex_style(ex: u32) -> u32 {
-    (ex | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) & !WS_EX_APPWINDOW.0
+fn pinned_ex_style(ex: u32, typing: bool) -> u32 {
+    let ex = (ex | WS_EX_TOOLWINDOW.0) & !WS_EX_APPWINDOW.0;
+    if typing { ex & !WS_EX_NOACTIVATE.0 } else { ex | WS_EX_NOACTIVATE.0 }
+}
+
+fn typing(hwnd: HWND) -> bool {
+    BARS.lock().unwrap().as_ref().and_then(|b| b.get(&key(hwnd))).is_some_and(|b| b.typing)
+}
+
+/// Let the sidebar take focus (a text field is being edited) or go back to never
+/// taking it. Returns whether that changed anything.
+pub fn set_typing(hwnd: HWND, on: bool) -> bool {
+    {
+        let mut guard = BARS.lock().unwrap();
+        let Some(bar) = guard.as_mut().and_then(|b| b.get_mut(&key(hwnd))) else { return false };
+        if bar.typing == on {
+            return false;
+        }
+        bar.typing = on;
+    }
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, pinned_ex_style(ex, on) as isize);
+    }
+    true
 }
 
 /// Register `hwnd` as a left AppBar of `logical_width` px on the monitor it's on.
 pub fn attach(hwnd: HWND, logical_width: f64) {
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, pinned_ex_style(ex) as isize);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, pinned_ex_style(ex, false) as isize);
         let _ = SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0);
         let mut abd = data(hwnd);
         SHAppBarMessage(ABM_NEW, &mut abd);
     }
-    BARS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key(hwnd), Bar { logical_width, fullscreen: false });
+    BARS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key(hwnd), Bar { logical_width, fullscreen: false, typing: false });
     reposition(hwnd);
 }
 
@@ -143,9 +170,9 @@ unsafe extern "system" fn subclass_proc(
         match msg {
             WM_STYLECHANGING if wparam.0 as i32 == GWL_EXSTYLE.0 => {
                 let style = &mut *(lparam.0 as *mut STYLESTRUCT);
-                style.styleNew = pinned_ex_style(style.styleNew);
+                style.styleNew = pinned_ex_style(style.styleNew, typing(hwnd));
             }
-            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            WM_MOUSEACTIVATE if !typing(hwnd) => return LRESULT(MA_NOACTIVATE as isize),
             CALLBACK_MSG => match wparam.0 as u32 {
                 ABN_POSCHANGED => reposition(hwnd),
                 ABN_FULLSCREENAPP => {

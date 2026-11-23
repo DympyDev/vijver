@@ -84,6 +84,25 @@
     }
   });
 
+  // Keyboard input: the sidebar only takes focus while a text field has it, and the
+  // card can't see into this frame, so tell it when one gains or loses focus.
+  const NOT_TYPEABLE = ["range", "checkbox", "radio", "color", "button", "submit", "reset", "file", "image", "hidden"];
+  const typeable = (el) =>
+    !!el && (el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !NOT_TYPEABLE.includes(el.type) && !el.readOnly && !el.disabled));
+  let wantsKeyboard = false;
+  function keyboard() {
+    const want = typeable(document.activeElement);
+    if (want === wantsKeyboard) return;
+    wantsKeyboard = want;
+    send("keyboard", { on: want }).catch(() => {});
+  }
+  // No focus events arrive while the sidebar doesn't have focus, so check right after
+  // every press, and four times a second.
+  document.addEventListener("focusin", keyboard);
+  document.addEventListener("focusout", () => setTimeout(keyboard, 50));
+  document.addEventListener("pointerdown", () => [0, 30, 100, 250].forEach((ms) => setTimeout(keyboard, ms)), true);
+  setInterval(keyboard, 250);
+
   // Size the card to the content until the widget takes over with setHeight.
   let lastHeight = 0;
   function measure() {

@@ -9,6 +9,7 @@
   import { BackdropState } from "$lib/theme/backdrop.svelte";
   import { registry, type CardEntry } from "$lib/cards/registry";
   import PluginCard from "$lib/cards/PluginCard.svelte";
+  import { dropKeyboard, keyboardActive, typeable, wantKeyboard } from "$lib/sidebar/keyboard";
   import { plugins } from "$lib/services";
   import BottomControls from "$lib/sidebar/BottomControls.svelte";
   import { provideSidebar } from "$lib/sidebar/context.svelte";
@@ -62,6 +63,8 @@
 
   const cards = $derived(
     (config.value?.sidebar.cards ?? [])
+      // A name listed twice in config.toml shows once (a duplicate would break the list).
+      .filter((name, i, all) => all.indexOf(name) === i)
       .map((name) => ({
         name,
         // A built-in card, or a usable third-party widget with that id.
@@ -109,6 +112,36 @@
       mutations.disconnect();
       window.removeEventListener("resize", report);
       cancelAnimationFrame(frame);
+    };
+  });
+
+  // Keyboard input ($lib/sidebar/keyboard.ts): the sidebar takes focus while one of its
+  // text fields has focus. The page gets no focus events while the sidebar doesn't have
+  // focus (which is always, until it takes it), so it checks right after every press
+  // (the field may appear a moment later, like the Stopwatch label's), and four times a
+  // second (programmatic focus, and fields removed without a blur).
+  $effect(() => {
+    const check = () => wantKeyboard("page", typeable(document.activeElement));
+    const soon = () => [0, 30, 100, 250].forEach((ms) => setTimeout(check, ms));
+    document.addEventListener("pointerdown", soon, true);
+    const onBlur = () => {
+      // Focus moving into a widget's frame isn't leaving the sidebar.
+      if (document.activeElement instanceof HTMLIFrameElement) return;
+      if (!keyboardActive()) return;
+      // Another window took focus: end typing here.
+      (document.activeElement as HTMLElement | null)?.blur();
+      dropKeyboard();
+    };
+    document.addEventListener("focusin", check);
+    document.addEventListener("focusout", () => setTimeout(check, 50));
+    window.addEventListener("blur", onBlur);
+    const poll = setInterval(check, 250);
+    return () => {
+      document.removeEventListener("pointerdown", soon, true);
+      document.removeEventListener("focusin", check);
+      window.removeEventListener("blur", onBlur);
+      clearInterval(poll);
+      dropKeyboard();
     };
   });
 
