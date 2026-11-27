@@ -150,7 +150,7 @@ pub fn icon(name: &str, size: f32, color: impl IntoReactive<AdaptiveColor>) -> n
 /// next to it and no `fs` grant.
 pub fn icon_path(name: &str) -> String {
     use base64::Engine;
-    const ICONS: [(&str, &str); 26] = [
+    const ICONS: [(&str, &str); 33] = [
         ("balanced", include_str!("../assets/icons/balanced.svg")),
         ("balanced-active", include_str!("../assets/icons/balanced-active.svg")),
         ("battery-plus", include_str!("../assets/icons/battery-plus.svg")),
@@ -158,6 +158,13 @@ pub fn icon_path(name: &str) -> String {
         ("eco-active", include_str!("../assets/icons/eco-active.svg")),
         ("performance", include_str!("../assets/icons/performance.svg")),
         ("performance-active", include_str!("../assets/icons/performance-active.svg")),
+        ("add", include_str!("../assets/icons/add.svg")),
+        ("lock", include_str!("../assets/icons/lock.svg")),
+        ("signal-1", include_str!("../assets/icons/signal-1.svg")),
+        ("signal-2", include_str!("../assets/icons/signal-2.svg")),
+        ("ethernet-no-internet", include_str!("../assets/icons/ethernet-no-internet.svg")),
+        ("no-internet", include_str!("../assets/icons/no-internet.svg")),
+        ("wifi", include_str!("../assets/icons/wifi.svg")),
         ("bell", include_str!("../assets/icons/bell.svg")),
         ("check", include_str!("../assets/icons/check.svg")),
         ("chevron-down", include_str!("../assets/icons/chevron-down.svg")),
@@ -357,5 +364,78 @@ pub fn slider(
                 .text_color(tok(|t| if crate::theme::luminance(t.control_fill) > 0.4 { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }))
                 .opacity(move || if handle_hover.get() || dragging.get() { 1.0f32 } else { 0.0 })
                 .transition_opacity(),
+        )
+}
+
+// ---------- toggle (Pond Toggle.qml) ----------
+
+/// `c` mixed `t` of the way towards `to` (derive.ts `mix`).
+pub fn mix(c: Rgba, to: Rgba, t: f32) -> Rgba {
+    Rgba { r: c.r + (to.r - c.r) * t, g: c.g + (to.g - c.g) * t, b: c.b + (to.b - c.b) * t, a: 1.0 }
+}
+
+/// derive.ts `deep`: a darker shade of a light colour, a lighter one of a dark colour.
+fn deep(c: Rgba) -> Rgba {
+    if crate::theme::luminance(c) > 0.3 { mix(c, Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, 0.3) } else { mix(c, Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, 0.22) }
+}
+
+/// Pond's toggle: a 54×28 track with a horizontal and a vertical mark, the knob a
+/// dash that turns into a bar as it slides across (status-good on, a soft danger off).
+pub fn toggle(
+    checked: impl Fn() -> bool + Copy + 'static,
+    disabled: impl Fn() -> bool + Copy + 'static,
+    track_alpha: f32,
+    on_change: impl Fn(bool) + 'static,
+) -> View {
+    let off_knob = |t: &Theme| if t.light { t.status_danger } else { mix(t.status_danger, Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, 0.65) };
+    let mark = |w: f32, h: f32| {
+        view()
+            .absolute()
+            .w(px(w))
+            .h(px(h))
+            .top(px((28.0 - h) / 2.0))
+            .rounded(px(3.0))
+            .border_1()
+            .border_color(tok(|t| fade(t.panel_text, 0.3)))
+            .pointer_events(PointerEvents::None)
+    };
+    view()
+        .w(px(54.0))
+        .h(px(28.0))
+        .rounded(move || px(14.0 * theme().control_roundness))
+        .bg(move || fade(theme().panel_text, track_alpha))
+        .opacity(move || if disabled() { 0.5f32 } else { 1.0 })
+        .transition_colors()
+        .hover(move |s| s.bg(move || fade(theme().panel_text, track_alpha + 0.06)))
+        .on_press(move || {
+            if !disabled() {
+                on_change(!checked())
+            }
+        })
+        .child(mark(13.0, 5.0).left(px(7.5)))
+        .child(mark(5.0, 13.0).right(px(11.5)))
+        .child(
+            view()
+                .absolute()
+                .left(px(2.0))
+                .top(px(2.0))
+                .w(px(24.0))
+                .h(px(24.0))
+                .rounded(move || px(12.0 * theme().control_roundness))
+                .items_center()
+                .justify_center()
+                .pointer_events(PointerEvents::None)
+                .bg(move || {
+                    let t = theme();
+                    if checked() { t.status_good } else { off_knob(&t) }
+                })
+                .translate_x(move || px(if checked() { 26.0 } else { 0.0 }))
+                .rotate(move || nsh_core::geometry::deg(if checked() { 90.0 } else { 0.0 }))
+                .transition_all()
+                .duration(200.0)
+                .child(view().w(px(12.0)).h(px(4.0)).rounded(px(2.0)).bg(move || {
+                    let t = theme();
+                    deep(if checked() { t.status_good } else { off_knob(&t) })
+                })),
         )
 }

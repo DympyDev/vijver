@@ -25,8 +25,8 @@ core. It was chosen over Slint, GPUI and iced because it covers both halves of t
 | Sidebar | One transparent, click-through, topmost AppBar per display (both screens), DPI-correct, card stacks from `config.toml` (`cards`, `bottom`, `hide_collapsed`), collapse with Pond's two-stage motion |
 | Theme | Same theme files and `config.toml` `theme`; semantic tokens become one typed `Theme` signal; live switching; bundled fonts (Onest, Advent Pro, Instrument Serif) |
 | Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, bottom controls (mute, collapse); the rest show "not ported" |
-| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom |
-| Services | leopard, media, power, audio, sysmon, icons, wmi, win: **copied from `src-tauri` with only their imports changed** |
+| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom; the Wi-Fi panel (on/off toggle, networks, join with a password, connecting status, details with Disconnect / Forget), opened from Wi-Fi in the bottom controls, whose icon shows the connection state |
+| Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios: **copied from `src-tauri` with only their imports changed** |
 | Widgets | `examples/native-widgets/counter`: TSX compiled in-process and run sandboxed inside its card, themed, using Vijver's own Rust components |
 
 About 4,100 lines of Rust in `native/src`, of which ~1,700 are the copied services.
@@ -136,6 +136,22 @@ Checked: it opens at the bottom margin, shows the muted output and the default d
 slider, switching devices and the Input tab (they change the real audio setup), and the bottom edge holding when the
 height changes.
 
+The Wi-Fi panel (`popups/wifi.rs`, 448 lines against 369 for `WifiPanel.svelte`, on the Wi-Fi and radio services
+copied as they were) is the first with pages and a text field:
+- **Pages** are a signal; each page is made when it comes up, so the join page's password field takes the focus
+  (`auto_focus`) as it appears. NSH's `input()` gives the masked field, `on_change` and `on_submit` (Enter connects).
+- **Pond's toggle** (`ui::toggle`): the knob slides and turns from a dash to a bar with a native 200 ms transition.
+- **A pitfall**: NSH's `background()` needs a Tokio context, which event handlers and tasks have but code run while
+  a component is built doesn't; calling it there (the first scan) panicked the app root. Short blocking service
+  calls now go to a plain thread.
+- The bottom controls gained Wi-Fi, its icon Pond's connection state (Wi-Fi, no internet, ethernet, disconnected).
+
+Checked: the networks page on real data (toggle on, the connected network with Disconnect, locks, scrolling),
+placement on the bottom margin, the Wi-Fi button selected while open. Not checked: the join, status and details
+pages, the toggle, connecting, disconnecting and forgetting (all need clicks and most change the real connection).
+A popup opened by the test switch while the user is typing in another app can't take the focus (Windows' foreground
+rules), so it doesn't close on blur then; a real click on the sidebar gives it the focus.
+
 ### 5. Performance
 
 Release builds side by side on the same machine (two screens, North theme, 16 cores), measured over the same 60 s
@@ -159,7 +175,7 @@ install time).
 
 ## Not done
 
-- Popups other than the calendar, battery and sound (Wi-Fi, Bluetooth, notification center), launcher, toasts, OSDs, settings and the
+- Bluetooth and the notification center popups, launcher, toasts, OSDs, settings and the
   theme editor; notifications, installs, shortcuts, Claude, Docker, stopwatch and weather cards; minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.

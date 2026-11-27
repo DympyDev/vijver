@@ -7,7 +7,9 @@ pub mod icons;
 pub mod leopard;
 pub mod media;
 pub mod power;
+pub mod radios;
 pub mod sysmon;
+pub mod wifi;
 pub mod win;
 pub mod wmi;
 

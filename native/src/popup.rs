@@ -60,6 +60,7 @@ fn anchored_bottom(name: &str) -> bool {
 fn expected_height(name: &str) -> f32 {
     match name {
         "audio" => crate::popups::audio::height(crate::hub::get::<crate::services::audio::AudioState>("audio").as_ref(), false) + 2.0,
+        "wifi" => crate::popups::wifi::height() + 2.0,
         _ => 300.0,
     }
 }
@@ -154,6 +155,7 @@ fn panel(name: &'static str, bottom: Option<f32>) -> impl IntoElement {
         "calendar" => crate::popups::calendar::calendar().into_element(),
         "battery" => crate::popups::battery::battery().into_element(),
         "audio" => crate::popups::audio::audio().into_element(),
+        "wifi" => crate::popups::wifi::wifi().into_element(),
         other => label(format!("{other}: not ported yet")).p(px(16.0)).into_element(),
     };
     view()

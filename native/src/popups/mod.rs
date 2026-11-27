@@ -3,3 +3,4 @@
 pub mod audio;
 pub mod battery;
 pub mod calendar;
+pub mod wifi;

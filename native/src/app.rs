@@ -111,7 +111,7 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
                 cx.hwnd.set(device.map(|d| d.1));
                 // VIJVER_OPEN_POPUP=calendar|battery opens a popup from the first sidebar up (testing).
                 if let Ok(name) = std::env::var("VIJVER_OPEN_POPUP") {
-                    let popup = match name.as_str() { "calendar" => Some("calendar"), "battery" => Some("battery"), "audio" => Some("audio"), _ => None };
+                    let popup = match name.as_str() { "calendar" => Some("calendar"), "battery" => Some("battery"), "audio" => Some("audio"), "wifi" => Some("wifi"), _ => None };
                     if let (None, Some(popup)) = (crate::popup::current(), popup) {
                         crate::popup::toggle(popup, cx);
                     }
@@ -150,53 +150,61 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
         )
 }
 
-/// Pond's bottom controls: Sound (opens the sound panel; selected while it's open)
-/// and the collapse button.
+/// Pond's BottomControls.qml: Wi-Fi (its icon the connection state) and Sound open
+/// their panels and stay selected while they're open; Collapse. (Settings isn't
+/// ported yet.) A row expanded, a column collapsed.
 fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
     let audio = hub::subscribe::<AudioState>("audio");
+    let wifi = hub::subscribe::<crate::services::wifi::WifiState>("wifi");
     let muted = move || audio.get().is_some_and(|a| a.output.muted);
-    let volume = move || audio.get().map(|a| a.output.volume).unwrap_or(0.0);
     let collapsed = move || progress() >= 0.56;
-    let button = || {
+    // Pond wifi/State.qml statusIcon.
+    let network_icon = move || match wifi.get() {
+        None => "wifi",
+        Some(w) if w.wired.is_some() => if w.internet { "ethernet" } else { "ethernet-no-internet" },
+        Some(w) if w.connected.is_some() => if w.internet { "wifi" } else { "no-internet" },
+        Some(_) => "disconnected",
+    };
+    let panel_button = move |name: &'static str, glyph: Box<dyn Fn() -> &'static str>, size: f32| {
         view()
             .w(px(32.0))
             .h(px(32.0))
             .items_center()
             .justify_center()
             .rounded(move || px(16.0 * theme().control_roundness.max(0.25)))
+            .bg(move || {
+                let open = crate::popup::current().is_some_and(|o| o.name == name && o.display == cx.display);
+                if open { theme().card_control_selected } else { theme().card_control }
+            })
             .transition_colors()
             .hover(|s| s.bg(tok(|t| t.card_control_hover)))
+            .on_press(move || crate::popup::toggle(name, cx))
+            .child(image(move || SharedString::from(icon_path(glyph()))).w(px(size)).h(px(size)).tint_color(tok(|t| t.card_text)))
     };
     card()
-        .h(move || px(lerp(48.0, 88.0, collapse_height(progress()))))
+        .h(move || px(lerp(48.0, 128.0, collapse_height(progress()))))
         .p(px(8.0))
         .flex_row()
         .flex_wrap()
         .items_center()
+        .justify_between()
         .gap(px(8.0))
+        .child(panel_button("wifi", Box::new(network_icon), 16.0))
+        .child(panel_button("audio", Box::new(move || if muted() { "volume-mute" } else { "sound" }), 18.0))
         .child(
-            button()
-                .bg(move || {
-                    let open = crate::popup::current().is_some_and(|o| o.name == "audio" && o.display == cx.display);
-                    if open { theme().card_control_selected } else { theme().card_control }
-                })
-                .on_press(move || crate::popup::toggle("audio", cx))
-                .child(image(move || SharedString::from(icon_path(if muted() { "volume-mute" } else { "sound" }))).w(px(18.0)).h(px(18.0)).tint_color(tok(|t| t.card_text))),
-        )
-        .child(
-            label(move || SharedString::from(format!("{:.0}", volume() * 100.0)))
-                .text_size(px(12.0))
-                .tabular_nums()
-                .w(px(64.0))
-                .text_color(tok(|t| fade(t.card_text, 0.7)))
-                .hide_if(collapsed),
-        )
-        .child(
-            button()
+            view()
+                .w(px(32.0))
+                .h(px(32.0))
+                .items_center()
+                .justify_center()
+                .rounded(move || px(16.0 * theme().control_roundness.max(0.25)))
+                .transition_colors()
+                .hover(|s| s.bg(tok(|t| t.card_control_hover)))
                 .on_press(toggle_collapse)
                 .child(icon("collapse", 12.0, tok(|t| t.card_text)).rotate(move || nsh_core::geometry::deg(if collapsed() { -90.0 } else { 90.0 }))),
         )
 }
+
 
 fn toggle_collapse() {
     let Some(p) = progress_signal() else { return };

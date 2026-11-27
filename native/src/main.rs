@@ -57,6 +57,7 @@ fn main() -> impl std::process::Termination {
     services::power::init(&app);
     services::audio::init(&app);
     services::sysmon::init(&app);
+    services::wifi::init(&app);
     // The UI sets every widget engine serves: NSH's and Vijver's own `vijver/ui`.
     platform::set_ui_sets(widgets::ui_sets());
     platform::run_app(
