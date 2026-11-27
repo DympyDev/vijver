@@ -277,6 +277,7 @@ fn expanded_row(
     drag: Signal<Option<Drag>>,
     press: Signal<Option<Press>>,
     hovered: Signal<Option<usize>>,
+    card_hover: Signal<bool>,
     focused_window: impl Fn() -> Option<isize> + Copy + 'static,
 ) -> View {
     let index = move || row.get().ws.index;
@@ -335,6 +336,41 @@ fn expanded_row(
                             move |w, i| slot_view(w, i, row, row_pos, list, drag, press, focused_window),
                         )),
                 ),
+        )
+        .child(number(index, card_hover))
+}
+
+/// Pond's workspace number: a small pill in the gutter left of the card, shown while
+/// the pointer is on the minimap; it switches to that workspace.
+fn number(index: impl Fn() -> usize + Copy + 'static, card_hover: Signal<bool>) -> View {
+    // The card text over the ground it's mixed towards (derive.ts `workspace-number-*`).
+    let shade = |t: &crate::theme::Theme, amount: f32| {
+        let ground = if crate::theme::luminance(t.card_fill) > 0.4 { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } } else { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } };
+        mix(ground, t.card_text, amount)
+    };
+    view()
+        .absolute()
+        .left(px(-7.0))
+        .top(px(10.0))
+        .w(px(14.0))
+        .h(px(20.0))
+        .rounded(px(10.0))
+        .items_center()
+        .justify_center()
+        .z_index(3)
+        .bg(move || shade(&theme(), 0.36))
+        .transition_colors()
+        .hover(move |s| s.bg(move || shade(&theme(), 0.47)))
+        .hide_if(move || !card_hover.get() || progress() > 0.0)
+        .on_press(move || focus_workspace(index()))
+        .child(
+            label(move || SharedString::from((index() + 1).to_string()))
+                .font_family("Cascadia Mono")
+                .text_size(px(11.0))
+                .line_height(px(11.0))
+                .font_weight(FontWeight::MEDIUM)
+                .letter_spacing(px(0.11))
+                .text_color(tok(|t| t.card_text)),
         )
 }
 
@@ -443,6 +479,8 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
     let drag = signal(None::<Drag>);
     // The workspace row under the pointer (its "+" shows).
     let hovered = signal(None::<usize>);
+    // The pointer is on the minimap (the workspace numbers show).
+    let card_hover = signal(false);
     let press = signal(None::<Press>);
     // A drag ends if the sidebar starts collapsing.
     effect(move || {
@@ -460,7 +498,8 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
         })
     };
 
-    card()
+    // Unclipped: the workspace numbers sit in the gutter left of the card.
+    card_unclipped()
         .h(move || px(if available() { height() } else { 58.0 }))
         // Expanded: absolute rows, so a drag can move icons between them.
         .child(
@@ -468,7 +507,11 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
                 .absolute()
                 .inset_0()
                 .hide_if(move || collapsed() || !available())
-                .on_mouse_leave(move |_: &MouseEvent| hovered.set(None))
+                .on_mouse_enter(move |_: &MouseEvent| card_hover.set(true))
+                .on_mouse_leave(move |_: &MouseEvent| {
+                    hovered.set(None);
+                    card_hover.set(false);
+                })
                 .opacity(move || 1.0 - ramp(collapse_width(progress()), 0.0, 0.4))
                 .child(each(
                     move || list.get().into_iter().enumerate().map(|(i, r)| (i, r)).collect::<Vec<_>>(),
@@ -476,7 +519,7 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
                     move |item, _| {
                         let row = computed(move || item.get().1);
                         let pos = computed(move || item.get().0);
-                        expanded_row(row, pos, list, drag, press, hovered, focused_window)
+                        expanded_row(row, pos, list, drag, press, hovered, card_hover, focused_window)
                     },
                 ))
                 // Pond: a tinted circle (glass) or a dashed one (solid) where it'll land.

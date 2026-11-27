@@ -344,7 +344,11 @@ system at the bottom).
   a dot (an empty active workspace a ringed circle), and the first holds the "+", which grows in while the
   pointer is on the row and switches to that workspace, then opens the launcher there. Checked by hovering
   rows: the "+" after a window and on an empty workspace. Not clicked (it switches your workspace)
-- [ ] The minimap's workspace numbers on hover, filler rows (`min_rows`) and the spare row (`spare_row`)
+- [x] The minimap's workspace numbers: while the pointer is on the minimap each row gets Pond's number pill in
+  the gutter left of the card (the minimap card no longer clips: `ui::card_unclipped`, its glass sheen now
+  rounded itself), brighter on hover, switching to that workspace on click. Checked: shown on hover, kept
+  while on a pill, gone after leaving. Not clicked (it switches your workspace)
+- [ ] The minimap's filler rows (`min_rows`) and the spare row (`spare_row`)
 - [ ] Widget installs from a .zip, update checks, permissions consent, backends (API 3)
 - [ ] Keyboard input in the sidebar (text fields in cards): `shell::sidebar_keyboard` ports the Tauri app's
   (the sidebar may take the focus while a field is open, then hands it back) and the stopwatch label uses it;

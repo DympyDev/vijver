@@ -126,6 +126,12 @@ pub fn card_width() -> f32 {
 /// Pond's Card.qml: the theme's card fill (with a sheen on glass themes), a 1px
 /// outline, rounded by `card-radius`. Width follows the collapse.
 pub fn card() -> View {
+    card_unclipped().overflow_hidden()
+}
+
+/// [`card`] that lets its content reach outside it (the minimap's workspace numbers sit
+/// in the gutter by the screen edge, as Pond's do).
+pub fn card_unclipped() -> View {
     view()
         // The space above it is its own, so a card that hides itself (media with nothing
         // playing, installs with nothing installing) leaves no gap behind; the stacks
@@ -133,7 +139,6 @@ pub fn card() -> View {
         .mt(px(CARD_GAP))
         .w(move || px(card_width()))
         .flex_shrink_0()
-        .overflow_hidden()
         .rounded(move || px(theme().card_radius))
         .bg(tok(|t| t.card_fill))
         .border_1()
@@ -145,6 +150,8 @@ pub fn card() -> View {
             view()
                 .absolute()
                 .inset_0()
+                // Rounded itself, for a card that doesn't clip.
+                .rounded(move || px((theme().card_radius - 1.0).max(0.0)))
                 .pointer_events(PointerEvents::None)
                 .bg_linear_to_br()
                 .gradient_from(tok(|t| Rgba { r: 1.0, g: 1.0, b: 1.0, a: if t.glass { t.card_sheen * 0.16 } else { 0.0 } }))
