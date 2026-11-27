@@ -66,7 +66,7 @@ fn sender_icon(state: &NotificationsState, aumid: &str) -> Option<String> {
 
 /// Pond's notification card as a panel row: icon, sender, time (a dismiss button on
 /// hover instead), the message on up to three lines; click to open the sender.
-fn card(item: ReadSignal<Item>, state: ReadSignal<Option<NotificationsState>>, divider: impl Fn() -> bool + 'static) -> View {
+pub fn card(item: ReadSignal<Item>, state: ReadSignal<Option<NotificationsState>>, divider: impl Fn() -> bool + 'static) -> View {
     let hovered = signal(false);
     let n = move || item.get();
     let sender = move || state.get().and_then(|s| sender_icon(&s, &n().aumid));

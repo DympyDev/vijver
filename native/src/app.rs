@@ -42,6 +42,7 @@ pub fn App() -> impl IntoElement {
         .child(each(screens, |d: &Display| d.id, move |d, _| sidebar(d.get_untracked(), config)))
         .child(crate::popup::popups())
         .child(crate::launcher::launcher_window())
+        .child(crate::toast::toasts())
 
 }
 

@@ -138,3 +138,8 @@ fn dispatch(args: &[String]) {
 pub fn display_of(device: &str) -> Option<u64> {
     SIDEBARS.with(|s| s.borrow().iter().find(|c| c.monitor.get_untracked().as_deref() == Some(device)).map(|c| c.display))
 }
+
+/// The sidebar on the screen named `device`, if one is up there.
+pub fn sidebar_on(device: &str) -> Option<SidebarCx> {
+    SIDEBARS.with(|s| s.borrow().iter().find(|c| c.monitor.get_untracked().as_deref() == Some(device)).copied())
+}

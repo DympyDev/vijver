@@ -241,7 +241,7 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 
 ## Not done
 
-- Toasts, OSDs, settings and the
+- OSDs, settings and the
   theme editor; notifications, installs, shortcuts, Claude, Docker, stopwatch and weather cards; minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.
@@ -270,7 +270,10 @@ system at the bottom).
   sessions (titles, states, "waiting" count, pulsing dots, collapsed dots); it reads the state files the hooks the
   Tauri app installed keep writing. Not checked: opening a session (a click). Installing the hooks for
   `vijver-rs` belongs in Settings (the services' install and uninstall are ported)
-- [ ] Toasts beside the collapsed sidebar, and the volume / brightness / keyboard-layout indicators (OSDs)
+- [x] Toasts beside the collapsed sidebar (`toast.rs`, 93 lines against 123): a window that never takes the focus,
+  sized to its card, reusing the center's card; checked with a test toast (placement, no focus taken, gone after
+  8 s, none while expanded). Not checked: its hover, dismiss and click
+- [ ] The volume / brightness / keyboard-layout indicators (OSDs)
 - [ ] Settings overlay: theme picker, sidebar cards and order, widget settings, system (autostart, session buttons), information
 - [ ] Third-party widgets you have installed: HTML ones (Counter) need porting to TSX, or a compatibility path
   (NSH has WebView2 views, which could host the existing HTML widgets as they are)

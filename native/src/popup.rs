@@ -95,19 +95,25 @@ fn expected_height(name: &str) -> f32 {
     }
 }
 
-/// Pond: panels open 10 px right of the cards, level with the top or bottom margin, or
-/// centred on `center` (a y in the sidebar window, points). Returns the top left corner
-/// and how it keeps its place.
-fn position(name: &str, cx: SidebarCx, center: Option<f32>) -> (Point<Points>, Anchor) {
+/// The sidebar strip's top left corner (where Windows put it on its screen, beside any
+/// other AppBar) and its height, in screen points: from the window itself, as NSH
+/// reports moves only once they settle.
+pub fn strip_origin(cx: SidebarCx) -> (Point<Points>, f32) {
     let mut o = cx.origin.get_untracked();
     let mut height = 0.0;
-    // Where Windows put the strip on its screen (beside any other AppBar), from the
-    // window itself: NSH reports moves only once they settle.
     if let Some(h) = cx.hwnd.get_untracked() {
         let (dx, dy, hh) = crate::win::offset_on_monitor(h);
         o = Point { x: px(o.x.0 + dx), y: px(o.y.0 + dy) };
         height = hh;
     }
+    (o, height)
+}
+
+/// Pond: panels open 10 px right of the cards, level with the top or bottom margin, or
+/// centred on `center` (a y in the sidebar window, points). Returns the top left corner
+/// and how it keeps its place.
+fn position(name: &str, cx: SidebarCx, center: Option<f32>) -> (Point<Points>, Anchor) {
+    let (o, height) = strip_origin(cx);
     let x = px(o.x.0 + OUTER_MARGIN + card_width() + 10.0);
     let (top, bottom) = (o.y.0 + OUTER_MARGIN, o.y.0 + height - OUTER_MARGIN);
     let anchor = match center {

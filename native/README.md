@@ -57,6 +57,7 @@ src/theme.rs       theme JSON (format 2, same files) -> typed Theme
 src/popup.rs       the popup window beside a sidebar (state, placement, focus)
 src/popups/        popup contents: calendar, battery, audio (sound), wifi, bluetooth, notifications
 src/launcher/      the launcher (Alt+Space): window, items, search and calculator (with tests)
+src/toast.rs       the toast beside the collapsed sidebar (new notifications)
 src/ipc.rs         `vijver-rs ipc …` from a second launch (NSH single instance)
 src/shell.rs       what the Tauri shell gave the services (open popup, focused sidebar), for any thread
 package/, app.manifest, build.rs   the sparse package and the embedded manifest that give identity

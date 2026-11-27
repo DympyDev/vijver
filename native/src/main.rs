@@ -17,6 +17,7 @@ mod popups;
 mod services;
 mod shell;
 mod theme;
+mod toast;
 mod ui;
 mod widget_ui;
 mod widgets;
