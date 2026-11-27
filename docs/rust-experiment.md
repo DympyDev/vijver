@@ -334,7 +334,14 @@ system at the bottom).
   A click is still a click (focuses the window). Checked with `VIJVER_DRY_MOVES=1` (logs the move instead):
   a window into another row between two others, and one onto an empty workspace, each logged with the right
   workspace and slot. Not checked: a real move (it rearranges your windows)
-- [ ] Carousel scrolling: the minimap shows three icons per row and doesn't animate the carousel
+- [x] Carousel scrolling (`cards/workspaces.rs`, 504 lines with tests): each row remembers where its carousel
+  was (and the window there), moving only as far as keeps the last-focused window in view, as Pond's
+  `updateWindowStart`; the whole row of icons slides there with `translate_x` over 220 ms on Pond's motion
+  curve (not while the sidebar collapses, when the pitch closes up instead). Checked: the start logic by
+  tests (scrolls just enough, stays put, follows its first window when one before it closes), the layout and
+  a dry-run drag unchanged. Not watched: the slide itself (it needs focusing one of your windows out of view)
+- [ ] The minimap's slot dots, "+" (open the launcher on that workspace), workspace numbers on hover, filler
+  rows (`min_rows`) and the spare row (`spare_row`)
 - [ ] Widget installs from a .zip, update checks, permissions consent, backends (API 3)
 - [ ] Keyboard input in the sidebar (text fields in cards): `shell::sidebar_keyboard` ports the Tauri app's
   (the sidebar may take the focus while a field is open, then hands it back) and the stopwatch label uses it;

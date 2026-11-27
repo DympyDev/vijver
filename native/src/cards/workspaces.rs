@@ -33,16 +33,22 @@ const DRAG_START: f32 = 6.0;
 struct Row {
     ws: WorkspaceView,
     active: bool,
+    /// The carousel's first visible slot.
+    start: usize,
 }
 
-fn rows(state: &WorkspacesState, monitor: Option<&str>) -> Vec<Row> {
+/// Each workspace's carousel start and the window there (Pond's updateWindowStart), so a
+/// row keeps showing the same windows as others come and go.
+type Carousel = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<usize, (usize, Option<isize>)>>>;
+
+fn rows(state: &WorkspacesState, monitor: Option<&str>, carousel: &Carousel) -> Vec<Row> {
     let Some(m) = state.monitors.iter().find(|m| Some(m.device.as_str()) == monitor).or(state.monitors.first()) else {
         return Vec::new();
     };
     m.workspaces
         .iter()
         .filter(|w| !w.windows.is_empty() || w.name.is_some() || w.index == m.active)
-        .map(|w| Row { ws: w.clone(), active: w.index == m.active })
+        .map(|w| Row { ws: w.clone(), active: w.index == m.active, start: window_start(carousel, w) })
         .collect()
 }
 
@@ -51,11 +57,19 @@ fn tiled(ws: &WorkspaceView) -> Vec<WindowView> {
     ws.windows.iter().filter(|w| !w.floating).cloned().collect()
 }
 
-/// The carousel's first slot: as far left as keeps the last-focused window in view.
-fn start(ws: &WorkspaceView) -> usize {
-    let tiled = tiled(ws);
-    let active = ws.active_window.and_then(|a| tiled.iter().position(|w| w.hwnd == a)).unwrap_or(0);
-    active.saturating_sub(COLUMNS - 1).min(tiled.len().saturating_sub(COLUMNS))
+/// The carousel's first slot: where the row left off (following its first window), moved
+/// only as far as keeps the last-focused window in view, and never past the end.
+fn window_start(carousel: &Carousel, ws: &WorkspaceView) -> usize {
+    let ids: Vec<isize> = tiled(ws).iter().map(|w| w.hwnd).collect();
+    let mut memory = carousel.borrow_mut();
+    let (last, first) = memory.get(&ws.index).copied().unwrap_or((0, None));
+    let mut start = first.and_then(|f| ids.iter().position(|h| *h == f)).unwrap_or(last);
+    if let Some(active) = ws.active_window.and_then(|a| ids.iter().position(|h| *h == a)) {
+        start = start.min(active).max((active + 1).saturating_sub(COLUMNS));
+    }
+    start = start.min(ids.len().saturating_sub(COLUMNS));
+    memory.insert(ws.index, (start, ids.get(start).copied()));
+    start
 }
 
 fn focus_workspace(index: usize) {
@@ -122,8 +136,8 @@ struct Drag {
 }
 
 /// Where a slot's icon sits in the card.
-fn slot_origin(row_pos: usize, ws: &WorkspaceView, slot: usize) -> (f32, f32) {
-    (PAD + (slot as f32 - start(ws) as f32) * PITCH, PAD + row_pos as f32 * ROW_PITCH)
+fn slot_origin(row_pos: usize, start: usize, slot: usize) -> (f32, f32) {
+    (PAD + (slot as f32 - start as f32) * PITCH, PAD + row_pos as f32 * ROW_PITCH)
 }
 
 /// The (row, slot) under (x, y) in the card, if any (Pond's slot math).
@@ -134,7 +148,7 @@ fn destination(rows: &[Row], hwnd: isize, x: f32, y: f32) -> Option<(usize, usiz
     }
     let row = &rows[r as usize];
     let others = tiled(&row.ws).iter().filter(|w| w.hwnd != hwnd).count();
-    let slot = ((x - PAD + start(&row.ws) as f32 * PITCH + GAP / 2.0) / PITCH).floor().max(0.0) as usize;
+    let slot = ((x - PAD + row.start as f32 * PITCH + GAP / 2.0) / PITCH).floor().max(0.0) as usize;
     Some((r as usize, slot.min(others)))
 }
 
@@ -177,7 +191,8 @@ fn slot_view(
 ) -> View {
     let hwnd = move || w.get().hwnd;
     let lifted = move || drag.with(|d| d.as_ref().is_some_and(|d| d.hwnd == hwnd()));
-    let left = move || drag.with(|d| (shown(d.as_ref(), row_pos.get(), i.get()) as f32 - start(&row.get().ws) as f32) * PITCH);
+    // Its place in the carousel (which slides as a whole), closing up while collapsing.
+    let left = move || drag.with(|d| shown(d.as_ref(), row_pos.get(), i.get()) as f32 * PITCH * (1.0 - collapse_width(progress())));
     view()
         .absolute()
         .top(px(0.0))
@@ -193,7 +208,7 @@ fn slot_view(
                     if progress() > 0.0 || drag.get_untracked().is_some() {
                         return;
                     }
-                    let (sx, sy) = slot_origin(row_pos.get_untracked(), &row.get_untracked().ws, i.get_untracked());
+                    let (sx, sy) = slot_origin(row_pos.get_untracked(), row.get_untracked().start, i.get_untracked());
                     press.set(Some(Press {
                         hwnd: w.get_untracked().hwnd,
                         row: row_pos.get_untracked(),
@@ -243,7 +258,7 @@ fn slot_view(
                         None => drag.set(None),
                         Some((r, s)) => {
                             let ws = rows[r].ws.clone();
-                            let (sx, sy) = slot_origin(r, &ws, s);
+                            let (sx, sy) = slot_origin(r, rows[r].start, s);
                             drag.set(Some(Drag { x: sx + CONTROL / 2.0, y: sy + CONTROL / 2.0, settling: true, ..d.clone() }));
                             move_window(d.hwnd, ws.index, s, drag);
                         }
@@ -292,11 +307,23 @@ fn expanded_row(
                 .h(px(CONTROL))
                 .overflow_hidden()
                 .pointer_events(PointerEvents::BoxNone)
-                .child(each(
-                    move || tiled(&row.get().ws),
-                    |w: &WindowView| w.hwnd,
-                    move |w, i| slot_view(w, i, row, row_pos, list, drag, press, focused_window),
-                ))
+                .child(
+                    // The carousel: every window in a line, slid so `start` is the first in
+                    // view; it glides there (Pond's 220 ms) unless the sidebar is collapsing.
+                    view()
+                        .absolute()
+                        .inset_0()
+                        .pointer_events(PointerEvents::BoxNone)
+                        .translate_x(move || px(-(row.get().start as f32) * PITCH * (1.0 - collapse_width(progress()))))
+                        .transition_transform()
+                        .duration(move || if progress() == 0.0 { 220.0 } else { 0.0 })
+                        .ease_bezier(0.2, 0.0, 0.0, 1.0)
+                        .child(each(
+                            move || tiled(&row.get().ws),
+                            |w: &WindowView| w.hwnd,
+                            move |w, i| slot_view(w, i, row, row_pos, list, drag, press, focused_window),
+                        )),
+                )
                 .child(
                     // An empty workspace: a quiet tile that switches to it.
                     view()
@@ -331,7 +358,8 @@ fn collapsed_row(row: ReadSignal<Row>) -> impl IntoElement {
 pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
     let state = hub::subscribe::<WorkspacesState>("workspaces");
     let available = move || state.get().is_some_and(|s| s.available);
-    let list = computed(move || state.get().map(|s| rows(&s, cx.monitor.get().as_deref())).unwrap_or_default());
+    let carousel = Carousel::default();
+    let list = computed(move || state.get().map(|s| rows(&s, cx.monitor.get().as_deref(), &carousel)).unwrap_or_default());
     let focused_window = move || state.get().and_then(|s| s.focused_window);
     let hp = move || collapse_height(progress());
     let collapsed = move || progress() >= 0.56;
@@ -355,7 +383,7 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
             let d = d.as_ref().filter(|d| !d.settling)?;
             let (r, s) = d.dest?;
             let rows = list.get();
-            Some(slot_origin(r, &rows.get(r)?.ws, s))
+            Some(slot_origin(r, rows.get(r)?.start, s))
         })
     };
 
@@ -446,9 +474,28 @@ mod tests {
     }
 
     #[test]
+    fn carousel_keeps_its_place_and_follows_focus() {
+        let carousel = Carousel::default();
+        let mut ws = WorkspaceView { index: 0, name: None, windows: (1..=5).map(win).collect(), active_window: Some(1) };
+        assert_eq!(window_start(&carousel, &ws), 0);
+        // Focus past the third: it scrolls just far enough.
+        ws.active_window = Some(4);
+        assert_eq!(window_start(&carousel, &ws), 1);
+        // Focus back within view: it stays.
+        ws.active_window = Some(3);
+        assert_eq!(window_start(&carousel, &ws), 1);
+        // A window closing before the first in view: it follows that window.
+        ws.windows.retain(|w| w.hwnd != 1);
+        assert_eq!(window_start(&carousel, &ws), 0);
+        // Fewer windows than columns: from the start.
+        ws.windows.truncate(2);
+        assert_eq!(window_start(&carousel, &ws), 0);
+    }
+
+    #[test]
     fn finds_the_slot_under_the_pointer() {
         let ws = |index, n: isize| WorkspaceView { index, name: None, windows: (0..n).map(|h| win(index as isize * 10 + h)).collect(), active_window: None };
-        let rows = vec![Row { ws: ws(0, 2), active: true }, Row { ws: ws(1, 1), active: false }];
+        let rows = vec![Row { ws: ws(0, 2), active: true, start: 0 }, Row { ws: ws(1, 1), active: false, start: 0 }];
         // Over row 2's second slot (past its one window: clamped to the end).
         assert_eq!(destination(&rows, 0, PAD + PITCH * 2.0, PAD + ROW_PITCH + 20.0), Some((1, 1)));
         assert_eq!(destination(&rows, 0, PAD + 5.0, PAD + 5.0), Some((0, 0)));
