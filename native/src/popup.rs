@@ -30,6 +30,13 @@ pub struct Open {
     pub bottom: Option<f32>,
 }
 
+/// The open popup's name, for the services (any thread).
+static OPEN_NAME: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+pub fn open_name() -> Option<&'static str> {
+    *OPEN_NAME.lock().unwrap()
+}
+
 thread_local! {
     static OPEN: Cell<Option<Signal<Option<Open>>>> = const { Cell::new(None) };
 }
@@ -97,6 +104,7 @@ pub fn toggle(name: &'static str, cx: SidebarCx) {
             let previous = open.map(|o| o.previous).unwrap_or_else(crate::win::foreground);
             let (at, bottom) = position(name, cx);
             s.set(Some(Open { name, display: cx.display, at, previous, bottom }));
+            *OPEN_NAME.lock().unwrap() = Some(name);
         }
     }
 }
@@ -107,6 +115,7 @@ pub fn close(give_back: bool) {
     let s = state();
     let Some(o) = s.get_untracked() else { return };
     s.set(None);
+    *OPEN_NAME.lock().unwrap() = None;
     if give_back {
         spawn(async move {
             let _ = run_on_main_thread(move || crate::win::set_foreground(o.previous)).await;
@@ -158,6 +167,7 @@ fn panel(name: &'static str, bottom: Option<f32>) -> impl IntoElement {
         "audio" => crate::popups::audio::audio().into_element(),
         "wifi" => crate::popups::wifi::wifi().into_element(),
         "bluetooth" => crate::popups::bluetooth::bluetooth().into_element(),
+        "notifications" => crate::popups::notifications::center().into_element(),
         other => label(format!("{other}: not ported yet")).p(px(16.0)).into_element(),
     };
     view()

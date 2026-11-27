@@ -190,3 +190,27 @@ pub fn offset_on_monitor(hwnd: isize) -> (f32, f32, f32) {
         ((r.left - m.left) as f32 / scale, (r.top - m.top) as f32 / scale, (r.bottom - r.top) as f32 / scale)
     }
 }
+
+/// "14:05" / "2:05 PM" for a Unix time in ms, in the Windows time format (the regional
+/// setting decides 12 or 24 hours, as the WebView's `toLocaleTimeString` did).
+pub fn time_label(unix_ms: i64) -> String {
+    use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows::Win32::Globalization::{GetTimeFormatEx, TIME_FORMAT_FLAGS, TIME_NOSECONDS};
+    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    use windows::core::PCWSTR;
+    // 100 ns intervals since 1601.
+    let ticks = (unix_ms as u64 + 11_644_473_600_000) * 10_000;
+    let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    let mut buf = [0u16; 64];
+    unsafe {
+        if FileTimeToSystemTime(&ft, &mut utc).is_err() || SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).is_err() {
+            return String::new();
+        }
+        let n = GetTimeFormatEx(PCWSTR::null(), TIME_FORMAT_FLAGS(TIME_NOSECONDS.0), Some(&local), PCWSTR::null(), Some(&mut buf));
+        if n <= 1 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..n as usize - 1])
+    }
+}

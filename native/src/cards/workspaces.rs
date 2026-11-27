@@ -3,12 +3,10 @@
 //! last-focused window in view); collapsed, numbered rows. Clicks focus the
 //! workspace or the window. (Drag-and-drop between workspaces isn't ported yet.)
 
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
 
 use super::SidebarCx;
 use crate::hub;
-use crate::services::{icons, leopard};
+use crate::services::leopard;
 use crate::services::leopard::{WindowView, WorkspaceView, WorkspacesState};
 use crate::ui::*;
 use nsh_core::prelude::*;
@@ -21,31 +19,6 @@ const COLUMNS: usize = 3;
 const C_CONTROL: f32 = 32.0;
 const C_PITCH: f32 = 40.0;
 
-thread_local! {
-    static ICONS: RefCell<Option<Signal<HashMap<String, String>>>> = const { RefCell::new(None) };
-    static ASKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
-}
-
-/// The PNG data URL of an app icon, loaded once per key off the engine thread.
-fn app_icon(key: &str) -> Option<String> {
-    // App-wide: made under no owner, so no row or window that asks first takes it along when it goes.
-    let map = ICONS.with(|c| *c.borrow_mut().get_or_insert_with(|| Owner::detached().run(|| signal(HashMap::new()))));
-    if let Some(url) = map.get().get(key) {
-        return Some(url.clone());
-    }
-    if ASKED.with(|a| a.borrow_mut().insert(key.to_string())) {
-        let key = key.to_string();
-        Owner::detached().run(|| spawn(async move {
-            let k = key.clone();
-            if let Ok(Some(url)) = background(async move { icons::app_icon(k) }).await {
-                map.update(|m| {
-                    m.insert(key, url);
-                });
-            }
-        }));
-    }
-    None
-}
 
 #[derive(Clone, PartialEq)]
 struct Row {

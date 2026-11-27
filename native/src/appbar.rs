@@ -226,3 +226,12 @@ unsafe extern "system" fn subclass_proc(
         DefSubclassProc(hwnd, msg, wparam, lparam)
     }
 }
+
+/// Whether Windows reported a fullscreen app on the screen named `device` (any thread).
+pub fn is_fullscreen_on(device: &str) -> bool {
+    let keys: Vec<isize> = BARS.lock().unwrap().as_ref().map(|b| b.keys().copied().collect()).unwrap_or_default();
+    keys.into_iter().any(|k| {
+        let hwnd = HWND(k as *mut _);
+        crate::win::monitor_device(hwnd) == device && is_fullscreen(hwnd)
+    })
+}

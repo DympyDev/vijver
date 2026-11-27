@@ -2,11 +2,13 @@
 //! imports swapped for `crate::hub`. Each owns its state and publishes it; actions
 //! are plain functions the UI calls (on a background thread when they block).
 
+pub mod apps;
 pub mod audio;
 pub mod bluetooth;
 pub mod icons;
 pub mod leopard;
 pub mod media;
+pub mod notifications;
 pub mod power;
 pub mod radios;
 pub mod sysmon;

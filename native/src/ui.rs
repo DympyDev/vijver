@@ -150,7 +150,7 @@ pub fn icon(name: &str, size: f32, color: impl IntoReactive<AdaptiveColor>) -> n
 /// next to it and no `fs` grant.
 pub fn icon_path(name: &str) -> String {
     use base64::Engine;
-    const ICONS: [(&str, &str); 47] = [
+    const ICONS: [(&str, &str); 48] = [
         ("balanced", include_str!("../assets/icons/balanced.svg")),
         ("balanced-active", include_str!("../assets/icons/balanced-active.svg")),
         ("battery-plus", include_str!("../assets/icons/battery-plus.svg")),
@@ -181,6 +181,7 @@ pub fn icon_path(name: &str) -> String {
         ("bt-mouse", include_str!("../assets/icons/bt-mouse.svg")),
         ("bt-phone", include_str!("../assets/icons/bt-phone.svg")),
         ("check", include_str!("../assets/icons/check.svg")),
+        ("close", include_str!("../assets/icons/close.svg")),
         ("chevron-down", include_str!("../assets/icons/chevron-down.svg")),
         ("chevron-up", include_str!("../assets/icons/chevron-up.svg")),
         ("return", include_str!("../assets/icons/return.svg")),
@@ -452,4 +453,35 @@ pub fn toggle(
                     deep(if checked() { t.status_good } else { off_knob(&t) })
                 })),
         )
+}
+
+// ---------- app icons ----------
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+thread_local! {
+    static ICONS: RefCell<Option<Signal<HashMap<String, String>>>> = const { RefCell::new(None) };
+    static ASKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+/// The PNG data URL of an app icon, loaded once per key off the engine thread.
+pub fn app_icon(key: &str) -> Option<String> {
+    // App-wide: made under no owner, so no row or window that asks first takes it along when it goes.
+    let map = ICONS.with(|c| *c.borrow_mut().get_or_insert_with(|| Owner::detached().run(|| signal(HashMap::new()))));
+    if let Some(url) = map.get().get(key) {
+        return Some(url.clone());
+    }
+    if ASKED.with(|a| a.borrow_mut().insert(key.to_string())) {
+        let key = key.to_string();
+        Owner::detached().run(|| spawn(async move {
+            let k = key.clone();
+            if let Ok(Some(url)) = background(async move { crate::services::icons::app_icon(k) }).await {
+                map.update(|m| {
+                    m.insert(key, url);
+                });
+            }
+        }));
+    }
+    None
 }

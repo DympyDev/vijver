@@ -32,6 +32,15 @@ While it runs, a second launch controls it, as `vijver ipc` does the Tauri app:
 .\target\debug\vijver-rs.exe ipc app quit
 ```
 
+Notifications need package identity (Windows only lets packaged apps read the Action Center). With Developer Mode
+on, register the native app's own sparse package once, then restart `vijver-rs` (it sits next to the Tauri app's
+`Vijver` package; `-Remove` undoes it):
+
+```powershell
+pwsh scripts/identity.ps1            # against target\debug
+pwsh scripts/identity.ps1 -Release   # against target\release
+```
+
 ## Layout
 
 ```
@@ -41,8 +50,10 @@ src/hub.rs         the service pattern: `state::publish` from any thread -> type
 src/ui.rs          theme signal, card(), icons, fonts, Pond motion (collapse progress)
 src/theme.rs       theme JSON (format 2, same files) -> typed Theme
 src/popup.rs       the popup window beside a sidebar (state, placement, focus)
-src/popups/        popup contents: calendar, battery, audio (sound), wifi, bluetooth
+src/popups/        popup contents: calendar, battery, audio (sound), wifi, bluetooth, notifications
 src/ipc.rs         `vijver-rs ipc …` from a second launch (NSH single instance)
+src/shell.rs       what the Tauri shell gave the services (open popup, focused sidebar), for any thread
+package/, app.manifest, build.rs   the sparse package and the embedded manifest that give identity
 src/cards/         clock, workspaces (LeopardWM), media, system monitor, placeholder
 src/services/      copied from src-tauri/src/services with only their Tauri imports swapped
 src/widgets.rs     third-party widgets: compile TSX in-process, run each in a sandboxed AppView

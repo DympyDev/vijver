@@ -25,9 +25,9 @@ core. It was chosen over Slint, GPUI and iced because it covers both halves of t
 | Sidebar | One transparent, click-through, topmost AppBar per display (both screens), DPI-correct, card stacks from `config.toml` (`cards`, `bottom`, `hide_collapsed`), collapse with Pond's two-stage motion |
 | Theme | Same theme files and `config.toml` `theme`; semantic tokens become one typed `Theme` signal; live switching; bundled fonts (Onest, Advent Pro, Instrument Serif) |
 | Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, bottom controls (mute, collapse); the rest show "not ported" |
-| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom; the Wi-Fi panel (on/off toggle, networks, join with a password, connecting status, details with Disconnect / Forget), opened from Wi-Fi in the bottom controls, whose icon shows the connection state; the Bluetooth panel (paired devices, nearby and pairing, details, PIN confirmation), opened through IPC as Settings isn't ported |
+| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom; the Wi-Fi panel (on/off toggle, networks, join with a password, connecting status, details with Disconnect / Forget), opened from Wi-Fi in the bottom controls, whose icon shows the connection state; the Bluetooth panel (paired devices, nearby and pairing, details, PIN confirmation), opened through IPC as Settings isn't ported; the notification center (the Action Center's notifications, header with Clear all, cards), through IPC as the notifications card isn't ported |
 | IPC | `vijver-rs ipc sidebar\|panel\|volume\|media\|app …` (the Tauri app's syntax) through NSH's single instance |
-| Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios, bluetooth: **copied from `src-tauri` with only their imports changed** (Bluetooth's async commands became plain functions) |
+| Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios, bluetooth, notifications, apps: **copied from `src-tauri` with only their imports changed** (Bluetooth's async commands became plain functions) |
 | Widgets | `examples/native-widgets/counter`: TSX compiled in-process and run sandboxed inside its card, themed, using Vijver's own Rust components |
 
 About 4,100 lines of Rust in `native/src`, of which ~1,700 are the copied services.
@@ -172,6 +172,25 @@ margin, again closes it); `ipc sidebar collapse` / `expand`; an unknown command 
 `lwm` with it); the paired-devices page on real data. Not checked: Nearby, pairing, the PIN page, details and the
 toggle (they need clicks and change the real devices).
 
+The notification center (`popups/notifications.rs`, 221 lines against 340 for `NotificationCenter.svelte` and
+`NotificationCard.svelte`) mirrors the Action Center through the notifications service, copied with its imports
+swapped. That service also reached into Tauri's shell (the open popup, the focused sidebar, toasts); a 50-line
+`shell.rs` gives it the same functions, so the file stayed as it was apart from `notifications_activate` (it was async
+around `spawn_blocking`, and awaits LeopardWM's focus: now blocking, with a small Tokio runtime for that await). It
+also needed the Start-menu index (`services/apps.rs`, the launcher's backend) for crisp sender icons.
+
+**Package identity** is what Windows requires to read notifications. The native exe gets its own sparse package,
+`VijverNative` (`native/package`, `native/scripts/identity.ps1`), next to the Tauri app's `Vijver`, and an embedded
+`app.manifest` whose `<msix>` element names it (`build.rs`, `embed-manifest`); without the manifest the
+registration does nothing, which is the first thing that went wrong. Without identity the center explains what to do.
+
+Checked with self-sent PowerShell toasts (tagged, removed afterwards; real notifications were neither shown nor
+touched): identity and access ("mirroring the Action Center"), the header with the count and Clear all, the list's
+height cap, a card (sender icon, title, time in the Windows format, message), removals and arrivals while the
+center is open (5 → 3 → 4 → 3). Not checked: hover, dismiss, activate and Clear all (they need the mouse, and Clear
+all would remove the real notifications too). The sidebar's notifications card isn't ported, so the center opens
+through `ipc panel notifications` for now.
+
 ### 5. Performance
 
 Release builds side by side on the same machine (two screens, North theme, 16 cores), measured over the same 60 s
@@ -195,7 +214,7 @@ install time).
 
 ## Not done
 
-- The notification center popup, launcher, toasts, OSDs, settings and the
+- The notifications card, launcher, toasts, OSDs, settings and the
   theme editor; notifications, installs, shortcuts, Claude, Docker, stopwatch and weather cards; minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.
