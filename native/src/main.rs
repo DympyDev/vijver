@@ -50,6 +50,12 @@ const CAPABILITIES: &str = r#"{
 }"#;
 
 fn main() -> impl std::process::Termination {
+    // `vijver-rs update-worker <plan> <events>`: the elevated winget helper started by
+    // "Update" (services/installs.rs). It never starts the shell.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("update-worker") && args.len() == 4 {
+        std::process::exit(services::installs::worker_main(std::path::Path::new(&args[2]), std::path::Path::new(&args[3])));
+    }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     // `vijver-rs ipc …` with no instance running: say so instead of starting a shell.
     // (With one running, NSH forwards the whole command line to it and exits.)
@@ -73,6 +79,7 @@ fn main() -> impl std::process::Termination {
         services::wifi::init(&app);
         services::bluetooth::init(&app);
         services::notifications::init(&app);
+        services::installs::init(&app);
     }
     // The UI sets every widget engine serves: NSH's and Vijver's own `vijver/ui`.
     platform::set_ui_sets(widgets::ui_sets());

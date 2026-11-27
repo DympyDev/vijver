@@ -120,7 +120,7 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
     let cfg = move || config.get().unwrap_or_default();
     let shown = move |name: &str| !(progress() >= 0.56 && cfg().sidebar.hide_collapsed.iter().any(|h| h == name));
     let stack = move |names: fn(&Config) -> Vec<String>| {
-        view().pointer_events(PointerEvents::BoxNone).gap(px(CARD_GAP)).child(each(
+        view().pointer_events(PointerEvents::BoxNone).mt(px(-CARD_GAP)).child(each(
             move || names(&cfg()),
             |n: &String| n.clone(),
             move |name, _| {
@@ -141,7 +141,6 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
         .child(
             view()
                 .pointer_events(PointerEvents::BoxNone)
-                .gap(px(CARD_GAP))
                 .child(stack(|c| c.sidebar.bottom.clone()))
                 .child(controls(cx)),
         )

@@ -32,6 +32,8 @@ While it runs, a second launch controls it, as `vijver ipc` does the Tauri app:
 .\target\debug\vijver-rs.exe ipc theme set north
 .\target\debug\vijver-rs.exe ipc volume increase   # decrease | muteOutput | muteInput
 .\target\debug\vijver-rs.exe ipc media playPause   # next | previous
+.\target\debug\vijver-rs.exe ipc installs update my-id "My app" installing 40   # installed | failed, -1 for unknown
+.\target\debug\vijver-rs.exe ipc updates check            # start
 .\target\debug\vijver-rs.exe ipc app quit
 ```
 
@@ -58,7 +60,7 @@ src/launcher/      the launcher (Alt+Space): window, items, search and calculato
 src/ipc.rs         `vijver-rs ipc …` from a second launch (NSH single instance)
 src/shell.rs       what the Tauri shell gave the services (open popup, focused sidebar), for any thread
 package/, app.manifest, build.rs   the sparse package and the embedded manifest that give identity
-src/cards/         clock, workspaces (LeopardWM), media, system monitor, notifications, shortcuts, placeholder
+src/cards/         clock, workspaces (LeopardWM), media, system monitor, notifications, shortcuts, installs, placeholder
 src/services/      copied from src-tauri/src/services with only their Tauri imports swapped
 src/widgets.rs     third-party widgets: compile TSX in-process, run each in a sandboxed AppView
 src/widget_ui.rs   `vijver/ui`: Rust components widgets import from TSX

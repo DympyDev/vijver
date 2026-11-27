@@ -3,6 +3,7 @@
 //! third-party widgets (widgets.rs).
 
 mod clock;
+mod installs;
 mod media;
 mod notifications;
 mod placeholder;
@@ -32,6 +33,7 @@ pub fn card_for(name: &str, cx: SidebarCx) -> AnyElement {
         "media" => media::media().into_element(),
         "system" => system::system().into_element(),
         "shortcuts" => shortcuts::shortcuts().into_element(),
+        "installs" => installs::installs_card().into_element(),
         "notifications" => notifications::notifications_card(cx).into_element(),
         other => crate::widgets::widget_card(other.to_string(), cx.hwnd),
     }

@@ -7,6 +7,8 @@
 //!   vijver-rs ipc media playPause|next|previous
 //!   vijver-rs ipc launcher toggle|show|hide
 //!   vijver-rs ipc theme set <id>
+//!   vijver-rs ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
+//!   vijver-rs ipc updates check|start
 //!   vijver-rs ipc app quit
 //!
 //! A second `vijver-rs` hands its command line to the running one through NSH's
@@ -116,6 +118,17 @@ fn dispatch(args: &[String]) {
             let id = id.to_string();
             blocking(move || crate::config::set_string(&crate::hub::AppHandle, "theme", &id));
         }
+        ["installs", "update", id, name, status, percent, message @ ..] => match percent.parse::<i32>() {
+            Ok(p) => {
+                let (id, name, status, message) = (id.to_string(), name.to_string(), status.to_string(), message.join(" "));
+                blocking(move || crate::services::installs::set_job(&crate::hub::AppHandle, &id, &name, &status, p, &message));
+            }
+            Err(_) => log::warn!("ipc: percent must be a number"),
+        },
+        ["updates", "check"] => {
+            std::thread::spawn(|| crate::services::installs::updates_check(crate::hub::AppHandle));
+        }
+        ["updates", "start"] => blocking(|| crate::services::installs::updates_start(crate::hub::AppHandle)),
         ["app", "quit"] => nsh_core::element::desktop::quit(),
         _ => log::warn!("ipc: unknown command: {}", a.join(" ")),
     }

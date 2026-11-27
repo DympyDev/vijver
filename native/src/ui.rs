@@ -120,6 +120,10 @@ pub fn card_width() -> f32 {
 /// outline, rounded by `card-radius`. Width follows the collapse.
 pub fn card() -> View {
     view()
+        // The space above it is its own, so a card that hides itself (media with nothing
+        // playing, installs with nothing installing) leaves no gap behind; the stacks
+        // take one gap back at their top.
+        .mt(px(CARD_GAP))
         .w(move || px(card_width()))
         .flex_shrink_0()
         .overflow_hidden()
@@ -150,7 +154,7 @@ pub fn icon(name: &str, size: f32, color: impl IntoReactive<AdaptiveColor>) -> n
 /// next to it and no `fs` grant.
 pub fn icon_path(name: &str) -> String {
     use base64::Engine;
-    const ICONS: [(&str, &str); 55] = [
+    const ICONS: [(&str, &str); 57] = [
         ("balanced", include_str!("../assets/icons/balanced.svg")),
         ("balanced-active", include_str!("../assets/icons/balanced-active.svg")),
         ("battery-plus", include_str!("../assets/icons/battery-plus.svg")),
@@ -172,6 +176,8 @@ pub fn icon_path(name: &str) -> String {
         ("session-restart", include_str!("../assets/icons/session-restart.svg")),
         ("session-sleep", include_str!("../assets/icons/session-sleep.svg")),
         ("session-system", include_str!("../assets/icons/session-system.svg")),
+        ("install-check", include_str!("../assets/icons/install-check.svg")),
+        ("install-cross", include_str!("../assets/icons/install-cross.svg")),
         ("bell", include_str!("../assets/icons/bell.svg")),
         ("bt-bluetooth", include_str!("../assets/icons/bt-bluetooth.svg")),
         ("bt-search", include_str!("../assets/icons/bt-search.svg")),
