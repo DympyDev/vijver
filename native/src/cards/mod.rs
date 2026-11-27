@@ -17,11 +17,15 @@ pub struct SidebarCx {
     pub monitor: Signal<Option<String>>,
     /// The sidebar's window, once attached (widgets are child windows of it).
     pub hwnd: Signal<Option<isize>>,
+    /// Its display (popups open beside the sidebar that asked).
+    pub display: u64,
+    /// The sidebar window's top left corner, in screen points (beside other AppBars).
+    pub origin: Signal<Point<Points>>,
 }
 
 pub fn card_for(name: &str, cx: SidebarCx) -> AnyElement {
     match name {
-        "clock" => clock::clock().into_element(),
+        "clock" => clock::clock(cx).into_element(),
         "workspaces" => workspaces::workspaces(cx).into_element(),
         "media" => media::media().into_element(),
         "system" => system::system().into_element(),

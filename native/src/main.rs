@@ -10,6 +10,8 @@ mod cards;
 mod config;
 mod hub;
 mod paths;
+mod popup;
+mod popups;
 mod services;
 mod theme;
 mod ui;

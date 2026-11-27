@@ -25,6 +25,7 @@ core. It was chosen over Slint, GPUI and iced because it covers both halves of t
 | Sidebar | One transparent, click-through, topmost AppBar per display (both screens), DPI-correct, card stacks from `config.toml` (`cards`, `bottom`, `hide_collapsed`), collapse with Pond's two-stage motion |
 | Theme | Same theme files and `config.toml` `theme`; semantic tokens become one typed `Theme` signal; live switching; bundled fonts (Onest, Advent Pro, Instrument Serif) |
 | Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, bottom controls (mute, collapse); the rest show "not ported" |
+| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock 
 | Services | leopard, media, power, audio, sysmon, icons, wmi, win: **copied from `src-tauri` with only their imports changed** |
 | Widgets | `examples/native-widgets/counter`: TSX compiled in-process and run sandboxed inside its card, themed, using Vijver's own Rust components |
 
@@ -97,7 +98,29 @@ Limits found:
 - A widget's child window follows its card slot through `measure()` on layout and a 250 ms timer; good enough for a
   prototype, but the collapse animation would want a per-frame follow.
 
-### 4. Performance
+### 4. Popups
+
+The calendar is two files: `popup.rs` (state, placement, the window, ~150 lines) and `popups/calendar.rs`
+(about the size of `Calendar.svelte`). Compared with the WebView popup:
+
+- **No size round-trip.** The page no longer measures itself and calls `popup_resize`: the window has
+  `sizeToContent`.
+- **Real acrylic under the panel's own corners.** `windows_backdrop` draws the system blur under one view's rounded
+  box in a transparent window, instead of DWM acrylic over a whole window with DWM's 0 / 4 / 8 px corners. The same
+  call may fix the roadmap's "glass cards can't blur the windows behind the sidebar" (not tried yet: the docs say
+  the host backdrop brush follows the window, and the sidebar is never focused).
+- **Focus by window kind.** `popup` windows take the focus, close on Escape and blur; Vijver only remembers the
+  previous foreground window and gives it back when the popup closes by Escape or a second click on the clock.
+- **Placement from the real AppBar rect.** NSH reports window moves once they settle, so the popup reads the
+  sidebar's rectangle when it opens (it may sit beside another AppBar on that edge).
+- **Language.** Date names come from `GetDateFormatEx` in the Windows display language, which is what the
+  WebView's `Intl` used (the regional format can differ: here English vs Dutch).
+
+Checked: opening, PageDown (next month, back-to-today button), Escape (closes, focus back to the previous app),
+placement beside the strip on a 150 % screen. Not checked: closing by clicking another window, toggling from the
+clock with the mouse.
+
+### 5. Performance
 
 Release builds side by side on the same machine (two screens, North theme, 16 cores), measured over the same 60 s
 with the sidebar idle, each process tree summed (`Get-Process` of the app and every descendant):
@@ -120,7 +143,7 @@ install time).
 
 ## Not done
 
-- Popups (calendar, Wi-Fi, sound, Bluetooth, battery, notification center), launcher, toasts, OSDs, settings and the
+- Popups other than the calendar (Wi-Fi, sound, Bluetooth, battery, notification center), launcher, toasts, OSDs, settings and the
   theme editor; notifications, installs, shortcuts, Claude, Docker, stopwatch and weather cards; minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.

@@ -8,7 +8,12 @@ use crate::services::power::BatteryState;
 use crate::ui::*;
 use nsh_core::prelude::*;
 
-const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+/// Today's short weekday in the Windows display language ("Fri", "vr"); reading
+/// `time` keeps it current.
+fn weekday(time: Signal<Now>) -> String {
+    let _ = time.get().weekday;
+    crate::win::Date::today().format("ddd").trim_end_matches('.').to_string()
+}
 
 #[derive(Clone, Copy, PartialEq)]
 struct Now {
@@ -38,7 +43,7 @@ fn stacked(top: f32, content: impl Fn() -> String + 'static, dim: f32, from: f32
         .opacity(move || dim * ramp(collapse_height(progress()), from, to))
 }
 
-pub fn clock() -> impl IntoElement {
+pub fn clock(cx: super::SidebarCx) -> impl IntoElement {
     let time = signal(now());
     // A timer on the engine thread; the signal only notifies when the minute turns.
     set_interval(Duration::from_secs(1), move || time.set(now()));
@@ -92,7 +97,7 @@ pub fn clock() -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .gap(px(1.0))
-                .child(label(move || SharedString::from(WEEKDAYS[time.get().weekday as usize % 7])).text_size(px(13.0)).line_height(px(13.0)))
+                .child(label(move || SharedString::from(weekday(time))).text_size(px(13.0)).line_height(px(13.0)))
                 .child(label(move || SharedString::from(time.get().day.to_string())).text_size(px(13.0)).line_height(px(13.0))),
         )
         .child(
@@ -145,7 +150,7 @@ pub fn clock() -> impl IntoElement {
                 .bg(tok(|t| fade(t.card_text, 0.15)))
                 .opacity(move || ramp(hp(), 0.36, 0.68)),
         )
-        .child(stacked(73.0, move || WEEKDAYS[time.get().weekday as usize % 7][..2].to_uppercase(), 0.5, 0.48, 0.8))
+        .child(stacked(73.0, move || weekday(time).chars().take(2).collect::<String>().to_uppercase(), 0.5, 0.48, 0.8))
         .child(stacked(86.0, move || format!("{:02}", time.get().day), 1.0, 0.6, 0.92))
         .child(
             text(move || SharedString::from(format!("{}", level().round())))
@@ -161,7 +166,7 @@ pub fn clock() -> impl IntoElement {
 
     card()
         .h(move || px(height()))
-        .on_press(|| log::info!("clock: the calendar popup isn't ported yet"))
+        .on_press(move || crate::popup::toggle("calendar", cx))
         .child(expanded)
         .child(collapsed_view)
 }

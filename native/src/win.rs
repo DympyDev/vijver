@@ -64,3 +64,129 @@ pub fn monitor_device(hwnd: HWND) -> String {
         String::from_utf16_lossy(&info.szDevice[..n])
     }
 }
+
+// ---------- dates (calendar) ----------
+
+/// A calendar date (proleptic Gregorian), as the calendar works with it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Date {
+    pub year: i32,
+    pub month: u32, // 1..=12
+    pub day: u32,
+}
+
+impl Date {
+    pub fn today() -> Date {
+        let t = local_time_full();
+        Date { year: t.wYear as i32, month: t.wMonth as u32, day: t.wDay as u32 }
+    }
+
+    /// Days since 1970-01-01 (Howard Hinnant's days_from_civil).
+    pub fn days(self) -> i64 {
+        let y = self.year as i64 - (self.month <= 2) as i64;
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let m = self.month as i64;
+        let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + self.day as i64 - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146097 + doe - 719468
+    }
+
+    pub fn from_days(z: i64) -> Date {
+        let z = z + 719468;
+        let era = z.div_euclid(146097);
+        let doe = z - era * 146097;
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+        Date { year: (yoe + era * 400 + (month <= 2) as i64) as i32, month, day }
+    }
+
+    /// 0 = Monday … 6 = Sunday.
+    pub fn weekday_from_monday(self) -> u32 {
+        // 1970-01-01 was a Thursday (3).
+        ((self.days() + 3).rem_euclid(7)) as u32
+    }
+
+    pub fn first_of_month(self) -> Date {
+        Date { day: 1, ..self }
+    }
+
+    pub fn add_months(self, delta: i32) -> Date {
+        let m = self.year * 12 + self.month as i32 - 1 + delta;
+        Date { year: m.div_euclid(12), month: (m.rem_euclid(12) + 1) as u32, day: 1 }
+    }
+
+    pub fn same_month(self, other: Date) -> bool {
+        self.year == other.year && self.month == other.month
+    }
+
+    fn systemtime(self) -> windows::Win32::Foundation::SYSTEMTIME {
+        windows::Win32::Foundation::SYSTEMTIME {
+            wYear: self.year as u16,
+            wMonth: self.month as u16,
+            wDay: self.day as u16,
+            wDayOfWeek: ((self.weekday_from_monday() + 1) % 7) as u16,
+            ..Default::default()
+        }
+    }
+
+    /// The date in the user's language, with a Windows date picture (`MMMM`, `ddd`, `D`).
+    pub fn format(self, picture: &str) -> String {
+        use windows::Win32::Globalization::{GetDateFormatEx, ENUM_DATE_FORMATS_FLAGS, GetUserDefaultUILanguage, LCIDToLocaleName};
+        use windows::core::{HSTRING, PCWSTR};
+        let st = self.systemtime();
+        let pic = HSTRING::from(picture);
+        // The Windows display language, as the WebView's `Intl` uses (not the regional format).
+        let mut locale = [0u16; 85];
+        let n = unsafe { LCIDToLocaleName(GetUserDefaultUILanguage() as u32, Some(&mut locale), 0) };
+        let locale = if n > 0 { PCWSTR(locale.as_ptr()) } else { PCWSTR::null() };
+        let mut buf = [0u16; 128];
+        let n = unsafe {
+            GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), Some(&st), &pic, Some(&mut buf), PCWSTR::null())
+        };
+        if n <= 1 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..n as usize - 1])
+    }
+}
+
+/// `s` with its first letter upper case (Dutch and others write months lower case).
+pub fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// The foreground window, to give focus back to when a popup closes.
+pub fn foreground() -> isize {
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
+}
+
+pub fn set_foreground(hwnd: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SetForegroundWindow};
+    let h = HWND(hwnd as *mut _);
+    unsafe {
+        if hwnd != 0 && IsWindow(Some(h)).as_bool() {
+            let _ = SetForegroundWindow(h);
+        }
+    }
+}
+
+/// The window's top left corner relative to its screen's, in points (DIPs).
+pub fn offset_on_monitor(hwnd: isize) -> (f32, f32) {
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let h = HWND(hwnd as *mut _);
+    let mut r = RECT::default();
+    unsafe {
+        if GetWindowRect(h, &mut r).is_err() {
+            return (0.0, 0.0);
+        }
+        let m = monitor_rect(h);
+        let scale = GetDpiForWindow(h).max(96) as f32 / 96.0;
+        ((r.left - m.left) as f32 / scale, (r.top - m.top) as f32 / scale)
+    }
+}

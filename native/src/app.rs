@@ -36,7 +36,10 @@ pub fn App() -> impl IntoElement {
         let all = displays();
         if cfg().sidebar.screens == "primary" { all.into_iter().filter(|d| d.primary).collect() } else { all }
     };
-    each(screens, |d: &Display| d.id, move |d, _| sidebar(d.get_untracked(), config))
+    view()
+        .child(each(screens, |d: &Display| d.id, move |d, _| sidebar(d.get_untracked(), config)))
+        .child(crate::popup::popups())
+
 }
 
 fn reserved_width(collapsed: bool) -> f32 {
@@ -56,7 +59,7 @@ fn sidebar(display: Display, config: ReadSignal<Option<Config>>) -> impl IntoEle
         .default_position(WindowPosition::At(Point { x: b.origin.x, y: b.origin.y }))
         .default_size(Size { width: px(width), height: b.size.height })
         .attributes(sidebar_attributes())
-        .content(move || sidebar_content(content_title.clone(), config))
+        .content(move || sidebar_content(content_title.clone(), config, display.id.0, b.origin))
 }
 
 fn sidebar_attributes() -> WindowAttributes {
@@ -76,8 +79,15 @@ fn sidebar_attributes() -> WindowAttributes {
     a
 }
 
-fn sidebar_content(title: String, config: ReadSignal<Option<Config>>) -> impl IntoElement {
-    let cx = SidebarCx { monitor: signal(None), hwnd: signal(None) };
+fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u64, origin: Point<Points>) -> impl IntoElement {
+    let cx = SidebarCx { monitor: signal(None), hwnd: signal(None), display, origin: signal(origin) };
+    // Follow where Windows put the strip (it sits beside any other AppBar on that edge).
+    let here = current_window();
+    effect(move || {
+        if let Some(s) = here.state() {
+            cx.origin.set(s.bounds.origin);
+        }
+    });
     // Reserve the strip as an AppBar once the window is on screen, and learn which
     // screen it is in LeopardWM's terms.
     let attached = Rc::new(Cell::new(false));
@@ -99,6 +109,12 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>) -> impl In
                 log::info!("sidebar on {:?}", device.as_ref().map(|d| &d.0));
                 cx.monitor.set(device.as_ref().map(|d| d.0.clone()));
                 cx.hwnd.set(device.map(|d| d.1));
+                // VIJVER_OPEN_POPUP=calendar opens a popup from the first sidebar up (testing).
+                if let Ok(name) = std::env::var("VIJVER_OPEN_POPUP") {
+                    if crate::popup::current().is_none() && name == "calendar" {
+                        crate::popup::toggle("calendar", cx);
+                    }
+                }
             });
         }
     });

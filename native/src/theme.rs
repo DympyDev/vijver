@@ -47,6 +47,8 @@ pub struct Theme {
     pub card_radius: f32,
     pub card_sheen: f32,
     pub panel_fill: Rgba,
+    /// `panel-gradient`'s colours top to bottom, when the theme has one (it replaces the fill).
+    pub panel_gradient: Vec<Rgba>,
     pub panel_outline: Rgba,
     pub panel_text: Rgba,
     pub panel_row: Rgba,
@@ -149,6 +151,7 @@ fn from_tokens(id: &str, label: String, glass: bool, t: &Tokens) -> Theme {
         card_radius: n("card-radius", 16.0),
         card_sheen: n("card-sheen", 0.0),
         panel_fill,
+        panel_gradient: s("panel-gradient").filter(|g| g != "none").map(|g| gradient_colors(&g)).unwrap_or_default(),
         panel_outline: c("panel-outline"),
         panel_text: c("panel-text"),
         panel_row: c("panel-row"),
@@ -217,4 +220,25 @@ pub fn alpha(c: Rgba, a: f32) -> Rgba {
 /// `c` with its opacity scaled by `f`.
 pub fn fade(c: Rgba, f: f32) -> Rgba {
     Rgba { a: c.a * f, ..c }
+}
+
+/// Every colour in a CSS gradient, in order (`linear-gradient(180deg, rgba(…) 0%, #… 75%)`).
+fn gradient_colors(g: &str) -> Vec<Rgba> {
+    let mut out = Vec::new();
+    let mut rest = g;
+    while let Some(start) = rest.find("rgb").or_else(|| rest.find('#')).map(|i| {
+        // Whichever comes first.
+        match (rest.find("rgb"), rest.find('#')) {
+            (Some(a), Some(b)) => a.min(b),
+            _ => i,
+        }
+    }) {
+        let tail = &rest[start..];
+        let end = if tail.starts_with('#') { tail.find([' ', ',', ')']).unwrap_or(tail.len()) } else { tail.find(')').map(|e| e + 1).unwrap_or(tail.len()) };
+        if let Some(c) = parse_color(&tail[..end]) {
+            out.push(c);
+        }
+        rest = &tail[end..];
+    }
+    out
 }

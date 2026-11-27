@@ -149,8 +149,11 @@ pub fn icon(name: &str, size: f32, color: impl IntoReactive<AdaptiveColor>) -> n
 /// next to it and no `fs` grant.
 pub fn icon_path(name: &str) -> String {
     use base64::Engine;
-    const ICONS: [(&str, &str); 15] = [
+    const ICONS: [(&str, &str); 18] = [
         ("bell", include_str!("../assets/icons/bell.svg")),
+        ("chevron-down", include_str!("../assets/icons/chevron-down.svg")),
+        ("chevron-up", include_str!("../assets/icons/chevron-up.svg")),
+        ("return", include_str!("../assets/icons/return.svg")),
         ("bolt", include_str!("../assets/icons/bolt.svg")),
         ("collapse", include_str!("../assets/icons/collapse.svg")),
         ("disconnected", include_str!("../assets/icons/disconnected.svg")),
