@@ -30,6 +30,13 @@ pub fn theme() -> Theme {
     THEME.with(|c| c.get()).expect("theme installed").get()
 }
 
+/// Show `t` everywhere (the theme editor's preview, a saved theme reloaded).
+pub fn set_theme(t: Theme) {
+    if let Some(s) = THEME.with(|c| c.get()) {
+        s.set(t);
+    }
+}
+
 /// One token, as a reactive closure for a style setter.
 pub fn tok<T: 'static>(f: impl Fn(&Theme) -> T + 'static) -> impl Fn() -> T + 'static {
     move || f(&theme())

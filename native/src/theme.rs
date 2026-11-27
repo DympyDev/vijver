@@ -20,7 +20,7 @@ const BUNDLED: [(&str, &str); 6] = [
 ];
 const FALLBACK: &str = "daylight";
 
-type Tokens = BTreeMap<String, Value>;
+pub type Tokens = BTreeMap<String, Value>;
 
 /// The semantic tokens, typed. Per-element tokens are derived in the components
 /// (mostly a semantic colour at some opacity), as `src/lib/theme/derive.ts` does.
@@ -84,6 +84,12 @@ fn read_file(id: &str) -> Option<Value> {
 
 /// The theme `id` with its `extends` chain and Daylight under it.
 pub fn load(id: &str) -> Theme {
+    let (glass, tokens, label) = load_tokens(id);
+    from_tokens(id, label, glass, &tokens)
+}
+
+/// (glass, complete tokens, label) of `id`: its `extends` chain over Daylight.
+fn load_tokens(id: &str) -> (bool, Tokens, String) {
     let mut chain = Vec::new();
     let mut next = Some(id.to_string());
     while let Some(cur) = next.take() {
@@ -110,15 +116,16 @@ pub fn load(id: &str) -> Theme {
         match file.get("style").and_then(Value::as_str) {
             Some("glass") => glass = Some(true),
             Some("solid") => glass = Some(false),
-            _ => {}
+            // The pre-format-1 spelling.
+            _ => {
+                if let Some(t) = file.get("translucent").and_then(Value::as_bool) {
+                    glass = Some(t);
+                }
+            }
         }
     }
-    let label = chain
-        .first()
-        .and_then(|(_, f)| f.get("label").and_then(Value::as_str))
-        .unwrap_or(id)
-        .to_string();
-    from_tokens(id, label, glass.unwrap_or(true), &tokens)
+    let label = chain.first().and_then(|(_, f)| f.get("label").and_then(Value::as_str)).unwrap_or(id).to_string();
+    (glass.unwrap_or(true), tokens, label)
 }
 
 fn from_tokens(id: &str, label: String, glass: bool, t: &Tokens) -> Theme {
@@ -173,6 +180,11 @@ fn from_tokens(id: &str, label: String, glass: bool, t: &Tokens) -> Theme {
 }
 
 const WHITE: Rgba = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+
+/// A font token's first family, unquoted.
+pub fn first_family_of(list: &str) -> String {
+    first_family(list)
+}
 
 fn first_family(list: &str) -> String {
     list.split(',').next().unwrap_or("").trim().trim_matches(['"', '\'']).to_string()
@@ -280,4 +292,180 @@ pub fn available() -> Vec<(String, String)> {
     }
     out.retain(|(id, _)| !id.starts_with('_'));
     out
+}
+
+// ---------- the theme editor's library (the Tauri app's `theme.rs` commands) ----------
+
+fn is_user(id: &str) -> bool {
+    user_dir().is_some_and(|d| d.join(format!("{id}.json")).exists())
+}
+
+/// A theme drawn from tokens that aren't saved (the editor's live preview).
+pub fn from_draft(id: &str, label: &str, glass: bool, tokens: &Tokens) -> Theme {
+    from_tokens(id, label.to_string(), glass, tokens)
+}
+
+/// One theme in the editor's lists: everything a preview needs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Summary {
+    pub id: String,
+    pub label: String,
+    pub glass: bool,
+    /// From the themes folder rather than bundled.
+    pub user: bool,
+    pub tokens: Tokens,
+}
+
+/// Every pickable theme with its resolved tokens.
+pub fn summaries() -> Vec<Summary> {
+    available()
+        .into_iter()
+        .map(|(id, label)| {
+            let (glass, tokens, _) = load_tokens(&id);
+            Summary { user: is_user(&id), id, label, glass, tokens }
+        })
+        .collect()
+}
+
+/// A theme as the editor sees it: its own fields, not resolved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Draft {
+    /// None while it's a new theme (saving makes an id from the label).
+    pub id: Option<String>,
+    pub label: String,
+    pub description: String,
+    pub glass: bool,
+    pub extends: Option<String>,
+    pub tokens: Tokens,
+    pub user: bool,
+}
+
+fn own_tokens(file: &Value) -> Tokens {
+    match file.get("tokens") {
+        Some(Value::Object(t)) => t.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        _ => Tokens::new(),
+    }
+}
+
+/// One theme's own fields, for editing.
+pub fn draft_of(id: &str) -> Option<Draft> {
+    let file = read_file(id)?;
+    let (glass, _, label) = load_tokens(id);
+    Some(Draft {
+        id: Some(id.to_string()),
+        label,
+        description: file.get("description").and_then(Value::as_str).unwrap_or("").to_string(),
+        glass,
+        extends: file.get("extends").and_then(Value::as_str).map(str::to_string),
+        tokens: own_tokens(&file),
+        user: is_user(id),
+    })
+}
+
+fn slug(label: &str) -> String {
+    let s: String = label.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let s = s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-");
+    if s.is_empty() { "theme".into() } else { s }
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with('_') && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// A free id for a new theme called `label` (never a bundled or existing id).
+fn new_id(label: &str) -> String {
+    let base = slug(label);
+    let taken = |id: &str| read_file(id).is_some();
+    if !taken(&base) {
+        return base;
+    }
+    (2..).map(|n| format!("{base}-{n}")).find(|id| !taken(id)).unwrap()
+}
+
+/// The draft as a theme file (format 2), leaving out an `extends` of `id` itself.
+pub fn to_json(draft: &Draft, id: Option<&str>) -> String {
+    let mut json = serde_json::Map::new();
+    json.insert("format".into(), 2.into());
+    json.insert("label".into(), draft.label.trim().into());
+    if !draft.description.trim().is_empty() {
+        json.insert("description".into(), draft.description.trim().into());
+    }
+    json.insert("style".into(), if draft.glass { "glass" } else { "solid" }.into());
+    if let Some(base) = draft.extends.as_ref().filter(|b| Some(b.as_str()) != id) {
+        json.insert("extends".into(), base.clone().into());
+    }
+    json.insert("tokens".into(), Value::Object(draft.tokens.iter().map(|(k, v)| (k.clone(), v.clone())).collect()));
+    serde_json::to_string_pretty(&Value::Object(json)).unwrap_or_default()
+}
+
+/// Save the draft as a user theme and switch to it. Editing a user theme overwrites
+/// it; anything else (a bundled theme, a new one) gets a fresh id.
+pub fn save(draft: &Draft) -> Result<String, String> {
+    if draft.label.trim().is_empty() {
+        return Err("Give the theme a name".into());
+    }
+    let id = match draft.id.as_deref() {
+        Some(id) if valid_id(id) && is_user(id) => id.to_string(),
+        _ => new_id(&draft.label),
+    };
+    let dir = user_dir().ok_or("no %APPDATA%")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(format!("{id}.json")), to_json(draft, Some(&id)) + "\n").map_err(|e| e.to_string())?;
+    log::info!("theme editor: saved {id}");
+    crate::config::set_string(&crate::hub::AppHandle, "theme", &id)?;
+    Ok(id)
+}
+
+/// Delete a user theme (bundled ones can't be). If it was in use, fall back to the one
+/// it extended, or Daylight.
+pub fn delete(id: &str) -> Result<(), String> {
+    if !is_user(id) || !valid_id(id) {
+        return Err("Only your own themes can be deleted".into());
+    }
+    let fallback = read_file(id)
+        .and_then(|f| f.get("extends").and_then(Value::as_str).map(str::to_string))
+        .filter(|b| b != id && read_file(b).is_some())
+        .unwrap_or_else(|| FALLBACK.into());
+    std::fs::remove_file(user_dir().ok_or("no %APPDATA%")?.join(format!("{id}.json"))).map_err(|e| e.to_string())?;
+    log::info!("theme editor: deleted {id}");
+    if crate::config::current(&crate::hub::AppHandle).theme == id {
+        crate::config::set_string(&crate::hub::AppHandle, "theme", &fallback)?;
+    }
+    Ok(())
+}
+
+/// Copy the draft to the clipboard as a theme file (to share it).
+pub fn copy(draft: &Draft) -> Result<(), String> {
+    crate::services::clipboard::set_text(&to_json(draft, None))
+}
+
+/// A theme file from the clipboard, as a new draft (not saved).
+pub fn paste() -> Result<Draft, String> {
+    let text = crate::services::clipboard::get_text().ok_or("The clipboard has no text")?;
+    let not_theme = || "The clipboard doesn't hold a theme".to_string();
+    let file: Value = serde_json::from_str(text.trim()).map_err(|_| not_theme())?;
+    if !file.get("tokens").is_some_and(Value::is_object) {
+        return Err(not_theme());
+    }
+    let glass = match file.get("style").and_then(Value::as_str) {
+        Some("solid") => false,
+        Some(_) => true,
+        None => file.get("translucent").and_then(Value::as_bool).unwrap_or(true),
+    };
+    Ok(Draft {
+        id: None,
+        label: file.get("label").and_then(Value::as_str).unwrap_or("Pasted theme").to_string(),
+        description: file.get("description").and_then(Value::as_str).unwrap_or("").to_string(),
+        glass,
+        extends: file.get("extends").and_then(Value::as_str).map(str::to_string),
+        tokens: own_tokens(&file),
+        user: false,
+    })
+}
+
+/// Open the user themes folder (created if needed).
+pub fn open_folder() -> Result<(), String> {
+    let dir = user_dir().ok_or("no %APPDATA%")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    crate::services::open_uri(&dir.to_string_lossy())
 }

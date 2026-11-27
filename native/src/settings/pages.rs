@@ -24,7 +24,7 @@ fn set_config(key: &'static str, value: toml_edit::Item) {
 
 /// A small sidebar drawn with theme `t`'s own tokens: the panel behind, three cards and
 /// the accent, as the Svelte preview does (without the wallpaper behind it).
-fn preview(t: Theme, selected: bool) -> View {
+pub(super) fn preview(t: Theme, selected: bool) -> View {
     let card = |h: f32| {
         view()
             .w(px(52.0))
@@ -59,47 +59,74 @@ fn preview(t: Theme, selected: bool) -> View {
 }
 
 /// The theme grid: a tile per theme (bundled and the user's), drawn with its own tokens;
-/// click one to use it. (Editing themes waits for the theme editor's port.)
-fn theme_grid() -> View {
-    let themes: Vec<(String, String, bool)> = {
-        let user_dir = crate::paths::themes_dir();
-        crate::theme::available().into_iter().map(|(id, label)| {
-            let user = user_dir.join(format!("{id}.json")).exists();
-            (id, label, user)
-        }).collect()
-    };
+/// click one to use it. Hovering shows Edit (your themes) or Customize (bundled ones,
+/// saved as a new theme of yours); the last tile starts a new theme from the current one.
+fn theme_grid(edit: impl Fn(Option<String>, String) + Copy + 'static) -> View {
     let mut grid = view().flex_row().flex_wrap().gap(px(14.0)).px(px(30.0));
-    for (id, label, user) in themes {
-        let t = crate::theme::load(&id);
-        let id2 = id.clone();
+    let tile_name = |label: SharedString| ui(label, 13.0).font_weight(FontWeight::MEDIUM);
+    for s in crate::theme::summaries() {
+        let t = crate::theme::from_draft(&s.id, &s.label, s.glass, &s.tokens);
+        let (id, id2, id3) = (s.id.clone(), s.id.clone(), s.id.clone());
+        let user = s.user;
         let current = move || theme().id == id2;
+        let hovered = signal(false);
         grid = grid.child(
             view()
                 .w(px(160.0))
                 .gap(px(6.0))
-                .on_press(move || {
-                    let id = id.clone();
-                    set_config("theme", toml_edit::value(id));
-                })
-                .child(when(current.clone(), {
-                    let t = t.clone();
-                    move || preview(t.clone(), true)
-                }))
-                .child(when(move || !current(), move || preview(t.clone(), false)))
+                .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                .child(
+                    view()
+                        .on_press(move || {
+                            let id = id.clone();
+                            set_config("theme", toml_edit::value(id));
+                        })
+                        .child(when(current.clone(), {
+                            let t = t.clone();
+                            move || preview(t.clone(), true)
+                        }))
+                        .child(when(move || !current(), move || preview(t.clone(), false))),
+                )
                 .child(
                     view()
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
-                        .child(ui(label, 13.0).font_weight(FontWeight::MEDIUM))
-                        .child(ui("Yours", 11.0).opacity(0.5).hide_if(move || !user)),
+                        .child(tile_name(s.label.clone().into()))
+                        .child(ui("Yours", 11.0).opacity(0.5).hide_if(move || !user))
+                        .child(view().flex_1())
+                        .child(
+                            ui(if user { "Edit" } else { "Customize" }, 12.0)
+                                .text_color(tok(|t| t.accent))
+                                .opacity(move || if hovered.get() { 1.0f32 } else { 0.0 })
+                                .on_press(move || edit(user.then(|| id3.clone()), id3.clone())),
+                        ),
                 ),
         );
     }
-    grid
+    grid.child(
+        view()
+            .w(px(160.0))
+            .gap(px(6.0))
+            .on_press(move || edit(None, theme().id))
+            .child(
+                view()
+                    .w(px(160.0))
+                    .h(px(100.0))
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(tok(|t| fade(t.panel_text, 0.25)))
+                    .items_center()
+                    .justify_center()
+                    .hover(|s| s.bg(tok(|t| t.panel_row_hover)))
+                    .child(ui("+", 32.0).opacity(0.6)),
+            )
+            .child(tile_name("New theme".into())),
+    )
 }
 
-pub fn appearance(open_page: impl Fn(&'static str) + Copy + 'static, navigate: impl Fn(&'static str) + Copy + 'static) -> View {
+pub fn appearance(open_page: impl Fn(&'static str) + Copy + 'static, navigate: impl Fn(&'static str) + Copy + 'static, edit: impl Fn(Option<String>, String) + Copy + 'static) -> View {
     let config = hub::subscribe::<Config>("config");
     let brightness = hub::subscribe::<BrightnessState>("brightness");
     let expanded = signal(false);
@@ -114,7 +141,7 @@ pub fn appearance(open_page: impl Fn(&'static str) + Copy + 'static, navigate: i
     };
     view()
         .gap(px(10.0))
-        .child(theme_grid())
+        .child(theme_grid(edit))
         .child(
             view()
                 .px(px(30.0))

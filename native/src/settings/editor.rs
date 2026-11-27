@@ -1,0 +1,750 @@
+//! The theme editor (Settings → Appearance → New theme / Customize / Edit; the Svelte
+//! port's `ThemeEditor` and `TokenRow`). Every change shows live across the whole shell
+//! until you save or leave; leaving without saving goes back to the saved theme. Saving
+//! writes a user theme with only the tokens you changed (docs/themes.md).
+//!
+//! The sections are the semantic tokens (base, type, cards, panels, overlay, controls,
+//! status); Advanced lists every per-element token, derived from those unless set.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+use nsh_base::{ColorChannel, ColorPickerEvent, ColorSpace, color_area, color_picker, color_slider};
+use nsh_core::element::input;
+use nsh_core::{TouchEvent, TouchPhase};
+use nsh_core::prelude::*;
+use serde_json::Value;
+
+use super::controls::{accordion, choice, nav_row, pill, ui};
+use super::derive::{self, Kind, Meta};
+use crate::theme::{self, Draft, Summary, Tokens};
+use crate::ui::*;
+
+const MONO: &str = "Consolas";
+
+#[derive(Clone, Copy)]
+struct Ed {
+    themes: Signal<Vec<Summary>>,
+    draft: Signal<Draft>,
+    /// The last saved or loaded draft (None for a new one), to spot unsaved edits.
+    saved: Signal<Option<Draft>>,
+    message: Signal<String>,
+    confirm_delete: Signal<bool>,
+    filter: Signal<String>,
+    /// The open section ("" for none).
+    open: Signal<&'static str>,
+    advanced: Signal<bool>,
+    /// The colour token whose picker is open.
+    picking: Signal<Option<String>>,
+    /// The base theme's complete tokens (what this one extends; Daylight's otherwise).
+    base_memo: Memo<Tokens>,
+    /// What the theme sets: the base's tokens under its own.
+    effective_memo: Memo<Tokens>,
+    /// Every token the Tauri app's components see, per-element ones derived.
+    full_memo: Memo<Tokens>,
+}
+
+impl Ed {
+    fn new(draft: Draft, saved: Option<Draft>, themes: Vec<Summary>) -> Self {
+        let draft = signal(draft);
+        let themes = signal(themes);
+        let base_memo = computed(move || {
+            let themes = themes.get();
+            let extends = draft.with(|d| d.extends.clone());
+            themes
+                .iter()
+                .find(|t| Some(&t.id) == extends.as_ref())
+                .or_else(|| themes.iter().find(|t| t.id == "daylight"))
+                .map(|t| t.tokens.clone())
+                .unwrap_or_default()
+        });
+        let effective_memo = computed(move || {
+            let mut t = base_memo.get();
+            t.extend(draft.with(|d| d.tokens.clone()));
+            t
+        });
+        let full_memo = computed(move || derive::derive(&effective_memo.get()));
+        Ed {
+            draft,
+            saved: signal(saved),
+            themes,
+            message: signal(String::new()),
+            confirm_delete: signal(false),
+            filter: signal(String::new()),
+            open: signal("Base"),
+            advanced: signal(false),
+            picking: signal(None),
+            base_memo,
+            effective_memo,
+            full_memo,
+        }
+    }
+
+    fn base(self) -> Tokens {
+        self.base_memo.get()
+    }
+
+    fn effective(self) -> Tokens {
+        self.effective_memo.get()
+    }
+
+    /// What a token would be without this theme setting it: the base's value, or for a
+    /// per-element token derived from this theme's colours.
+    fn inherited(self, token: &str) -> Option<Value> {
+        let base = self.base();
+        if let Some(v) = base.get(token) {
+            return Some(v.clone());
+        }
+        let mut rest = self.effective();
+        rest.remove(token);
+        derive::derived_value(&rest, token)
+    }
+
+    fn set(self, token: &str, value: Value) {
+        // Setting a token back to the inherited value is the same as not setting it.
+        if derive::text(self.inherited(token).as_ref()) == derive::text(Some(&value)) {
+            self.reset(token);
+        } else {
+            self.draft.update(|d| {
+                d.tokens.insert(token.to_string(), value);
+            });
+        }
+    }
+
+    fn reset(self, token: &str) {
+        self.draft.update(|d| {
+            d.tokens.remove(token);
+        });
+    }
+
+    fn own(self, token: &str) -> bool {
+        self.draft.with(|d| d.tokens.contains_key(token))
+    }
+
+    fn dirty(self) -> bool {
+        self.saved.with(|s| s.as_ref() != Some(&self.draft.get()))
+    }
+
+    fn flash(self, text: String) {
+        self.message.set(text.clone());
+        let message = self.message;
+        set_timeout(Duration::from_millis(2500), move || {
+            if message.get_untracked() == text {
+                message.set(String::new());
+            }
+        });
+    }
+
+    fn matches(self, token: &str, label: &str, group: &str) -> bool {
+        let q = self.filter.get().trim().to_lowercase();
+        q.is_empty() || token.contains(&q) || label.to_lowercase().contains(&q) || group.to_lowercase().contains(&q)
+    }
+
+    fn save(self, as_new: bool) {
+        let mut d = self.draft.get_untracked();
+        if as_new {
+            d.id = None;
+        }
+        match theme::save(&d) {
+            Ok(id) => {
+                d.id = Some(id.clone());
+                d.user = true;
+                self.draft.set(d.clone());
+                self.saved.set(Some(d));
+                self.themes.set(theme::summaries());
+                self.flash(format!("Saved as {id}"));
+            }
+            Err(e) => self.flash(e),
+        }
+    }
+}
+
+/// The editor for theme `id` (a theme of yours), or a new theme based on `base`.
+pub fn editor(id: Option<String>, base: String, on_close: impl Fn() + Copy + 'static) -> View {
+    let themes = theme::summaries();
+    let loaded = id.as_deref().and_then(theme::draft_of);
+    let fresh = || {
+        let b = themes.iter().find(|t| t.id == base).or(themes.first());
+        Draft {
+            id: None,
+            label: format!("My {}", b.map(|b| b.label.as_str()).unwrap_or("theme")),
+            description: String::new(),
+            glass: b.is_none_or(|b| b.glass),
+            extends: Some(b.map(|b| b.id.clone()).unwrap_or_else(|| "daylight".into())),
+            tokens: Tokens::new(),
+            user: false,
+        }
+    };
+    let draft = loaded.clone().unwrap_or_else(fresh);
+    let ed = Ed::new(draft, loaded, themes);
+    follow_preview(ed);
+
+    view()
+        .flex_row()
+        .px(px(30.0))
+        .gap(px(24.0))
+        .items_start()
+        .child(aside(ed, on_close))
+        .child(sections(ed))
+}
+
+/// Show the draft across the shell (coalesced while dragging), until the editor goes.
+fn follow_preview(ed: Ed) {
+    let shown_id = theme().id;
+    let next: Rc<RefCell<Option<crate::theme::Theme>>> = Rc::default();
+    let pending = Rc::new(Cell::new(false));
+    let alive = Rc::new(Cell::new(true));
+    {
+        let (next, pending, alive) = (next.clone(), pending.clone(), alive.clone());
+        effect(move || {
+            let tokens = ed.effective();
+            let (label, glass) = ed.draft.with(|d| (d.label.clone(), d.glass));
+            *next.borrow_mut() = Some(theme::from_draft(&shown_id, &label, glass, &tokens));
+            if !pending.replace(true) {
+                let (next, pending, alive) = (next.clone(), pending.clone(), alive.clone());
+                set_timeout(Duration::from_millis(60), move || {
+                    pending.set(false);
+                    if let Some(t) = next.borrow_mut().take().filter(|_| alive.get()) {
+                        set_theme(t);
+                    }
+                });
+            }
+        });
+    }
+    cleanup(move || {
+        alive.set(false);
+        set_theme(theme::load(&crate::config::current(&crate::hub::AppHandle).theme));
+    });
+}
+
+// ---------- the left column ----------
+
+fn label_field(title: &'static str, child: impl IntoElement) -> View {
+    view().gap(px(6.0)).child(ui(title, 13.0).opacity(0.6)).child(child)
+}
+
+fn line_input(value: impl Fn() -> String + 'static, placeholder: &'static str, on_change: impl Fn(String) + 'static) -> View {
+    view().h(px(34.0)).rounded(px(9.0)).bg(tok(|t| t.panel_row)).child(
+        input()
+            .absolute()
+            .inset_0()
+            .px(px(10.0))
+            .value(value)
+            .placeholder(placeholder)
+            .placeholder_color(move || Hsla::from(fade(theme().text, 0.4)))
+            .caret_color(move || Hsla::from(theme().accent))
+            .font_family(move || SharedString::from(theme().font))
+            .text_size(px(14.0))
+            .text_color(tok(|t| t.text))
+            .on_change(move |s: &str| on_change(s.to_string())),
+    )
+}
+
+fn aside(ed: Ed, on_close: impl Fn() + Copy + 'static) -> View {
+    let preview_theme = move || {
+        let d = ed.draft.get();
+        theme::from_draft("preview", &d.label, d.glass, &ed.effective())
+    };
+    // The base: every other theme as a pill.
+    let bases = move || ed.themes.get().into_iter().filter(|t| Some(&t.id) != ed.draft.with(|d| d.id.clone()).as_ref()).collect::<Vec<_>>();
+    let set_count = move || ed.draft.with(|d| d.tokens.len());
+    let base_label = move || {
+        let extends = ed.draft.with(|d| d.extends.clone());
+        ed.themes.get().into_iter().find(|t| Some(&t.id) == extends.as_ref()).map(|t| t.label).unwrap_or_else(|| "Daylight".into())
+    };
+    let has_id = move || ed.draft.with(|d| d.id.is_some());
+    let own_theme = move || ed.draft.with(|d| d.id.is_some() && d.user);
+    view()
+        .w(px(270.0))
+        .flex_shrink(0.0)
+        .gap(px(12.0))
+        .child(each(
+            move || vec![preview_theme()],
+            |t: &crate::theme::Theme| format!("{t:?}"),
+            |t, _| super::pages::preview(t.get_untracked(), false),
+        ))
+        .child(label_field("Name", line_input(move || ed.draft.with(|d| d.label.clone()), "", move |s| ed.draft.update(|d| d.label = s))))
+        .child(label_field("Description", line_input(move || ed.draft.with(|d| d.description.clone()), "One line for the picker", move |s| ed.draft.update(|d| d.description = s))))
+        .child(label_field(
+            "Based on",
+            view().flex_row().flex_wrap().gap(px(4.0)).child(each(
+                bases,
+                |t: &Summary| t.id.clone(),
+                move |t, _| {
+                    let t = t.get_untracked();
+                    let id = t.id.clone();
+                    let id2 = t.id.clone();
+                    let on = std::rc::Rc::new(move || ed.draft.with(|d| d.extends.as_deref() == Some(id2.as_str())));
+                    let on2 = on.clone();
+                    view()
+                        .h(px(28.0))
+                        .px(px(10.0))
+                        .justify_center()
+                        .rounded(px(8.0))
+                        .bg(move || if on() { fade(theme().panel_text, 0.12) } else { theme().panel_row })
+                        .hover(|s| s.bg(tok(|t| t.panel_row_hover)))
+                        .on_press(move || ed.draft.update(|d| d.extends = Some(id.clone())))
+                        .child(ui(t.label, 13.0).opacity(move || if on2() { 1.0f32 } else { 0.7 }))
+                },
+            )),
+        ))
+        .child(label_field(
+            "Style",
+            choice(vec![("glass".into(), "Glass".into()), ("solid".into(), "Solid".into())], move || if ed.draft.with(|d| d.glass) { "glass".into() } else { "solid".into() }, move |v| ed.draft.update(|d| d.glass = v == "glass")),
+        ))
+        .child(
+            ui(
+                move || {
+                    let n = set_count();
+                    SharedString::from(format!(
+                        "{} set by this theme; the rest come from {}. Changes show everywhere right away; leave without saving to undo them.",
+                        if n == 1 { "1 token".to_string() } else { format!("{n} tokens") },
+                        base_label()
+                    ))
+                },
+                12.0,
+            )
+            .line_height(px(17.0))
+            .opacity(0.55),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(6.0))
+                .child(
+                    pill(move || SharedString::from(if has_id() { "Save" } else { "Save theme" }), true, move || {
+                        if ed.dirty() || !has_id() {
+                            ed.save(false)
+                        }
+                    })
+                    .opacity(move || if ed.dirty() || !has_id() { 1.0f32 } else { 0.4 }),
+                )
+                .child(pill("Save as new", false, move || ed.save(true)).hide_if(move || !has_id()))
+                .child(pill("Copy JSON", false, move || match theme::copy(&ed.draft.get_untracked()) {
+                    Ok(()) => ed.flash("Copied as JSON".into()),
+                    Err(e) => ed.flash(e),
+                }))
+                .child(pill("Paste JSON", false, move || match theme::paste() {
+                    Ok(pasted) => {
+                        // Pasting into a theme of yours replaces its contents (it keeps its
+                        // id, so Save overwrites it); anything else becomes a new theme.
+                        let current = ed.draft.get_untracked();
+                        let own = current.id.is_some() && current.user;
+                        let id = if own { current.id.clone() } else { None };
+                        let extends = pasted.extends.clone().filter(|b| Some(b) != id.as_ref()).or(current.extends.clone());
+                        ed.draft.set(Draft { id, user: own, extends, ..pasted });
+                        ed.saved.set(None);
+                        ed.flash(if own { "Pasted; save to replace this theme".into() } else { "Pasted; save to keep it".into() });
+                    }
+                    Err(e) => ed.flash(e),
+                }))
+                .child(pill("Themes folder", false, || {
+                    if let Err(e) = theme::open_folder() {
+                        log::warn!("themes folder: {e}");
+                    }
+                }))
+                .child(
+                    pill(move || SharedString::from(if ed.confirm_delete.get() { "Click again to delete" } else { "Delete" }), false, move || {
+                        if !ed.confirm_delete.get_untracked() {
+                            ed.confirm_delete.set(true);
+                            set_timeout(Duration::from_secs(3), move || ed.confirm_delete.set(false));
+                            return;
+                        }
+                        let Some(id) = ed.draft.with_untracked(|d| d.id.clone()) else { return };
+                        match theme::delete(&id) {
+                            Ok(()) => on_close(),
+                            Err(e) => ed.flash(e),
+                        }
+                    })
+                    .hide_if(move || !own_theme()),
+                ),
+        )
+        .child(
+            ui(
+                move || {
+                    let m = ed.message.get();
+                    SharedString::from(if m.is_empty() && ed.dirty() { "Unsaved changes".to_string() } else { m })
+                },
+                12.0,
+            )
+            .min_h(px(17.0))
+            .opacity(0.7),
+        )
+}
+
+// ---------- the sections ----------
+
+fn sections(ed: Ed) -> View {
+    let semantic = derive::semantic_tokens();
+    let derived = derive::derived_tokens();
+    let mut col = view().flex_1().min_w(px(0.0)).gap(px(8.0)).child(line_input(move || ed.filter.get(), "Find a token", move |s| ed.filter.set(s)).mb(px(4.0)));
+    for group in derive::SEMANTIC {
+        let name = group.name;
+        let metas: Vec<Meta> = group.tokens.to_vec();
+        let visible = {
+            let metas = metas.clone();
+            move || metas.iter().any(|m| ed.matches(m.token, m.label, name))
+        };
+        let own = {
+            let metas = metas.clone();
+            move || metas.iter().filter(|m| ed.own(m.token)).count()
+        };
+        let count = metas.len();
+        let expanded = move || !ed.filter.get().trim().is_empty() || ed.open.get() == name;
+        let note = group.note;
+        let content = view()
+            .child(when(expanded, move || {
+                let mut rows = view().child(ui(note, 12.0).line_height(px(17.0)).opacity(0.55).mb(px(6.0)));
+                for m in metas.clone() {
+                    rows = rows.child(token_row(ed, m.token, m.label.to_string(), Some(m.kind), name));
+                }
+                rows
+            }))
+            .into_element();
+        col = col.child(
+            accordion(
+                nav_row(name, move || SharedString::from(match own() {
+                    0 => count.to_string(),
+                    n => format!("{n} set"),
+                }), false, expanded, move || ed.open.update(|o| *o = if *o == name { "" } else { name })),
+                expanded,
+                Some(content),
+            )
+            .hide_if({
+                let visible = visible.clone();
+                move || !visible()
+            }),
+        );
+    }
+
+    // Advanced: every per-element token, then any older token no rule knows.
+    let mut groups: Vec<(&'static str, Vec<String>)> = derive::DERIVED.iter().map(|(name, rules)| (*name, rules.iter().map(|(k, _)| k.to_string()).collect())).collect();
+    let other: Vec<String> = ed.effective().keys().filter(|k| !semantic.contains(k.as_str()) && !derived.contains(k.as_str())).cloned().collect();
+    if !other.is_empty() {
+        groups.push(("Other", other));
+    }
+    let all: Vec<(&'static str, String)> = groups.iter().flat_map(|(g, ts)| ts.iter().map(move |t| (*g, t.clone()))).collect();
+    let overrides = {
+        let all = all.clone();
+        move || all.iter().filter(|(_, t)| ed.own(t)).count()
+    };
+    let any_visible = {
+        let all = all.clone();
+        move || all.iter().any(|(g, t)| ed.matches(t, &derive::token_label(t, g), g))
+    };
+    let expanded = move || !ed.filter.get().trim().is_empty() || ed.advanced.get();
+    let content = view()
+        .child(when(expanded, move || {
+            let mut body = view().child(
+                ui("Every element's own colours. They follow the sections above unless you set one here; reset goes back to following them.", 12.0)
+                    .line_height(px(17.0))
+                    .opacity(0.55)
+                    .mb(px(6.0)),
+            );
+            for (group, tokens) in groups.clone() {
+                let shown = {
+                    let tokens = tokens.clone();
+                    move || tokens.iter().any(|t| ed.matches(t, &derive::token_label(t, group), group))
+                };
+                let set = {
+                    let tokens = tokens.clone();
+                    move || tokens.iter().filter(|t| ed.own(t)).count()
+                };
+                body = body.child(
+                    view()
+                        .flex_row()
+                        .justify_between()
+                        .mt(px(14.0))
+                        .mb(px(2.0))
+                        .pb(px(6.0))
+                        .border_b(px(1.0))
+                        .border_color(tok(|t| fade(t.panel_text, 0.1)))
+                        .hide_if({
+                            let shown = shown.clone();
+                            move || !shown()
+                        })
+                        .child(ui(group.to_uppercase(), 12.0).font_weight(FontWeight::SEMIBOLD).opacity(0.6))
+                        .child(ui(move || SharedString::from(match set() {
+                            0 => String::new(),
+                            n => format!("{n} set"),
+                        }), 12.0).opacity(0.6)),
+                );
+                for token in tokens {
+                    let label = derive::token_label(&token, group);
+                    body = body.child(token_row(ed, Box::leak(token.into_boxed_str()), label, None, group));
+                }
+            }
+            body
+        }))
+        .into_element();
+    col.child(
+        accordion(
+            nav_row("Advanced", move || SharedString::from(match overrides() {
+                0 => "Per element".to_string(),
+                n => format!("{n} overridden"),
+            }), false, expanded, move || ed.advanced.update(|a| *a = !*a)),
+            expanded,
+            Some(content),
+        )
+        .hide_if(move || !any_visible()),
+    )
+}
+
+// ---------- one token ----------
+
+/// A text field edited freely, applied on Enter or when it loses the focus.
+fn value_field(value: impl Fn() -> String + 'static, width: f32, on_commit: impl Fn(String) + 'static) -> View {
+    let editing = signal(false);
+    let text = signal(String::new());
+    let value = Rc::new(value);
+    let on_commit = Rc::new(on_commit);
+    let commit = {
+        let (value, on_commit) = (value.clone(), on_commit.clone());
+        Rc::new(move || {
+            if !editing.get_untracked() {
+                return;
+            }
+            editing.set(false);
+            let t = text.get_untracked().trim().to_string();
+            if !t.is_empty() && t != value() {
+                on_commit(t);
+            }
+        })
+    };
+    let shown = {
+        let value = value.clone();
+        move || if editing.get() { text.get() } else { value() }
+    };
+    let submit = commit.clone();
+    view().w(px(width)).h(px(28.0)).flex_shrink(0.0).rounded(move || px(theme().panel_radius * 0.875)).bg(tok(|t| t.panel_row)).child(
+        input()
+            .absolute()
+            .inset_0()
+            .px(px(8.0))
+            .value(shown)
+            .caret_color(move || Hsla::from(theme().accent))
+            .font_family(MONO)
+            .text_size(px(12.0))
+            .text_color(tok(|t| t.text))
+            .on_focus(move || {
+                text.set(value());
+                editing.set(true);
+            })
+            .on_change(move |s: &str| text.set(s.to_string()))
+            .on_submit(move |_: &str| submit())
+            .on_blur(move || commit()),
+    )
+}
+
+/// A small slider (0–1) for a number token: drag or click along it.
+fn mini_slider(width: f32, frac: impl Fn() -> f32 + Copy + 'static, on_input: impl Fn(f32) + 'static) -> View {
+    let start = signal((0.0f32, 0.0f32));
+    let at = move |x: f32| (x / width).clamp(0.0, 1.0);
+    view()
+        .w(px(width))
+        .h(px(24.0))
+        .flex_shrink(0.0)
+        .on_touch(move |e: &TouchEvent| {
+            let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };
+            match e.phase {
+                TouchPhase::Start => {
+                    start.set((p.location.x.0, p.page.x.0));
+                    on_input(at(p.location.x.0));
+                }
+                TouchPhase::Move => {
+                    let (x0, page0) = start.get_untracked();
+                    on_input(at(x0 + p.page.x.0 - page0));
+                }
+                _ => {}
+            }
+        })
+        .child(view().absolute().left(px(0.0)).right(px(0.0)).top(px(10.0)).h(px(4.0)).rounded(px(2.0)).bg(tok(|t| fade(t.panel_text, 0.15))).pointer_events(PointerEvents::None))
+        .child(view().absolute().left(px(0.0)).top(px(10.0)).h(px(4.0)).w(move || px(frac() * width)).rounded(px(2.0)).bg(tok(|t| t.accent)).pointer_events(PointerEvents::None))
+        .child(
+            view()
+                .absolute()
+                .top(px(5.0))
+                .left(move || px(frac() * width - 7.0))
+                .w(px(14.0))
+                .h(px(14.0))
+                .rounded(px(7.0))
+                .bg(tok(|t| t.accent))
+                .border_2()
+                .border_color(tok(|t| t.panel_fill))
+                .pointer_events(PointerEvents::None),
+        )
+}
+
+fn rgba_of(v: &str) -> Rgba {
+    crate::theme::parse_color(v).unwrap_or(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 })
+}
+
+/// The swatch's picker: Pond-free, NSH's colour area with hue and opacity sliders.
+fn picker(ed: Ed, token: &'static str) -> View {
+    let value = move || ed.full_memo.with(|t| derive::text(t.get(token)));
+    view().pt(px(4.0)).pb(px(10.0)).pl(px(14.0)).child(
+        color_picker()
+            .value(move || Some(Hsla::from(rgba_of(&value()))))
+            .on_change(move |e: &ColorPickerEvent| {
+                if let ColorPickerEvent::Change(c, _) = e {
+                    let c = Rgba::from(*c);
+                    let v = derive::format(derive::C { r: c.r as f64 * 255.0, g: c.g as f64 * 255.0, b: c.b as f64 * 255.0, a: c.a as f64 });
+                    ed.set(token, Value::String(v));
+                }
+            })
+            .child(
+                view()
+                    .gap(px(10.0))
+                    .child(color_area().w(px(300.0)).h(px(130.0)).thumb_style(|s| s.size(px(14.0)).rounded(px(7.0)).border_2().border_color(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 })))
+                    .child(
+                        color_slider()
+                            .color_space(ColorSpace::Hsb)
+                            .channel(ColorChannel::Hue)
+                            .w(px(300.0))
+                            .h(px(18.0))
+                            .justify_center()
+                            .track_style(|s| s.h(px(10.0)).rounded(px(5.0)))
+                            .thumb_style(|s| s.size(px(14.0)).rounded(px(7.0)).border_2().border_color(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 })),
+                    )
+                    .child(
+                        color_slider()
+                            .channel(ColorChannel::Alpha)
+                            .w(px(300.0))
+                            .h(px(18.0))
+                            .justify_center()
+                            .track_style(|s| s.h(px(10.0)).rounded(px(5.0)))
+                            .thumb_style(|s| s.size(px(14.0)).rounded(px(7.0)).border_2().border_color(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 })),
+                    ),
+            ),
+    )
+}
+
+/// One token: its label (a dot when this theme sets it), a control for its kind, the
+/// value as text, and reset.
+fn token_row(ed: Ed, token: &'static str, label: String, kind: Option<Kind>, group: &'static str) -> View {
+    let value = move || ed.full_memo.with(|t| t.get(token).cloned());
+    let kind = kind.unwrap_or_else(|| derive::kind_of(ed.inherited(token).or_else(value).as_ref()));
+    let shown_text = move || derive::text(value().as_ref());
+    let label2 = label.clone();
+    let mut row = view()
+        .h(px(36.0))
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(tok(|t| t.accent)).hide_if(move || !ed.own(token)))
+                .child(ui(label.clone(), 13.0).number_of_lines(1).opacity(0.85)),
+        );
+    let unit = token.ends_with("-radius") || token.ends_with("-blur");
+    match kind {
+        Kind::Color => {
+            let solid = move || {
+                let c = rgba_of(&shown_text());
+                Rgba { a: 1.0, ..c }
+            };
+            row = row.child(
+                view()
+                    .w(px(26.0))
+                    .h(px(26.0))
+                    .flex_shrink(0.0)
+                    .flex_row()
+                    .overflow_hidden()
+                    .rounded(move || px(7.0 * theme().control_roundness))
+                    .border_1()
+                    .border_color(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.25 })
+                    .bg(Rgba { r: 0.45, g: 0.45, b: 0.45, a: 1.0 })
+                    .on_press(move || ed.picking.update(|p| *p = if p.as_deref() == Some(token) { None } else { Some(token.to_string()) }))
+                    // Left half the colour itself, right half at its opacity.
+                    .child(view().w(px(13.0)).h_full().bg(solid))
+                    .child(view().w(px(13.0)).h_full().bg(move || rgba_of(&shown_text()))),
+            );
+        }
+        Kind::Choice(options) => {
+            row = row.child(choice(
+                options.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect(),
+                move || shown_text(),
+                move |v| ed.set(token, Value::String(v)),
+            ));
+        }
+        Kind::Font => {
+            row = row.child(
+                text("Aa 12:00")
+                    .w(px(76.0))
+                    .number_of_lines(1)
+                    .font_family(move || SharedString::from(crate::theme::first_family_of(&shown_text())))
+                    .text_size(px(17.0))
+                    .text_color(tok(|t| t.text))
+                    .opacity(0.9),
+            );
+        }
+        Kind::Number { min, max, step } => {
+            let num = move || value().and_then(|v| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok())).unwrap_or(min);
+            row = row.child(mini_slider(
+                104.0,
+                move || (((num() - min) / (max - min)).clamp(0.0, 1.0)) as f32,
+                move |f| {
+                    let raw = min + f as f64 * (max - min);
+                    let v = ((raw / step).round() * step).clamp(min, max);
+                    // Steps like 0.05 leave float noise; keep 4 decimals.
+                    let v = (v * 10000.0).round() / 10000.0;
+                    let n = if v.fract() == 0.0 { Value::from(v as i64) } else { Value::from(v) };
+                    ed.set(token, n);
+                },
+            ));
+        }
+        Kind::Gradient => {}
+    }
+    if !matches!(kind, Kind::Choice(_)) {
+        let width = match kind {
+            Kind::Gradient => 276.0,
+            Kind::Font => 200.0,
+            _ => 170.0,
+        };
+        let field = value_field(shown_text, width, move |t| match kind {
+            Kind::Number { min, max, .. } => {
+                if let Ok(n) = t.parse::<f64>() {
+                    let n = n.clamp(min, max);
+                    ed.set(token, if n.fract() == 0.0 { Value::from(n as i64) } else { Value::from(n) });
+                }
+            }
+            Kind::Color if derive::parse(&t).is_none() => {}
+            _ => ed.set(token, Value::String(t)),
+        });
+        let field = if unit {
+            field.child(ui("px", 12.0).font_family(MONO).absolute().right(px(8.0)).top(px(7.0)).opacity(0.45).pointer_events(PointerEvents::None))
+        } else {
+            field
+        };
+        row = row.child(field);
+    }
+    let row = row.child(
+        view()
+            .w(px(24.0))
+            .h(px(24.0))
+            .flex_shrink(0.0)
+            .rounded(px(6.0))
+            .items_center()
+            .justify_center()
+            .hover(|s| s.bg(tok(|t| t.panel_row_hover)))
+            .opacity(move || if ed.own(token) { 0.7f32 } else { 0.15 })
+            .on_press(move || {
+                if ed.own(token) {
+                    ed.reset(token)
+                }
+            })
+            .child(ui("↺", 14.0)),
+    );
+    let _ = label2;
+    view()
+        .hide_if(move || !ed.matches(token, &label, group))
+        .child(row)
+        .child(when(move || matches!(kind, Kind::Color) && ed.picking.get().as_deref() == Some(token), move || picker(ed, token)))
+}

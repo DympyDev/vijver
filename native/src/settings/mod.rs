@@ -5,9 +5,11 @@
 //! centred modal. Escape goes back a page, then closes; clicking the dim closes.
 //!
 //! Pages: Appearance (the theme grid, brightness, the Sidebar page), System and
-//! Information. The theme editor isn't ported yet.
+//! Information, and the theme editor (from the theme grid).
 
 mod controls;
+mod derive;
+mod editor;
 mod pages;
 mod sidebar;
 pub mod widgets;
@@ -47,6 +49,8 @@ thread_local! {
     static OPEN: Cell<Option<Signal<Option<Open>>>> = const { Cell::new(None) };
     static PAGE: Cell<Option<Signal<Vec<&'static str>>>> = const { Cell::new(None) };
     static REVISION: Cell<u32> = const { Cell::new(0) };
+    /// The theme editor's target: a theme of yours to edit, or None for a new one, and its base.
+    static EDITING: std::cell::RefCell<(Option<String>, String)> = std::cell::RefCell::new((None, "daylight".into()));
 }
 
 fn state() -> Signal<Option<Open>> {
@@ -85,6 +89,7 @@ pub fn page_name(name: &str) -> Option<&'static str> {
         "sidebar" => "sidebar",
         "system" => "system",
         "information" => "information",
+        "theme-editor" => "theme-editor",
         _ => return None,
     })
 }
@@ -97,6 +102,10 @@ pub fn open(cx: SidebarCx, page: &'static str) {
         r.set(r.get() + 1);
         r.get()
     });
+    if page == "theme-editor" {
+        // From IPC: a new theme based on the current one.
+        EDITING.with(|e| *e.borrow_mut() = (None, theme().id));
+    }
     pages().set(if page.is_empty() { Vec::new() } else { vec![page] });
     state().set(Some(Open { cx, previous, revision }));
 }
@@ -118,6 +127,12 @@ pub fn toggle(cx: SidebarCx) {
         Some(o) if o.cx.display == cx.display => close(true),
         _ => open(cx, ""),
     }
+}
+
+/// Open the theme editor on `id` (a theme of yours) or a new theme based on `base`.
+fn edit_theme(id: Option<String>, base: String) {
+    EDITING.with(|e| *e.borrow_mut() = (id, base));
+    open_page("theme-editor");
 }
 
 fn open_page(page: &'static str) {
@@ -467,10 +482,15 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         "system" => "System",
         "information" => "Information",
         "sidebar" => "Sidebar",
+        "theme-editor" => "Theme editor",
         other => other,
     };
     let content: AnyElement = match page {
-        "appearance" => pages::appearance(open_page, navigate).into_element(),
+        "appearance" => pages::appearance(open_page, navigate, edit_theme).into_element(),
+        "theme-editor" => {
+            let (id, base) = EDITING.with(|e| e.borrow().clone());
+            editor::editor(id, base, back).into_element()
+        }
         "system" => pages::system(navigate).into_element(),
         "information" => pages::information().into_element(),
         "sidebar" => sidebar::sidebar_page().into_element(),
@@ -478,7 +498,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
     };
     let _ = cx;
     view()
-        .w(px(580.0))
+        .w(px(if page == "theme-editor" { 900.0 } else { 580.0 }))
         .max_h(px((height - 70.0).max(200.0)))
         .rounded(move || px(theme().panel_radius * 4.0))
         .border_1()

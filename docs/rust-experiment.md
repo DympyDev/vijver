@@ -26,7 +26,7 @@ core. It was chosen over Slint, GPUI and iced because it covers both halves of t
 | Theme | Same theme files and `config.toml` `theme`; semantic tokens become one typed `Theme` signal; live switching; bundled fonts (Onest, Advent Pro, Instrument Serif) |
 | Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, Notifications (count, senders, inline preview), Shortcuts (pinned apps), Installs, Claude Code, bottom controls (mute, collapse); the rest show "not ported" |
 | Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom; the Wi-Fi panel (on/off toggle, networks, join with a password, connecting status, details with Disconnect / Forget), opened from Wi-Fi in the bottom controls, whose icon shows the connection state; the Bluetooth panel (paired devices, nearby and pairing, details, PIN confirmation), opened from Settings' Bluetooth card or IPC; the notification center (the Action Center's notifications, header with Clear all, cards), from the notifications card, centred on it |
-| Settings | Pond's overlay: category cards, session buttons, power modes, updates badge; Appearance (themes, brightness), Sidebar (widgets, order, widget settings), System and Information pages; the theme editor isn't ported |
+| Settings | Pond's overlay: category cards, session buttons, power modes, updates badge; Appearance (themes, brightness), Sidebar (widgets, order, widget settings), System and Information pages; the theme editor (live preview, every semantic and per-element token, NSH's colour picker, save / copy / paste / delete) |
 | IPC | `vijver-rs ipc sidebar\|panel\|settings\|launcher\|volume\|media\|theme\|installs\|updates\|feedback\|app …` (the Tauri app's syntax) through NSH's single instance |
 | Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios, bluetooth, notifications, apps, clipboard, installs, claude, claude_hooks, procs, brightness, keyboard: **copied from `src-tauri` with only their imports changed** (Bluetooth's async commands became plain functions) |
 | Widgets | `examples/native-widgets/counter`: TSX compiled in-process and run sandboxed inside its card, themed, using Vijver's own Rust components |
@@ -242,8 +242,7 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 
 ## Not done
 
-- The
-  theme editor; notifications, installs, shortcuts, Claude, Docker, stopwatch and weather cards; minimap drag-and-drop.
+- Docker, stopwatch and weather cards; minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.
 - **A second screen at 150 % above the primary one draws an empty sidebar**: NSH reports that window at scale 1
@@ -296,7 +295,17 @@ system at the bottom).
   (NSH has WebView2 views, which could host the existing HTML widgets as they are)
 
 **Also in the Tauri app**
-- [ ] Theme editor (Settings, part 2: Appearance has the theme grid but no edit / new / import); `config reload` IPC
+- [x] Theme editor (`settings/editor.rs` and `settings/derive.rs`, 1,211 lines against 1,112 for `ThemeEditor`,
+  `TokenRow` and `derive.ts`; the library side is in `theme.rs`): New theme / Customize /
+  Edit from the theme grid or `ipc settings open theme-editor`; name, description, base, glass or solid; every
+  semantic token by section and every per-element token under Advanced (derived unless set), with a filter;
+  colours through NSH's colour picker (area, hue, opacity) under the swatch, numbers on a slider, fonts with a
+  sample, gradients as text; reset to inherited; Save, Save as new, Copy / Paste JSON, Themes folder, Delete.
+  Changes show across the shell live (coalesced to 60 ms) and leaving restores the saved theme. Checked: it
+  opens with the right base values, the picker, a live change (panel text) and its reset on leaving, the
+  filter reaching Advanced; `derive` has tests against derive.ts's output. Not clicked: Save / Delete / Paste
+  (they write theme files or config.toml). Missing: the Tauri version's installed-font suggestions
+- [ ] `config reload` IPC
 - [ ] Docker, Stopwatch (and its IPC) and Weather cards; screenshot preview; brightness
 - [ ] Glass cards over the blurred wallpaper (`card-backdrop: wallpaper`)
 - [ ] Minimap drag-and-drop between workspaces
