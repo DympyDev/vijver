@@ -25,8 +25,9 @@ core. It was chosen over Slint, GPUI and iced because it covers both halves of t
 | Sidebar | One transparent, click-through, topmost AppBar per display (both screens), DPI-correct, card stacks from `config.toml` (`cards`, `bottom`, `hide_collapsed`), collapse with Pond's two-stage motion |
 | Theme | Same theme files and `config.toml` `theme`; semantic tokens become one typed `Theme` signal; live switching; bundled fonts (Onest, Advent Pro, Instrument Serif) |
 | Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, bottom controls (mute, collapse); the rest show "not ported" |
-| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom; the Wi-Fi panel (on/off toggle, networks, join with a password, connecting status, details with Disconnect / Forget), opened from Wi-Fi in the bottom controls, whose icon shows the connection state |
-| Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios: **copied from `src-tauri` with only their imports changed** |
+| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom; the Wi-Fi panel (on/off toggle, networks, join with a password, connecting status, details with Disconnect / Forget), opened from Wi-Fi in the bottom controls, whose icon shows the connection state; the Bluetooth panel (paired devices, nearby and pairing, details, PIN confirmation), opened through IPC as Settings isn't ported |
+| IPC | `vijver-rs ipc sidebar\|panel\|volume\|media\|app …` (the Tauri app's syntax) through NSH's single instance |
+| Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios, bluetooth: **copied from `src-tauri` with only their imports changed** (Bluetooth's async commands became plain functions) |
 | Widgets | `examples/native-widgets/counter`: TSX compiled in-process and run sandboxed inside its card, themed, using Vijver's own Rust components |
 
 About 4,100 lines of Rust in `native/src`, of which ~1,700 are the copied services.
@@ -152,6 +153,25 @@ pages, the toggle, connecting, disconnecting and forgetting (all need clicks and
 A popup opened by the test switch while the user is typing in another app can't take the focus (Windows' foreground
 rules), so it doesn't close on blur then; a real click on the sidebar gives it the focus.
 
+The Bluetooth panel (`popups/bluetooth.rs`, 429 lines against 366 for `BluetoothPanel.svelte`) has the paired
+devices (device-type icons, connected check, details on hover), Nearby (discovery only while that page shows, pairing
+with Pond's two-frame connecting animation), details (Windows settings, Remove device) and the PIN confirmation. Its
+service ported with one real change: `bt_set_enabled`, `bt_pair` and `bt_unpair` were async Tauri commands around
+`spawn_blocking`; natively they are plain blocking functions the panel runs on a thread.
+
+In Vijver the Bluetooth panel opens from Settings (not ported) or IPC, so this also brought **IPC** (`ipc.rs`):
+`vijver-rs ipc sidebar|panel|volume|media|app …` in the Tauri app's syntax, on NSH's single instance
+(`AppOptions::single_instance`: a second launch hands its command line over and exits). Two things to know: NSH
+hands the arguments over *without* the program's path, and a launch that only forwards must not start the services
+(`lwm subscribe` would outlive it), so `main` checks NSH's instance mutex first. It also found a placement bug: the
+sidebar's origin was following the window *and* the popup added the strip's offset again, which the test switch hid
+by opening before NSH reported the AppBar's move.
+
+Checked: `ipc` with nothing running (refused, exit 1); `ipc panel bluetooth` (opens beside the strip on the bottom
+margin, again closes it); `ipc sidebar collapse` / `expand`; an unknown command (logged); `ipc app quit` (exits, its
+`lwm` with it); the paired-devices page on real data. Not checked: Nearby, pairing, the PIN page, details and the
+toggle (they need clicks and change the real devices).
+
 ### 5. Performance
 
 Release builds side by side on the same machine (two screens, North theme, 16 cores), measured over the same 60 s
@@ -175,11 +195,11 @@ install time).
 
 ## Not done
 
-- Bluetooth and the notification center popups, launcher, toasts, OSDs, settings and the
+- The notification center popup, launcher, toasts, OSDs, settings and the
   theme editor; notifications, installs, shortcuts, Claude, Docker, stopwatch and weather cards; minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.
-- IPC (`vijver ipc …`), single instance, autostart, the elevated update worker, Claude hooks.
+- IPC beyond sidebar, panel, volume, media and quit; autostart, the elevated update worker, Claude hooks.
 
 ## Recommendation
 

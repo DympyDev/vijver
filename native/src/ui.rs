@@ -150,7 +150,7 @@ pub fn icon(name: &str, size: f32, color: impl IntoReactive<AdaptiveColor>) -> n
 /// next to it and no `fs` grant.
 pub fn icon_path(name: &str) -> String {
     use base64::Engine;
-    const ICONS: [(&str, &str); 33] = [
+    const ICONS: [(&str, &str); 47] = [
         ("balanced", include_str!("../assets/icons/balanced.svg")),
         ("balanced-active", include_str!("../assets/icons/balanced-active.svg")),
         ("battery-plus", include_str!("../assets/icons/battery-plus.svg")),
@@ -166,6 +166,20 @@ pub fn icon_path(name: &str) -> String {
         ("no-internet", include_str!("../assets/icons/no-internet.svg")),
         ("wifi", include_str!("../assets/icons/wifi.svg")),
         ("bell", include_str!("../assets/icons/bell.svg")),
+        ("bt-bluetooth", include_str!("../assets/icons/bt-bluetooth.svg")),
+        ("bt-search", include_str!("../assets/icons/bt-search.svg")),
+        ("bt-info", include_str!("../assets/icons/bt-info.svg")),
+        ("bt-check", include_str!("../assets/icons/bt-check.svg")),
+        ("bt-failed", include_str!("../assets/icons/bt-failed.svg")),
+        ("bt-connecting-1", include_str!("../assets/icons/bt-connecting-1.svg")),
+        ("bt-connecting-2", include_str!("../assets/icons/bt-connecting-2.svg")),
+        ("bt-searching-1", include_str!("../assets/icons/bt-searching-1.svg")),
+        ("bt-searching-2", include_str!("../assets/icons/bt-searching-2.svg")),
+        ("bt-headphone", include_str!("../assets/icons/bt-headphone.svg")),
+        ("bt-speaker", include_str!("../assets/icons/bt-speaker.svg")),
+        ("bt-keyboard", include_str!("../assets/icons/bt-keyboard.svg")),
+        ("bt-mouse", include_str!("../assets/icons/bt-mouse.svg")),
+        ("bt-phone", include_str!("../assets/icons/bt-phone.svg")),
         ("check", include_str!("../assets/icons/check.svg")),
         ("chevron-down", include_str!("../assets/icons/chevron-down.svg")),
         ("chevron-up", include_str!("../assets/icons/chevron-up.svg")),

@@ -1,0 +1,112 @@
+//! External control, as the Tauri app's `ipc.rs` (same syntax, the commands the
+//! native app has so far):
+//!
+//!   vijver-rs ipc sidebar toggle|expand|collapse
+//!   vijver-rs ipc panel calendar|battery|audio|wifi|bluetooth   (toggle, on the focused screen)
+//!   vijver-rs ipc volume increase|decrease|muteOutput|muteInput
+//!   vijver-rs ipc media playPause|next|previous
+//!   vijver-rs ipc app quit
+//!
+//! A second `vijver-rs` hands its command line to the running one through NSH's
+//! single instance (`AppOptions::single_instance`: a named mutex and `WM_COPYDATA`)
+//! and exits; the running one reads it with `next_second_instance`.
+
+use std::cell::RefCell;
+
+use nsh_core::prelude::*;
+
+use crate::cards::SidebarCx;
+use crate::services::{audio, media};
+
+pub const APP_ID: &str = "dev.vijver.native";
+
+/// `Some(args after "ipc")` if this command line is an IPC call.
+pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Option<Vec<String>> {
+    let mut it = argv.into_iter().skip(1);
+    (it.next().as_deref() == Some("ipc")).then(|| it.collect())
+}
+
+/// Whether an instance runs: NSH's single-instance mutex exists.
+pub fn running() -> bool {
+    use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    let name = windows::core::HSTRING::from(format!("Local\\nsh-app-{APP_ID}"));
+    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name).is_ok() }
+}
+
+thread_local! {
+    static SIDEBARS: RefCell<Vec<SidebarCx>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A sidebar is up (attached as an AppBar, its screen known).
+pub fn register(cx: SidebarCx) {
+    SIDEBARS.with(|s| {
+        let mut s = s.borrow_mut();
+        s.retain(|c| c.display != cx.display);
+        s.push(cx);
+    });
+}
+
+/// The sidebar on the screen of the foreground window (Pond: niri's focused output).
+fn focused_sidebar() -> Option<SidebarCx> {
+    let fg = crate::win::foreground();
+    let device = (fg != 0).then(|| crate::win::monitor_device(windows::Win32::Foundation::HWND(fg as *mut _)));
+    SIDEBARS.with(|s| {
+        let s = s.borrow();
+        s.iter().find(|c| device.is_some() && c.monitor.get_untracked() == device).or(s.first()).copied()
+    })
+}
+
+/// Listen for second launches (call once, in the app root).
+pub fn listen() {
+    spawn(async {
+        loop {
+            let launch = next_second_instance().await;
+            // NSH hands over the arguments without the program's path.
+            if launch.args.first().map(String::as_str) == Some("ipc") {
+                let args = launch.args[1..].to_vec();
+                dispatch(&args);
+            }
+        }
+    });
+}
+
+fn blocking(f: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    std::thread::spawn(move || {
+        if let Err(e) = f() {
+            log::warn!("ipc: {e}");
+        }
+    });
+}
+
+fn dispatch(args: &[String]) {
+    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    log::info!("ipc: {}", a.join(" "));
+    match a.as_slice() {
+        ["sidebar", "toggle"] => crate::app::set_collapsed(None),
+        ["sidebar", "expand"] => crate::app::set_collapsed(Some(false)),
+        ["sidebar", "collapse"] => crate::app::set_collapsed(Some(true)),
+        ["panel", name @ ("calendar" | "battery" | "audio" | "wifi" | "bluetooth")] => match focused_sidebar() {
+            Some(cx) => {
+                let name: &'static str = match *name {
+                    "calendar" => "calendar",
+                    "battery" => "battery",
+                    "audio" => "audio",
+                    "wifi" => "wifi",
+                    _ => "bluetooth",
+                };
+                crate::popup::toggle(name, cx);
+            }
+            None => log::warn!("ipc: no sidebar"),
+        },
+        // Pond steps 5% per key press.
+        ["volume", "increase"] => blocking(|| audio::step("output", 0.05)),
+        ["volume", "decrease"] => blocking(|| audio::step("output", -0.05)),
+        ["volume", "muteOutput"] => blocking(|| audio::toggle_mute("output")),
+        ["volume", "muteInput"] => blocking(|| audio::toggle_mute("input")),
+        ["media", "playPause"] => blocking(media::media_play_pause),
+        ["media", "next"] => blocking(media::media_next),
+        ["media", "previous"] => blocking(media::media_previous),
+        ["app", "quit"] => nsh_core::element::desktop::quit(),
+        _ => log::warn!("ipc: unknown command: {}", a.join(" ")),
+    }
+}

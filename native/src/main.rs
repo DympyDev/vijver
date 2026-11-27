@@ -9,6 +9,7 @@ mod appbar;
 mod cards;
 mod config;
 mod hub;
+mod ipc;
 mod paths;
 mod popup;
 mod popups;
@@ -48,23 +49,35 @@ const CAPABILITIES: &str = r#"{
 
 fn main() -> impl std::process::Termination {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // `vijver-rs ipc …` with no instance running: say so instead of starting a shell.
+    // (With one running, NSH forwards the whole command line to it and exits.)
+    if ipc::parse(std::env::args()).is_some() && !ipc::running() {
+        eprintln!("vijver-rs is not running");
+        std::process::exit(1);
+    }
     // The services run on their own threads, as in the Tauri app, and publish into
     // the hub before (and while) the UI exists.
-    let app = hub::AppHandle;
-    config::init(&app);
-    services::leopard::init(&app);
-    services::media::init(&app);
-    services::power::init(&app);
-    services::audio::init(&app);
-    services::sysmon::init(&app);
-    services::wifi::init(&app);
+    // A launch that will only hand its command line to the running instance starts
+    // nothing (`lwm subscribe` and the other helpers would outlive it).
+    if !ipc::running() {
+        let app = hub::AppHandle;
+        config::init(&app);
+        services::leopard::init(&app);
+        services::media::init(&app);
+        services::power::init(&app);
+        services::audio::init(&app);
+        services::sysmon::init(&app);
+        services::wifi::init(&app);
+        services::bluetooth::init(&app);
+    }
     // The UI sets every widget engine serves: NSH's and Vijver's own `vijver/ui`.
     platform::set_ui_sets(widgets::ui_sets());
     platform::run_app(
         platform::AppSource::Rust(platform::Root::of::<app::App>().capabilities_json(CAPABILITIES)),
         platform::AppOptions {
             title: "Vijver".to_owned(),
-            app_id: "dev.vijver.native".to_owned(),
+            app_id: ipc::APP_ID.to_owned(),
+            single_instance: true,
             skip_taskbar: true,
             ..Default::default()
         },

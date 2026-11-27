@@ -2,5 +2,6 @@
 
 pub mod audio;
 pub mod battery;
+pub mod bluetooth;
 pub mod calendar;
 pub mod wifi;

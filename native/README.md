@@ -20,7 +20,17 @@ cargo build --release                                  # target\release\vijver-r
 ```
 
 It runs next to the Tauri Vijver (each reserves its own AppBar strip). `VIJVER_START_COLLAPSED=1` starts collapsed;
-`VIJVER_OPEN_POPUP=calendar` (or `battery`, `audio`, `wifi`) opens that popup once the first sidebar is up.
+`VIJVER_OPEN_POPUP=calendar` (or `battery`, `audio`, `wifi`, `bluetooth`) opens that popup once the first sidebar is up.
+
+While it runs, a second launch controls it, as `vijver ipc` does the Tauri app:
+
+```powershell
+.\target\debug\vijver-rs.exe ipc panel bluetooth   # calendar | battery | audio | wifi | bluetooth (toggles)
+.\target\debug\vijver-rs.exe ipc sidebar toggle    # expand | collapse
+.\target\debug\vijver-rs.exe ipc volume increase   # decrease | muteOutput | muteInput
+.\target\debug\vijver-rs.exe ipc media playPause   # next | previous
+.\target\debug\vijver-rs.exe ipc app quit
+```
 
 ## Layout
 
@@ -31,7 +41,8 @@ src/hub.rs         the service pattern: `state::publish` from any thread -> type
 src/ui.rs          theme signal, card(), icons, fonts, Pond motion (collapse progress)
 src/theme.rs       theme JSON (format 2, same files) -> typed Theme
 src/popup.rs       the popup window beside a sidebar (state, placement, focus)
-src/popups/        popup contents: calendar, battery, audio (sound), wifi
+src/popups/        popup contents: calendar, battery, audio (sound), wifi, bluetooth
+src/ipc.rs         `vijver-rs ipc …` from a second launch (NSH single instance)
 src/cards/         clock, workspaces (LeopardWM), media, system monitor, placeholder
 src/services/      copied from src-tauri/src/services with only their Tauri imports swapped
 src/widgets.rs     third-party widgets: compile TSX in-process, run each in a sandboxed AppView

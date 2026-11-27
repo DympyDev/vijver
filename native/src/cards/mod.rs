@@ -19,7 +19,7 @@ pub struct SidebarCx {
     pub hwnd: Signal<Option<isize>>,
     /// Its display (popups open beside the sidebar that asked).
     pub display: u64,
-    /// The sidebar window's top left corner, in screen points (beside other AppBars).
+    /// The display's top left corner, in screen points (popups add where the strip sits on it).
     pub origin: Signal<Point<Points>>,
 }
 

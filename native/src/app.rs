@@ -32,6 +32,7 @@ pub fn App() -> impl IntoElement {
     });
     let _ = progress;
     crate::widgets::follow_theme();
+    crate::ipc::listen();
     let screens = move || {
         let all = displays();
         if cfg().sidebar.screens == "primary" { all.into_iter().filter(|d| d.primary).collect() } else { all }
@@ -81,13 +82,6 @@ fn sidebar_attributes() -> WindowAttributes {
 
 fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u64, origin: Point<Points>) -> impl IntoElement {
     let cx = SidebarCx { monitor: signal(None), hwnd: signal(None), display, origin: signal(origin) };
-    // Follow where Windows put the strip (it sits beside any other AppBar on that edge).
-    let here = current_window();
-    effect(move || {
-        if let Some(s) = here.state() {
-            cx.origin.set(s.bounds.origin);
-        }
-    });
     // Reserve the strip as an AppBar once the window is on screen, and learn which
     // screen it is in LeopardWM's terms.
     let attached = Rc::new(Cell::new(false));
@@ -109,9 +103,10 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
                 log::info!("sidebar on {:?}", device.as_ref().map(|d| &d.0));
                 cx.monitor.set(device.as_ref().map(|d| d.0.clone()));
                 cx.hwnd.set(device.map(|d| d.1));
+                crate::ipc::register(cx);
                 // VIJVER_OPEN_POPUP=calendar|battery opens a popup from the first sidebar up (testing).
                 if let Ok(name) = std::env::var("VIJVER_OPEN_POPUP") {
-                    let popup = match name.as_str() { "calendar" => Some("calendar"), "battery" => Some("battery"), "audio" => Some("audio"), "wifi" => Some("wifi"), _ => None };
+                    let popup = match name.as_str() { "calendar" => Some("calendar"), "battery" => Some("battery"), "audio" => Some("audio"), "wifi" => Some("wifi"), "bluetooth" => Some("bluetooth"), _ => None };
                     if let (None, Some(popup)) = (crate::popup::current(), popup) {
                         crate::popup::toggle(popup, cx);
                     }
@@ -207,8 +202,16 @@ fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
 
 
 fn toggle_collapse() {
+    set_collapsed(None);
+}
+
+/// Collapse (`Some(true)`), expand (`Some(false)`) or toggle (`None`) every sidebar.
+pub fn set_collapsed(to: Option<bool>) {
     let Some(p) = progress_signal() else { return };
-    let collapse = p.get_untracked() < 0.5;
+    let collapse = to.unwrap_or(p.get_untracked() < 0.5);
+    if collapse == (p.get_untracked() >= 0.5) {
+        return;
+    }
     let set_width = move |collapsed: bool| {
         let w = reserved_width(collapsed) as f64;
         spawn(async move {
