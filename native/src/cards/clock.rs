@@ -101,6 +101,20 @@ pub fn clock(cx: super::SidebarCx) -> impl IntoElement {
                 .child(label(move || SharedString::from(time.get().day.to_string())).text_size(px(13.0)).line_height(px(13.0))),
         )
         .child(
+            // Pond: the battery strip under the time is its own target, for the battery popup.
+            view()
+                .absolute()
+                .left(px(4.0))
+                .top(px(54.0))
+                .w(px(148.0))
+                .h(px(17.0))
+                .rounded(px(8.0))
+                .hide_if(move || !present())
+                .transition_colors()
+                .hover(|s| s.bg(tok(|t| fade(t.card_text, 0.08))))
+                .on_press(move || crate::popup::toggle("battery", cx)),
+        )
+        .child(
             // Battery: a 2px track with the level, Pond's indicator.
             view()
                 .absolute()
@@ -109,6 +123,7 @@ pub fn clock(cx: super::SidebarCx) -> impl IntoElement {
                 .w(px(132.0))
                 .h(px(2.0))
                 .hide_if(move || !present())
+                .pointer_events(PointerEvents::None)
                 .child(view().absolute().left(px(0.0)).top(px(0.0)).w(px(132.0)).h(px(2.0)).rounded(px(1.0)).bg(tok(|t| fade(t.card_text, 0.2))))
                 .child(
                     view()
@@ -161,7 +176,8 @@ pub fn clock(cx: super::SidebarCx) -> impl IntoElement {
                 .text_center()
                 .text_size(px(11.0))
                 .hide_if(move || !present())
-                .text_color(move || if charging() { theme().status_good } else { fade(theme().card_text, 0.7) }),
+                .text_color(move || if charging() { theme().status_good } else { fade(theme().card_text, 0.7) })
+                .on_press(move || crate::popup::toggle("battery", cx)),
         );
 
     card()

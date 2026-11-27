@@ -25,7 +25,7 @@ core. It was chosen over Slint, GPUI and iced because it covers both halves of t
 | Sidebar | One transparent, click-through, topmost AppBar per display (both screens), DPI-correct, card stacks from `config.toml` (`cards`, `bottom`, `hide_collapsed`), collapse with Pond's two-stage motion |
 | Theme | Same theme files and `config.toml` `theme`; semantic tokens become one typed `Theme` signal; live switching; bundled fonts (Onest, Advent Pro, Instrument Serif) |
 | Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, bottom controls (mute, collapse); the rest show "not ported" |
-| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock 
+| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip |
 | Services | leopard, media, power, audio, sysmon, icons, wmi, win: **copied from `src-tauri` with only their imports changed** |
 | Widgets | `examples/native-widgets/counter`: TSX compiled in-process and run sandboxed inside its card, themed, using Vijver's own Rust components |
 
@@ -120,6 +120,10 @@ Checked: opening, PageDown (next month, back-to-today button), Escape (closes, f
 placement beside the strip on a 150 % screen. Not checked: closing by clicking another window, toggling from the
 clock with the mouse.
 
+The battery panel (`popups/battery.rs`, about the size of `BatteryPanel.svelte`) reuses the same window and the
+power service as it was; it opens from the clock's battery strip (or the level in the collapsed clock). Checked
+while charging; its power-mode buttons weren't pressed, as they change the Windows power mode.
+
 ### 5. Performance
 
 Release builds side by side on the same machine (two screens, North theme, 16 cores), measured over the same 60 s
@@ -143,7 +147,7 @@ install time).
 
 ## Not done
 
-- Popups other than the calendar (Wi-Fi, sound, Bluetooth, battery, notification center), launcher, toasts, OSDs, settings and the
+- Popups other than the calendar and battery (Wi-Fi, sound, Bluetooth, notification center), launcher, toasts, OSDs, settings and the
   theme editor; notifications, installs, shortcuts, Claude, Docker, stopwatch and weather cards; minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.

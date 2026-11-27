@@ -124,6 +124,7 @@ pub fn popups() -> impl IntoElement {
 fn panel(name: &'static str) -> impl IntoElement {
     let content = match name {
         "calendar" => crate::popups::calendar::calendar().into_element(),
+        "battery" => crate::popups::battery::battery().into_element(),
         other => label(format!("{other}: not ported yet")).p(px(16.0)).into_element(),
     };
     view()

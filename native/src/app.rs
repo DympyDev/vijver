@@ -109,10 +109,11 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
                 log::info!("sidebar on {:?}", device.as_ref().map(|d| &d.0));
                 cx.monitor.set(device.as_ref().map(|d| d.0.clone()));
                 cx.hwnd.set(device.map(|d| d.1));
-                // VIJVER_OPEN_POPUP=calendar opens a popup from the first sidebar up (testing).
+                // VIJVER_OPEN_POPUP=calendar|battery opens a popup from the first sidebar up (testing).
                 if let Ok(name) = std::env::var("VIJVER_OPEN_POPUP") {
-                    if crate::popup::current().is_none() && name == "calendar" {
-                        crate::popup::toggle("calendar", cx);
+                    let popup = match name.as_str() { "calendar" => Some("calendar"), "battery" => Some("battery"), _ => None };
+                    if let (None, Some(popup)) = (crate::popup::current(), popup) {
+                        crate::popup::toggle(popup, cx);
                     }
                 }
             });
