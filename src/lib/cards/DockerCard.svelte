@@ -42,7 +42,13 @@
   });
 
   const dot = (state: string) =>
-    state === "running" ? "#CBE25B" : state === "paused" || state === "restarting" ? "#FFDC67" : state === "dead" ? "#FD6164" : "var(--sidebar-divider)";
+    state === "running"
+      ? "var(--status-good)"
+      : state === "paused" || state === "restarting"
+        ? "var(--status-warning)"
+        : state === "dead"
+          ? "var(--status-danger)"
+          : "var(--sidebar-divider)";
   /** Docker's durations, compact: "30 seconds" → "30s", "About an hour" → "1h". */
   function compact(text: string) {
     const t = text.trim().toLowerCase();
@@ -84,7 +90,7 @@
       onclick={startDesktop}
       title={d?.status === "stopped" ? "Docker isn't running: start Docker Desktop" : undefined}
     >
-      <span class="led" style:background={d?.status === "stopped" ? "#FFDC67" : "var(--sidebar-divider)"}></span>
+      <span class="led" style:background={d?.status === "stopped" ? "var(--status-warning)" : "var(--sidebar-divider)"}></span>
       <span class="text" style:opacity={detail}>
         {#if starting}Starting Docker…
         {:else if d?.status === "stopped"}Start Docker
@@ -241,7 +247,7 @@
     right: 12px;
     bottom: 6px;
     font-size: 11px;
-    color: #fd6164;
+    color: var(--status-danger);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

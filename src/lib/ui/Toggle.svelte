@@ -33,11 +33,11 @@
     width: 54px;
     height: 28px;
     border-radius: calc(var(--control-roundness, 1) * 14px);
-    background: rgb(255 255 255 / var(--alpha));
+    background: color-mix(in srgb, var(--panel-text) calc(var(--alpha) * 100%), transparent);
     transition: background-color var(--hover-duration) var(--hover-easing);
   }
   .toggle:hover:not(:disabled) {
-    background: rgb(255 255 255 / calc(var(--alpha) + 0.06));
+    background: color-mix(in srgb, var(--panel-text) calc((var(--alpha) + 0.06) * 100%), transparent);
   }
   .toggle:disabled {
     opacity: 0.5;
@@ -45,7 +45,7 @@
   .mark {
     position: absolute;
     top: 50%;
-    border: 1px solid rgb(231 231 231 / 0.3);
+    border: 1px solid color-mix(in srgb, var(--panel-text) 30%, transparent);
     border-radius: 3px;
     translate: 0 -50%;
   }
@@ -68,7 +68,7 @@
     border-radius: calc(var(--control-roundness, 1) * 12px);
     display: grid;
     place-items: center;
-    background: #fb9b89;
+    background: var(--toggle-off);
     transition:
       translate 200ms cubic-bezier(0.77, 0, 0.175, 1),
       rotate 200ms cubic-bezier(0.77, 0, 0.175, 1),
@@ -78,16 +78,16 @@
     width: 12px;
     height: 4px;
     border-radius: 2px;
-    background: #613129;
+    background: var(--toggle-off-glyph);
     transition: background-color 200ms cubic-bezier(0.77, 0, 0.175, 1);
   }
   .on .ball {
     translate: 26px 0;
     rotate: 90deg;
-    background: #b0ff4f;
+    background: var(--toggle-on);
   }
   .on .dash {
-    background: #0c3723;
+    background: var(--toggle-on-glyph);
   }
   .busy .ball {
     animation: pulse 900ms ease-in-out infinite alternate;

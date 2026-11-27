@@ -20,6 +20,10 @@
 </button>
 
 <style>
+  /* Pond's illustrations are white (and one two-tone); on light themes they're inverted. */
+  :global([data-scheme="light"]) .icon img {
+    filter: invert(0.9);
+  }
   .category {
     position: absolute;
     width: 264px;

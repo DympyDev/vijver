@@ -304,7 +304,7 @@
     overflow-y: auto;
     padding: 6px 8px 8px;
     scrollbar-width: thin;
-    scrollbar-color: rgb(255 255 255 / 0.15) transparent;
+    scrollbar-color: color-mix(in srgb, var(--panel-text) 15%, transparent) transparent;
   }
   .section {
     padding: 10px 12px 6px;

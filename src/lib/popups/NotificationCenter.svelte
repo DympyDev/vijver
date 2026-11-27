@@ -73,7 +73,7 @@
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    border-bottom: 1px solid rgb(255 255 255 / 0.1);
+    border-bottom: 1px solid color-mix(in srgb, var(--panel-text) 10%, transparent);
     margin: 0 16px;
     padding: 16px 0 0;
   }

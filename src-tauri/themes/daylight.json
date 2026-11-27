@@ -35,6 +35,11 @@
     "overlay-dim": 0.8,
     "control-fill": "#E7E7E7",
     "control-track": "rgba(255, 255, 255, 0.07)",
-    "control-roundness": 1
+    "control-roundness": 1,
+    "status-good": "#CBE25B",
+    "status-warning": "#FFDC67",
+    "status-caution": "#FF9F67",
+    "status-danger": "#FD6164",
+    "status-special": "#E99FFF"
   }
 }

@@ -175,7 +175,7 @@
   .divider {
     width: 1px;
     height: 14px;
-    background: rgb(255 255 255 / 0.1);
+    background: color-mix(in srgb, var(--sidebar-foreground) 10%, transparent);
   }
   .apps img,
   .dot {

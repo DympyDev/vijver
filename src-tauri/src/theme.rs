@@ -18,12 +18,40 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use tauri::AppHandle;
 
+/// A light colour (a light theme's panels): the same rule as `isLight` in
+/// src/lib/theme/derive.ts (relative luminance above 0.4, alpha ignored).
+fn is_light(color: &str) -> bool {
+    let c = color.trim();
+    let rgb: Option<[f64; 3]> = if let Some(hex) = c.strip_prefix('#') {
+        let hex: String = if hex.len() == 3 || hex.len() == 4 { hex.chars().flat_map(|ch| [ch, ch]).collect() } else { hex.to_string() };
+        let n = |i: usize| hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok()).map(f64::from);
+        Some([n(0), n(2), n(4)]).and_then(|[r, g, b]| Some([r?, g?, b?]))
+    } else if let Some(inner) = c.strip_prefix("rgba(").or_else(|| c.strip_prefix("rgb(")) {
+        let parts: Vec<f64> = inner
+            .trim_end_matches(')')
+            .split(|ch: char| ch == ',' || ch == '/' || ch.is_whitespace())
+            .filter(|p| !p.is_empty())
+            .filter_map(|p| p.parse().ok())
+            .collect();
+        (parts.len() >= 3).then(|| [parts[0], parts[1], parts[2]])
+    } else {
+        None
+    };
+    let Some([r, g, b]) = rgb else { return false };
+    let lin = |v: f64| {
+        let s = v / 255.0;
+        if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) > 0.4
+}
+
 /// Bundled themes, in picker order.
-const BUNDLED: [(&str, &str); 5] = [
+const BUNDLED: [(&str, &str); 6] = [
     ("daylight", include_str!("../themes/daylight.json")),
     ("hazel", include_str!("../themes/hazel.json")),
     ("wisteria", include_str!("../themes/wisteria.json")),
     ("north", include_str!("../themes/north.json")),
+    ("linen", include_str!("../themes/linen.json")),
     ("unthemed", include_str!("../themes/unthemed.json")),
 ];
 /// The complete theme every other one falls back to.
@@ -169,6 +197,8 @@ pub fn reload(app: &AppHandle) {
     }
     let radius = tokens.get("panel-radius").and_then(serde_json::Value::as_f64).unwrap_or(8.0);
     crate::shell::floating::set_corners(app, radius);
+    let panel = tokens.get("panel-fill").and_then(serde_json::Value::as_str).unwrap_or("");
+    crate::shell::floating::set_light(app, is_light(panel));
     let available = lib.visible().map(|(id, _, _)| ThemeInfo { id: id.clone(), label: lib.label(id) }).collect();
     let theme = ThemeState {
         label: lib.label(&id),

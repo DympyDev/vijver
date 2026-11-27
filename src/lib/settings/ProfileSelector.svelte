@@ -3,6 +3,7 @@
 <script lang="ts">
   import { call } from "$lib/bridge";
   import { battery } from "$lib/services";
+  import Icon from "$lib/ui/Icon.svelte";
   import eco from "../../assets/pond/battery/eco.svg";
   import ecoActive from "../../assets/pond/battery/eco-active.svg";
   import balanced from "../../assets/pond/battery/balanced.svg";
@@ -11,9 +12,9 @@
   import performanceActive from "../../assets/pond/battery/performance-active.svg";
 
   const profiles = [
-    { id: "eco" as const, name: "Eco", icon: eco, active: ecoActive, accent: "#CBE25B" },
-    { id: "balanced" as const, name: "Balanced", icon: balanced, active: balancedActive, accent: "#E99FFF" },
-    { id: "performance" as const, name: "Performance", icon: performance, active: performanceActive, accent: "#FFE51D" },
+    { id: "eco" as const, name: "Eco", icon: eco, active: ecoActive, accent: "var(--power-eco)" },
+    { id: "balanced" as const, name: "Balanced", icon: balanced, active: balancedActive, accent: "var(--power-balanced)" },
+    { id: "performance" as const, name: "Performance", icon: performance, active: performanceActive, accent: "var(--power-performance)" },
   ];
   let hovered = $state<string | null>(null);
   const current = $derived(battery.value?.profile ?? null);
@@ -35,7 +36,9 @@
           onpointerleave={() => hovered === p.id && (hovered = null)}
           onclick={() => call("power_set_profile", { name: p.id }).catch(console.warn)}
         >
-          <img src={lit ? p.active : p.icon} alt="" style:opacity={lit ? 1 : 0.5} />
+          <span class="mode-icon" style:color={lit ? p.accent : undefined}>
+            <Icon src={lit ? p.active : p.icon} width={20} height={20} opacity={lit ? 1 : 0.5} />
+          </span>
           <span class="name" style:color={p.accent} style:opacity={hovered === p.id ? 0.7 : 0}>{p.name}</span>
         </button>
       {/each}
@@ -44,6 +47,9 @@
 {/if}
 
 <style>
+  .mode-icon {
+    display: grid;
+  }
   .selector {
     position: relative;
     width: 56px;
@@ -78,10 +84,6 @@
     display: grid;
     place-items: center;
     transition: background-color var(--hover-duration) var(--hover-easing);
-  }
-  .mode img {
-    width: 20px;
-    height: 20px;
   }
   .name {
     position: absolute;

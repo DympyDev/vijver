@@ -292,13 +292,13 @@
     height: 48px;
     border-radius: 100px;
     background: var(--accent);
-    color: #4f3d64;
+    color: var(--on-accent);
     font: 500 15px/48px var(--font-ui);
     text-align: center;
     transition: background-color var(--hover-duration) var(--hover-easing);
   }
   .connect:hover {
-    background: #d8b8fa;
+    background: var(--accent);
   }
   .status {
     width: 316px;

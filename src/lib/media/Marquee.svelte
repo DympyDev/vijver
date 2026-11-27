@@ -31,7 +31,7 @@
     white-space: nowrap;
   }
   .dim {
-    color: rgb(248 249 249 / 0.5);
+    color: color-mix(in srgb, var(--sidebar-foreground) 50%, transparent);
     font-weight: 400;
   }
   .fade {

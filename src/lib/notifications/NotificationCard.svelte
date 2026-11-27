@@ -178,7 +178,7 @@
     right: 16px;
     bottom: 0;
     height: 1px;
-    background: rgb(255 255 255 / 0.1);
+    background: color-mix(in srgb, var(--panel-text) 10%, transparent);
   }
   .close {
     position: absolute;

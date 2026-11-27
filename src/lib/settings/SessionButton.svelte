@@ -11,6 +11,8 @@
     onclick,
   }: { name: string; icon: string; hover: string; control: string; dot?: boolean; revealed: boolean; onclick: () => void } = $props();
 
+  import Icon from "$lib/ui/Icon.svelte";
+
   let hovered = $state(false);
   let labelShown = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -30,8 +32,8 @@
     onpointerleave={() => (hovered = false)}
     {onclick}
   >
-    <span class="control" style:background={hovered ? control : undefined}>
-      <img src={icon} alt="" />
+    <span class="control" style:background={hovered ? control : undefined} style:color={hovered ? "var(--session-glyph)" : undefined}>
+      <Icon src={icon} width={32} height={32} />
     </span>
     {#if dot}<span class="dot"></span>{/if}
   </button>
@@ -73,11 +75,8 @@
     display: grid;
     place-items: center;
     background: var(--session-control);
+    color: var(--panel-text);
     transition: background-color 100ms cubic-bezier(0.65, 0, 0.35, 1);
-  }
-  .control img {
-    width: 32px;
-    height: 32px;
   }
   .dot {
     position: absolute;
@@ -86,7 +85,7 @@
     width: 6px;
     height: 6px;
     border-radius: 3px;
-    background: #fe6146;
+    background: var(--session-power);
   }
   .label {
     position: absolute;

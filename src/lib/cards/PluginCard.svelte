@@ -251,8 +251,8 @@
     bottom: 4px;
     height: 24px;
     border-radius: 8px;
-    background: #ffdc67;
-    color: #2b2410;
+    background: var(--status-warning);
+    color: var(--on-status);
     font-size: 11px;
     font-weight: 600;
     white-space: nowrap;
@@ -265,7 +265,7 @@
     right: 10px;
     bottom: 6px;
     font-size: 11px;
-    color: #fd6164;
+    color: var(--status-danger);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

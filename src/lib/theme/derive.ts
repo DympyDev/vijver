@@ -53,6 +53,23 @@ const mix = (v: string | number | undefined, base: Rgba, t: number) => {
   return formatColor({ r: base.r + (c.r - base.r) * t, g: base.g + (c.g - base.g) * t, b: base.b + (c.b - base.b) * t, a: 1 });
 };
 
+/** Relative luminance (WCAG), 0 = black, 1 = white; alpha ignored. */
+export function luminance(v: string | number | undefined) {
+  const c = color(v, BLACK);
+  const lin = (n: number) => {
+    const s = n / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+}
+/** A light surface (a light theme's cards or panels). */
+export const isLight = (v: string | number | undefined) => luminance(v) > 0.4;
+/** What shades are mixed towards on a surface: black on dark ones, white on light ones. */
+const ground = (surface: string | number | undefined) => (isLight(surface) ? WHITE : BLACK);
+/** A companion for a status colour, for a glyph on it or a fill under it: a deep shade
+ *  of a bright colour (Pond's dark brown on yellow), a pale one of a dark colour. */
+const deep = (v: string | number | undefined) => (luminance(v) > 0.3 ? mix(v, BLACK, 0.3) : mix(v, WHITE, 0.22));
+
 // ---------- the semantic tokens ----------
 
 export type TokenMeta = {
@@ -140,11 +157,24 @@ export const SEMANTIC: { name: string; note: string; tokens: TokenMeta[] }[] = [
       { token: "control-roundness", label: "Roundness", kind: "number", min: 0, max: 1, step: 0.05 },
     ],
   },
+  {
+    name: "Status",
+    note: "States and modes: battery, power modes, session buttons, toggles, widget states and the update badge. On a light theme, use deeper shades so they read on light cards.",
+    tokens: [
+      { token: "status-good", label: "Good (charging, running, on, Eco)", kind: "color" },
+      { token: "status-warning", label: "Warning (waiting, paused, Performance)", kind: "color" },
+      { token: "status-caution", label: "Caution (battery low)", kind: "color" },
+      { token: "status-danger", label: "Danger (errors, battery critical, off)", kind: "color" },
+      { token: "status-special", label: "Special (Balanced, Sleep)", kind: "color" },
+    ],
+  },
 ];
 
 export const SEMANTIC_TOKENS = new Set(SEMANTIC.flatMap((g) => g.tokens.map((t) => t.token)));
 
 // ---------- derived (per-element) tokens ----------
+
+const offKnob = (t: Tokens) => (isLight(t["panel-fill"]) ? String(t["status-danger"]) : mix(t["status-danger"], WHITE, 0.65));
 
 type Rule = (t: Tokens) => string | number;
 
@@ -154,8 +184,8 @@ export const DERIVED: { name: string; rules: Record<string, Rule> }[] = [
     name: "Base",
     rules: {
       selection: (t) => t.accent,
-      border: (t) => mix(t["panel-text"], BLACK, 0.24),
-      surface: (t) => mix(t["panel-text"], BLACK, 0.11),
+      border: (t) => mix(t["panel-text"], ground(t["panel-fill"]), 0.24),
+      surface: (t) => mix(t["panel-text"], ground(t["panel-fill"]), 0.11),
       "error-text": (t) => t.accent,
       "row-hover": (t) => alpha(t["panel-text"], 0.06),
       "select-fill": (t) => alpha(t["panel-text"], 0.12),
@@ -172,7 +202,7 @@ export const DERIVED: { name: string; rules: Record<string, Rule> }[] = [
       "sidebar-card-hover-fill": (t) => t["card-hover-fill"],
       "sidebar-card-outline": (t) => t["card-outline"],
       "sidebar-foreground": (t) => t["card-text"],
-      "sidebar-border": (t) => mix(t["card-text"], BLACK, 0.19),
+      "sidebar-border": (t) => mix(t["card-text"], ground(t["card-fill"]), 0.19),
       "sidebar-divider": (t) => alpha(t["card-text"], 0.1),
       "sidebar-inner-outline": (t) => alpha(t["card-text"], 0.2),
       "sidebar-slider-track": (t) => alpha(t["card-text"], 0.2),
@@ -196,10 +226,10 @@ export const DERIVED: { name: string; rules: Record<string, Rule> }[] = [
       "workspace-icon-outline": (t) => t["card-outline"],
       "workspace-launcher-active": (t) => alpha(t["card-text"], 0.05),
       "workspace-placeholder-color": (t) => alpha(t["card-text"], 0.3),
-      "workspace-number-background": (t) => mix(t["card-text"], BLACK, 0.36),
+      "workspace-number-background": (t) => mix(t["card-text"], ground(t["card-fill"]), 0.36),
       "workspace-number-text": (t) => t["card-text"],
-      "workspace-number-drag-background": (t) => mix(t["card-text"], BLACK, 0.47),
-      "workspace-drag-background": (t) => mix(t["card-text"], BLACK, 0.33),
+      "workspace-number-drag-background": (t) => mix(t["card-text"], ground(t["card-fill"]), 0.47),
+      "workspace-drag-background": (t) => mix(t["card-text"], ground(t["card-fill"]), 0.33),
       "workspace-drop-fill": (t) => alpha(t["card-text"], 0.2),
       "workspace-drop-stroke": (t) => alpha(t["card-text"], 0.2),
     },
@@ -240,8 +270,10 @@ export const DERIVED: { name: string; rules: Record<string, Rule> }[] = [
     name: "Settings overlay",
     rules: {
       "overlay-opacity": (t) => t["overlay-dim"],
-      "menu-card": (t) => alpha(t["panel-text"], 0.12),
-      "menu-card-hover": (t) => alpha(t["panel-text"], 0.2),
+      "overlay-tint": (t) => (isLight(t["panel-fill"]) ? "#F4F3F0" : "#101010"),
+      // Light themes: pale cards over the pale dim (a tint of the text would read as grey).
+      "menu-card": (t) => (isLight(t["panel-fill"]) ? alpha(t["panel-fill"], 0.6) : alpha(t["panel-text"], 0.12)),
+      "menu-card-hover": (t) => (isLight(t["panel-fill"]) ? alpha(t["panel-fill"], 0.85) : alpha(t["panel-text"], 0.2)),
       "menu-card-border": (t) => t["panel-outline"],
       "menu-card-hover-border": (t) => alpha(t.accent, 0.45),
       "menu-card-hover-gradient": () => "none",
@@ -249,7 +281,7 @@ export const DERIVED: { name: string; rules: Record<string, Rule> }[] = [
       "modal-surface": (t) => t["panel-fill"],
       "modal-gradient": (t) => t["panel-gradient"],
       "modal-border": (t) => t["panel-outline"],
-      "session-control": (t) => alpha(t["panel-text"], 0.15),
+      "session-control": (t) => alpha(t["panel-text"], isLight(t["panel-fill"]) ? 0.07 : 0.15),
     },
   },
   {
@@ -257,7 +289,41 @@ export const DERIVED: { name: string; rules: Record<string, Rule> }[] = [
     rules: {
       "slider-fill": (t) => t["control-fill"],
       "slider-track": (t) => t["control-track"],
-      "slider-bubble": (t) => mix(t["control-fill"], BLACK, 0.9),
+      "slider-bubble": (t) => mix(t["control-fill"], ground(t["panel-fill"]), 0.9),
+      "slider-bubble-text": (t) => (isLight(mix(t["control-fill"], ground(t["panel-fill"]), 0.9)) ? "#000000" : "#FFFFFF"),
+      // Pond's toggles: a green knob when on, a salmon one when off, each with a dash
+      // in a deep shade of itself.
+      "toggle-on": (t) => t["status-good"],
+      "toggle-on-glyph": (t) => deep(t["status-good"]),
+      // (Off: the danger colour lightened on dark themes, as is on light ones.)
+      "toggle-off": (t) => offKnob(t),
+      "toggle-off-glyph": (t) => deep(offKnob(t)),
+    },
+  },
+  {
+    name: "Status",
+    rules: {
+      "battery-charging": (t) => t["status-good"],
+      "battery-low": (t) => t["status-warning"],
+      "battery-very-low": (t) => t["status-caution"],
+      "battery-critical": (t) => t["status-danger"],
+      "power-eco": (t) => t["status-good"],
+      "power-balanced": (t) => t["status-special"],
+      "power-performance": (t) => t["status-warning"],
+      "session-lock": (t) => t["status-warning"],
+      "session-sleep": (t) => t["status-special"],
+      "session-restart": (t) => t["status-good"],
+      "session-power": (t) => t["status-danger"],
+      "session-lock-control": (t) => deep(t["status-warning"]),
+      "session-sleep-control": (t) => deep(t["status-special"]),
+      "session-restart-control": (t) => deep(t["status-good"]),
+      "session-power-control": (t) => deep(t["status-danger"]),
+      // The glyph on a hovered session button sits on its deep control colour.
+      "session-glyph": (t) => (isLight(deep(t["status-good"])) ? "#1C1B19" : "#FFFFFF"),
+      // Text on a status colour (the clock's battery badge, a widget's warning bar).
+      "on-status": (t) => (luminance(t["status-warning"]) > 0.3 ? "#2B2410" : "#FFFFFF"),
+      "update-available": (t) => t.accent,
+      "update-complete": (t) => t["status-good"],
     },
   },
 ];

@@ -16,8 +16,9 @@ Pond's themes only restyle popups, panels and the settings overlay: every glass 
 - **done**: Font tokens (`font`, `font-display`, `font-clock`): any installed or bundled typeface per role; the editor suggests installed fonts (DirectWrite) and shows a sample.
 - **done**: Glass cards are the theme's card colour at its own opacity over the windows behind, with a sheen; Pond's blurred wallpaper behind them is an option (`card-backdrop`, with `card-blur` and `card-saturation`). The sidebar window is cut to the card shapes, so every gap and margin around the cards passes clicks through to the windows behind.
 - **planned**: Editor extras: undo, a contrast warning for text on its background, and a few seed colours that fill in the rest of a palette.
-- **planned**: Status colours as tokens (battery, power modes, session buttons, toggles, update badge are fixed today).
-- **planned**: More bundled themes, including a light one (every surface is dark today).
+- **done**: Status colours as tokens (`status-good`, `-warning`, `-caution`, `-danger`, `-special`) for battery, power modes, session buttons, toggles, widget states and the update badge, with per-element overrides.
+- **done**: Light themes: a theme with a light panel fill gets light shades, a pale overlay, light native controls, inverted illustrations and a light acrylic tint. Bundled light theme: Linen.
+- **planned**: More bundled themes.
 - **idea**: Theme follows the Windows light/dark setting or the accent colour; per-theme wallpaper suggestions.
 
 ## Widgets

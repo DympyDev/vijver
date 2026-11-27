@@ -121,7 +121,7 @@
   }
   .nav:hover,
   .nav:focus-visible {
-    background: rgb(255 255 255 / 0.15);
+    background: color-mix(in srgb, var(--panel-text) 15%, transparent);
   }
   .weekday {
     position: absolute;
@@ -147,13 +147,13 @@
     transition: background-color 150ms var(--hover-easing);
   }
   .cell:hover {
-    background: rgb(255 255 255 / 0.15);
+    background: color-mix(in srgb, var(--panel-text) 15%, transparent);
     transition: none;
   }
   .cell.today {
     background: var(--today-fill);
   }
   .cell.today .num {
-    color: #643957;
+    color: var(--on-accent);
   }
 </style>

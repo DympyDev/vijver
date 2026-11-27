@@ -37,8 +37,8 @@
   const present = $derived(!!b?.present && opts.battery === true);
   const level = $derived(Math.round(b?.percentage ?? 0));
   const low = $derived(present && !b?.charging && level <= 10);
-  const lowColor = $derived(level <= 3 ? "#FD6164" : level <= 5 ? "#FF9F67" : "#FFDC67");
-  const batteryColor = $derived(b?.charging ? "#CBE25B" : low ? lowColor : "var(--sidebar-foreground)");
+  const lowColor = $derived(level <= 3 ? "var(--battery-critical)" : level <= 5 ? "var(--battery-very-low)" : "var(--battery-low)");
+  const batteryColor = $derived(b?.charging ? "var(--battery-charging)" : low ? lowColor : "var(--sidebar-foreground)");
 
   const wp = $derived(collapseWidth(progress));
   const hp = $derived(collapseHeight(progress));
@@ -126,7 +126,7 @@
           <Icon src={outlineIcon} width={16} height={16} />
           <span class="glyph-fill" style:height="{(9 * level) / 100}px"></span>
           <!-- Pond battery/Indicator.qml: a 5x10 bolt just right of the outline. -->
-          {#if b?.charging}<img class="bolt" src={boltIcon} alt="" />{/if}
+          {#if b?.charging}<span class="bolt"><Icon src={boltIcon} width={5} height={10} /></span>{/if}
         </span>
       </button>
     {/if}
@@ -153,7 +153,7 @@
     width: 148px;
     height: 50px;
     border-radius: 8px 8px 2px 2px;
-    background: rgb(255 255 255 / 0.08);
+    background: color-mix(in srgb, var(--sidebar-foreground) 8%, transparent);
     opacity: 0;
   }
   .time-hover.whole {
@@ -213,7 +213,7 @@
     position: absolute;
     inset: 0;
     border-radius: 2px 2px 8px 8px;
-    background: rgb(255 255 255 / 0.08);
+    background: color-mix(in srgb, var(--sidebar-foreground) 8%, transparent);
     opacity: 0;
   }
   .low .battery-hover {
@@ -241,7 +241,7 @@
     height: 13px;
     padding: 0 4px;
     border-radius: 7px;
-    color: #1d1d1d;
+    color: var(--on-status);
     font: 700 11px/13px var(--font-ui);
     pointer-events: none;
   }

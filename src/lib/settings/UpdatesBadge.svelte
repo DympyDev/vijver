@@ -13,7 +13,7 @@
   const status = $derived(u?.status ?? "");
   let hovered = $state(false);
   const restartHovered = $derived(status === "restart" && hovered);
-  const accent = $derived(status === "complete" ? "#cef058" : "#cba6f7");
+  const accent = $derived(status === "complete" ? "var(--update-complete)" : "var(--update-available)");
   const label = $derived(
     ({
       available: u && u.packages.length > 1 ? `${u.packages.length} updates available` : "Update available",
@@ -31,7 +31,13 @@
     const t = setInterval(() => (frame = (frame + 1) % 5), 500);
     return () => clearInterval(t);
   });
-  const dots = [[6, 0, "#cba6f7"], [12, 6, "#ff9f67"], [6, 12, "#94e2d5"], [0, 6, "#ffdc67"], [6, 6, "#b0ff4f"]] as const;
+  const dots = [
+    [6, 0, "var(--accent)"],
+    [12, 6, "var(--status-caution)"],
+    [6, 12, "var(--status-special)"],
+    [0, 6, "var(--status-warning)"],
+    [6, 6, "var(--status-good)"],
+  ] as const;
 
   function activate() {
     if (status === "available") call("updates_start").then(() => call("settings_close")).catch(console.warn);
@@ -46,22 +52,22 @@
     class:busy={status === "updating"}
     title={tooltip}
     style:background={restartHovered ? accent : `color-mix(in srgb, ${accent} 10%, transparent)`}
-    style:color={restartHovered ? "#3f1d68" : accent}
+    style:color={restartHovered ? "var(--on-accent)" : accent}
     onpointerenter={() => (hovered = true)}
     onpointerleave={() => (hovered = false)}
     onclick={activate}
   >
-    {#if status === "complete"}<img src={complete} alt="" />{/if}
+    {#if status === "complete"}<Icon src={complete} width={16} height={16} />{/if}
     {#if status === "restart"}<Icon src={restart} width={16} height={16} />{/if}
     {#if status === "updating"}
       <span class="dots">
         {#each dots as d, i (i)}
-          <span style:left="{d[0]}px" style:top="{d[1]}px" style:background={i === frame ? d[2] : "rgb(255 255 255 / 0.2)"}></span>
+          <span style:left="{d[0]}px" style:top="{d[1]}px" style:background={i === frame ? d[2] : "color-mix(in srgb, var(--panel-text) 20%, transparent)"}></span>
         {/each}
       </span>
     {/if}
     <span>{label}</span>
-    {#if status === "available"}<img src={available} alt="" />{/if}
+    {#if status === "available"}<Icon src={available} width={16} height={16} />{/if}
     {#if restartHovered}<span class="hint">Click to restart</span>{/if}
   </button>
 {/if}
@@ -101,6 +107,6 @@
     bottom: 54px;
     translate: -50% 0;
     white-space: nowrap;
-    color: #cba6f7;
+    color: var(--update-available);
   }
 </style>

@@ -26,8 +26,8 @@
   };
   const COLOR: Record<string, string> = {
     working: "var(--accent)",
-    approval: "#FFDC67",
-    tool: "#FFDC67",
+    approval: "var(--status-warning)",
+    tool: "var(--status-warning)",
     done: "var(--accent)",
     idle: "var(--sidebar-divider)",
   };
@@ -171,7 +171,7 @@
     right: 12px;
     bottom: 6px;
     font-size: 11px;
-    color: #fd6164;
+    color: var(--status-danger);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

@@ -232,7 +232,7 @@
     width: 16px;
     height: 16px;
     border-radius: 8px;
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.3);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel-text) 30%, transparent);
     color: var(--surface);
   }
   .radio.on {
@@ -361,6 +361,6 @@
   }
   .pill.primary {
     background: var(--accent);
-    color: #4f3d64;
+    color: var(--on-accent);
   }
 </style>

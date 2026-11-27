@@ -5,16 +5,30 @@ import hazel from "../../src-tauri/themes/hazel.json";
 import wisteria from "../../src-tauri/themes/wisteria.json";
 import north from "../../src-tauri/themes/north.json";
 import unthemed from "../../src-tauri/themes/unthemed.json";
+import linen from "../../src-tauri/themes/linen.json";
 
-const bundledThemes = { daylight, hazel, wisteria, north, unthemed } as Record<string, any>;
+const bundledThemes = { daylight, hazel, wisteria, north, linen, unthemed } as Record<string, any>;
 const resolveTheme = (id: string) => ({ ...daylight.tokens, ...bundledThemes[id].tokens });
+const themeState = (id: string) => ({
+  id,
+  label: bundledThemes[id].label,
+  translucent: bundledThemes[id].style !== "solid",
+  tokens: resolveTheme(id),
+  userCss: "",
+  available: Object.entries(bundledThemes).map(([id, t]) => ({ id, label: t.label })),
+});
+// ?theme=<id> starts the mock on another bundled theme.
+const startTheme = (() => {
+  const id = new URLSearchParams(globalThis.location?.search ?? "").get("theme");
+  return id && bundledThemes[id] ? id : "daylight";
+})();
 
 type Handler = (payload: any) => void;
 const listeners = new Map<string, Set<Handler>>();
 
 const store: Record<string, any> = {
   config: {
-    theme: "daylight",
+    theme: startTheme,
     sidebar: { expanded: true, cards: ["clock", "workspaces", "media", "notifications", "installs"], bottom: [], hide_collapsed: [], screens: "all" },
     launcher: { hotkey: "Alt+Space", search_url: "https://www.google.com/search?q={query}" },
     notifications: { toasts: true },
@@ -22,7 +36,7 @@ const store: Record<string, any> = {
     startup: { autostart: false },
     widgets: {},
   },
-  theme: { id: "daylight", label: "Daylight", translucent: true, tokens: daylight.tokens, userCss: "", available: Object.entries(bundledThemes).map(([id, t]) => ({ id, label: t.label })) },
+  theme: themeState(startTheme),
   sidebar: { expanded: true },
   wallpaper: { path: "", revision: 1 },
   stopwatch: { since: null, bankedMs: 0, label: "", recent: [], timer: null },
@@ -97,7 +111,8 @@ const store: Record<string, any> = {
     present: true, percentage: 64, charging: false, status: "discharging", rateWatts: -9.4,
     timeToEmpty: 14_400, timeToFull: null, profile: "balanced",
   },
-  popup: { name: null, monitor: null },
+  // ?popup=<name> opens a popup (battery, wifi, calendar, …) in the popup page.
+  popup: { name: new URLSearchParams(globalThis.location?.search ?? "").get("popup"), monitor: "MOCK" },
   launcher: { open: true, revision: 1 },
   audio: {
     output: {
@@ -153,7 +168,10 @@ const commands: Record<string, (args: any) => any> = {
   sidebar_settled: () => {},
   sidebar_input_region: () => {},
   wallpaper_data: () => null,
-  theme_set: ({ id }) => publish("config", { ...store.config, theme: id }),
+  theme_set: ({ id }) => {
+    publish("config", { ...store.config, theme: id });
+    if (bundledThemes[id]) publish("theme", themeState(id));
+  },
   sidebar_monitor: () => "MOCK",
   app_icon: () => null,
   wm_focus_workspace: ({ index }) => {

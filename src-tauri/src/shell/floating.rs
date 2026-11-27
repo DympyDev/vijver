@@ -10,7 +10,7 @@
 //! `activate: false` windows (toast, OSD) never take focus: WS_EX_NOACTIVATE plus
 //! MA_NOACTIVATE on clicks, like the sidebar.
 
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use tauri::{AppHandle, Manager, WebviewWindow};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -29,6 +29,32 @@ const SUBCLASS_ID: usize = 0x7669_6a70;
 const FLOATING: [&str; 4] = ["popup", "launcher", "toast", "osd"];
 /// The current DWM corner preference for floating windows.
 static CORNERS: AtomicI32 = AtomicI32::new(DWMWCP_ROUND.0);
+/// The theme's panels are light, so the settings overlay's acrylic gets a light tint.
+static LIGHT: AtomicBool = AtomicBool::new(false);
+
+/// The settings overlay's acrylic tint: Pond's near-black, or a pale one for light themes.
+fn overlay_tint() -> (u8, u8, u8, u8) {
+    if LIGHT.load(Ordering::Relaxed) {
+        (244, 243, 240, 40)
+    } else {
+        (16, 16, 16, 40)
+    }
+}
+
+/// Follow the theme's lightness on the settings overlay (and when it's created later).
+pub fn set_light(app: &AppHandle, light: bool) {
+    if LIGHT.swap(light, Ordering::Relaxed) == light {
+        return;
+    }
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = app2.get_webview_window("settings") {
+            if let Err(e) = window_vibrancy::apply_acrylic(&w, Some(overlay_tint())) {
+                log::warn!("settings: acrylic unavailable: {e}");
+            }
+        }
+    });
+}
 
 /// DWM's nearest corner for a CSS radius: none, small (4 px) or round (8 px).
 fn corner_for(radius: f64) -> DWM_WINDOW_CORNER_PREFERENCE {
@@ -109,7 +135,7 @@ pub fn overlay(window: &WebviewWindow) {
             let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &none as *const _ as _, 4);
         }
     }
-    if let Err(e) = window_vibrancy::apply_acrylic(window, Some((16, 16, 16, 40))) {
+    if let Err(e) = window_vibrancy::apply_acrylic(window, Some(overlay_tint())) {
         log::warn!("{}: acrylic unavailable: {e}", window.label());
     }
 }

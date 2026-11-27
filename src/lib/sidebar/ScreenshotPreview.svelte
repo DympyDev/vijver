@@ -123,8 +123,8 @@
     border-radius: 13px;
     display: grid;
     place-items: center;
-    background: #cba6f7;
-    color: #3d2c52;
+    background: var(--accent);
+    color: var(--on-accent);
     font-weight: 500;
     font-size: 13px;
     pointer-events: none;

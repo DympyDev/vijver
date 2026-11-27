@@ -39,6 +39,11 @@
   cursor: default;
 }
 
+/* Set by useTheme from the panel fill (apply.svelte.ts). */
+:root[data-scheme="light"] {
+  color-scheme: light;
+}
+
 html,
 body {
   margin: 0;

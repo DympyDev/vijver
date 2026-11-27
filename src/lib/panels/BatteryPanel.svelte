@@ -3,6 +3,7 @@
 <script lang="ts">
   import { call } from "$lib/bridge";
   import { battery } from "$lib/services";
+  import Icon from "$lib/ui/Icon.svelte";
   import bolt from "../../assets/pond/battery/bolt.svg";
   import plus from "../../assets/pond/battery/plus.svg";
   import eco from "../../assets/pond/battery/eco.svg";
@@ -17,9 +18,9 @@
   const charging = $derived(b?.status === "charging");
 
   const profiles = [
-    { id: "eco" as const, name: "Eco", icon: eco, active: ecoActive, accent: "#CBE25B" },
-    { id: "balanced" as const, name: "Balanced", icon: balanced, active: balancedActive, accent: "#E99FFF" },
-    { id: "performance" as const, name: "Performance", icon: performance, active: performanceActive, accent: "#FFE51D" },
+    { id: "eco" as const, name: "Eco", icon: eco, active: ecoActive, accent: "var(--power-eco)" },
+    { id: "balanced" as const, name: "Balanced", icon: balanced, active: balancedActive, accent: "var(--power-balanced)" },
+    { id: "performance" as const, name: "Performance", icon: performance, active: performanceActive, accent: "var(--power-performance)" },
   ];
   let hovered = $state<string | null>(null);
   const selectedName = $derived(profiles.find((p) => p.id === b?.profile)?.name ?? "");
@@ -41,7 +42,7 @@
   <span class="label" style:left="20px" style:top="18px" style:opacity="0.7">Battery</span>
   {#if b?.charging}
     <span class="status">
-      <img src={bolt} alt="" width="6" height="12" />
+      <Icon src={bolt} width={6} height={12} />
       {charging ? "Charging" : "Charged"}
     </span>
   {/if}
@@ -50,7 +51,7 @@
     <span class="meta">
       {#if rate}
         <span class="rate" class:charging>
-          {#if charging}<img src={plus} alt="" width="9" height="9" />{/if}{rate}
+          {#if charging}<Icon src={plus} width={9} height={9} />{/if}{rate}
         </span>
       {/if}
       {#if remaining}<span class="remaining">{remaining}</span>{/if}
@@ -73,7 +74,9 @@
       onpointerleave={() => hovered === p.name && (hovered = null)}
       onclick={() => call("power_set_profile", { name: p.id }).catch(console.warn)}
     >
-      <img src={selected ? p.active : p.icon} alt="" width="20" height="20" style:opacity={selected || hovered === p.name ? 1 : 0.6} />
+      <span class="mode-icon" style:color={selected ? p.accent : undefined}>
+        <Icon src={selected ? p.active : p.icon} width={20} height={20} opacity={selected || hovered === p.name ? 1 : 0.6} />
+      </span>
     </button>
   {/each}
 </div>
@@ -99,7 +102,7 @@
     display: flex;
     gap: 7px;
     align-items: center;
-    color: #cbe25b;
+    color: var(--battery-charging);
     font: 500 13px/1 var(--font-ui);
   }
   .level {
@@ -126,7 +129,7 @@
     opacity: 0.4;
   }
   .rate.charging {
-    color: #cbe25b;
+    color: var(--battery-charging);
     opacity: 1;
   }
   .remaining {
@@ -139,7 +142,7 @@
     width: 240px;
     height: 20px;
     border-radius: 6px;
-    background: rgb(255 255 255 / 0.1);
+    background: color-mix(in srgb, var(--panel-text) 10%, transparent);
     overflow: hidden;
   }
   .fill {
@@ -149,7 +152,7 @@
     background: var(--sidebar-foreground);
   }
   .fill.charging {
-    background: linear-gradient(90deg, rgb(111 124 50 / 0) 0%, #cbe25b 48.1%);
+    background: linear-gradient(90deg, color-mix(in srgb, var(--battery-charging) 0%, transparent) 0%, var(--battery-charging) 48.1%);
   }
   .profile {
     position: absolute;
@@ -159,11 +162,14 @@
     border-radius: 8px;
     display: grid;
     place-items: center;
-    background: rgb(255 255 255 / 0.08);
+    background: color-mix(in srgb, var(--panel-text) 8%, transparent);
     transition: background-color var(--hover-duration) var(--hover-easing);
   }
   .profile:hover {
-    background: rgb(255 255 255 / 0.12);
+    background: color-mix(in srgb, var(--panel-text) 12%, transparent);
+  }
+  .mode-icon {
+    display: grid;
   }
   .profile.selected {
     background: color-mix(in srgb, var(--accent-tint) 10%, transparent);

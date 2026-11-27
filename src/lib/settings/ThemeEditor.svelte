@@ -331,7 +331,7 @@
     box-shadow: inset 0 0 0 1px var(--accent);
   }
   .field select option {
-    background: #222;
+    background: var(--surface);
   }
   .segmented {
     display: flex;
@@ -381,7 +381,7 @@
   }
   .actions .primary {
     background: var(--accent);
-    color: #1a1a1a;
+    color: var(--on-accent);
     font-weight: 600;
   }
   .actions .primary:hover:not(:disabled) {
@@ -389,7 +389,7 @@
     filter: brightness(1.08);
   }
   .actions .danger {
-    color: #ff8a80;
+    color: var(--status-danger);
   }
   .status {
     margin: 0;

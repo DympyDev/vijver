@@ -35,10 +35,10 @@
     { slot: 3, x: 274, y: 274, name: "Information", page: "information", icon: informationIcon, box: [48, 48], size: [48, 48] },
   ] as const;
   const sessions = [
-    { slot: 4, y: 0, action: "lock", name: "Lock screen", icon: lockIcon, hover: "#FFE51D", control: "#632B0F" },
-    { slot: 5, y: 137, action: "sleep", name: "Sleep", icon: sleepIcon, hover: "#E99FFF", control: "#681D4F" },
-    { slot: 6, y: 274, action: "restart", name: "Restart", icon: restartIcon, hover: "#CEF058", control: "#1B322D" },
-    { slot: 7, y: 411, action: "shutdown", name: "Power off", icon: powerIcon, hover: "#FE6146", control: "#632B0F", dot: true },
+    { slot: 4, y: 0, action: "lock", name: "Lock screen", icon: lockIcon, hover: "var(--session-lock)", control: "var(--session-lock-control)" },
+    { slot: 5, y: 137, action: "sleep", name: "Sleep", icon: sleepIcon, hover: "var(--session-sleep)", control: "var(--session-sleep-control)" },
+    { slot: 6, y: 274, action: "restart", name: "Restart", icon: restartIcon, hover: "var(--session-restart)", control: "var(--session-restart-control)" },
+    { slot: 7, y: 411, action: "shutdown", name: "Power off", icon: powerIcon, hover: "var(--session-power)", control: "var(--session-power-control)", dot: true },
   ] as const;
   const titles: Record<string, string> = { appearance: "Appearance", system: "System", information: "Information", "theme-editor": "Theme editor", sidebar: "Sidebar" };
   let editorTarget = $state<{ id: string | null; base: string }>({ id: null, base: "daylight" });
@@ -199,7 +199,7 @@
   .dim {
     position: absolute;
     inset: 0;
-    background: #101010;
+    background: var(--overlay-tint);
     opacity: 0;
     pointer-events: none;
     transition: opacity 180ms cubic-bezier(0.33, 1, 0.68, 1);

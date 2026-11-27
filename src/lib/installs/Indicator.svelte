@@ -12,14 +12,14 @@
 
 {#if status === "installing"}
   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-    <circle cx="8" cy="8" r={r} fill="none" stroke="rgb(217 217 217 / 0.2)" stroke-width="2.5" />
+    <circle cx="8" cy="8" r={r} fill="none" stroke="color-mix(in srgb, var(--sidebar-foreground) 20%, transparent)" stroke-width="2.5" />
     {#if p > 0}
       <circle
         cx="8"
         cy="8"
         r={r}
         fill="none"
-        stroke="#d9d9d9"
+        stroke="var(--sidebar-foreground)"
         stroke-width="2.5"
         stroke-dasharray="{circumference * p} {circumference}"
         transform="rotate(-90 8 8)"
@@ -35,12 +35,12 @@
 
 <style>
   .check {
-    color: white;
+    color: var(--sidebar-foreground);
   }
   .failed {
     width: 16px;
     text-align: center;
-    color: #fa6d80;
+    color: var(--status-danger);
     font-weight: 700;
     font-size: 16px;
     line-height: 16px;

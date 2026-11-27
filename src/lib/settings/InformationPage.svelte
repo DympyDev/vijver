@@ -51,12 +51,12 @@
     height: 24px;
     flex: none;
     border-radius: 12px;
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.15);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel-text) 15%, transparent);
     display: grid;
     place-items: center;
     font: 600 12px/1 var(--font-mono);
     letter-spacing: -0.22px;
-    color: rgb(255 255 255 / 0.5);
+    color: color-mix(in srgb, var(--panel-text) 50%, transparent);
   }
   .label {
     width: 76px;

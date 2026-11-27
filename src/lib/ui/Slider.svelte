@@ -119,7 +119,7 @@
     border-radius: calc(var(--control-roundness, 1) * 6px);
   }
   .muted .track {
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.2);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel-text) 20%, transparent);
   }
   .fill {
     position: absolute;
@@ -133,7 +133,7 @@
     left: 5px;
     top: 17px;
     height: 2px;
-    background: rgb(255 255 255 / 0.2);
+    background: color-mix(in srgb, var(--panel-text) 20%, transparent);
   }
   .handle {
     position: absolute;
@@ -155,8 +155,8 @@
     background: var(--accent);
   }
   .muted .handle {
-    background: rgb(255 255 255 / 0.1);
-    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.5);
+    background: color-mix(in srgb, var(--panel-text) 10%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel-text) 50%, transparent);
   }
   .inline {
     margin-top: 1px;
@@ -172,7 +172,7 @@
     display: grid;
     place-items: center;
     background: var(--slider-bubble);
-    color: black;
+    color: var(--slider-bubble-text);
     font: 500 13px/1 var(--font-ui);
     box-shadow: 0 9px 10px rgb(0 0 0 / 0.15);
     opacity: 0;
