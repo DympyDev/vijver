@@ -328,3 +328,18 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
         )
         .into_element()
 }
+
+/// The native widgets there are (folder names with a `widget.json`), the user's first.
+pub fn installed() -> Vec<String> {
+    let mut out = Vec::new();
+    for dir in search_dirs() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if e.path().join("widget.json").exists() && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}

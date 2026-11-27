@@ -29,6 +29,7 @@ While it runs, a second launch controls it, as `vijver ipc` does the Tauri app:
 .\target\debug\vijver-rs.exe ipc panel bluetooth   # calendar | battery | audio | wifi | bluetooth | notifications
 .\target\debug\vijver-rs.exe ipc sidebar toggle    # expand | collapse
 .\target\debug\vijver-rs.exe ipc launcher toggle   # show | hide
+.\target\debug\vijver-rs.exe ipc settings toggle   # close | open [appearance | sidebar | system | information]
 .\target\debug\vijver-rs.exe ipc theme set north
 .\target\debug\vijver-rs.exe ipc volume increase   # decrease | muteOutput | muteInput
 .\target\debug\vijver-rs.exe ipc media playPause   # next | previous
@@ -58,6 +59,8 @@ src/theme.rs       theme JSON (format 2, same files) -> typed Theme
 src/popup.rs       the popup window beside a sidebar (state, placement, focus)
 src/popups/        popup contents: calendar, battery, audio (sound), wifi, bluetooth, notifications
 src/launcher/      the launcher (Alt+Space): window, items, search and calculator (with tests)
+src/settings/     the settings overlay (cards, session buttons, power modes, updates badge) and its pages;
+                   widgets.rs is the widget-settings registry, sidebar.rs the Sidebar page
 src/toast.rs       the toast beside the collapsed sidebar (new notifications)
 src/osd.rs         volume / brightness / keyboard-layout feedback, inline or in a click-through window
 src/ipc.rs         `vijver-rs ipc …` from a second launch (NSH single instance)

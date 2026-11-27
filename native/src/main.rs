@@ -16,6 +16,7 @@ mod paths;
 mod popup;
 mod popups;
 mod services;
+mod settings;
 mod shell;
 mod theme;
 mod toast;

@@ -55,6 +55,8 @@ pub struct Theme {
     pub panel_row_hover: Rgba,
     pub panel_control: Rgba,
     pub panel_radius: f32,
+    /// How dark the settings overlay dims the screen (0–1).
+    pub overlay_dim: f32,
     pub control_fill: Rgba,
     pub control_track: Rgba,
     pub control_roundness: f32,
@@ -158,6 +160,7 @@ fn from_tokens(id: &str, label: String, glass: bool, t: &Tokens) -> Theme {
         panel_row_hover: c("panel-row-hover"),
         panel_control: c("panel-control"),
         panel_radius: n("panel-radius", 8.0),
+        overlay_dim: n("overlay-dim", 0.8),
         control_fill: c("control-fill"),
         control_track: c("control-track"),
         control_roundness: n("control-roundness", 1.0),

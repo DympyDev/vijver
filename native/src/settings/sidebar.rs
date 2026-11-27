@@ -1,0 +1,422 @@
+//! Settings → Appearance → Sidebar (the Svelte port's `SidebarPage`, `WidgetField`,
+//! `AppListField` and `ClaudeHooksField`): every widget with a show/hide toggle, its
+//! place (top or bottom stack, and the order), whether it stays while collapsed, and
+//! its own settings, saved under `[widgets.<name>]` in config.toml. Shown widgets come
+//! first in sidebar order: top, then bottom.
+//!
+//! Installing, updating and removing third-party widgets (.zip) isn't ported yet.
+
+use nsh_core::element::input;
+use nsh_core::prelude::*;
+
+use super::controls::*;
+use super::widgets::{self, Info, Kind, Setting};
+use crate::config::Config;
+use crate::hub::{self, AppHandle};
+use crate::services::apps::{self, App};
+use crate::ui::*;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Top,
+    Bottom,
+    Off,
+}
+
+fn save_list(key: &'static str, list: Vec<String>) {
+    std::thread::spawn(move || {
+        if let Err(e) = crate::config::set_value(&AppHandle, key, widgets::strings_item(&list)) {
+            log::warn!("settings: {key}: {e}");
+        }
+    });
+}
+
+/// The known widgets in each stack (a name in both shows in the top one, as the
+/// sidebar does).
+fn stacks(c: &Config, all: &[Info]) -> (Vec<String>, Vec<String>) {
+    let known = |n: &String| all.iter().any(|w| &w.name == n);
+    let mut top: Vec<String> = Vec::new();
+    for n in c.sidebar.cards.iter().filter(|n| known(n)) {
+        if !top.contains(n) {
+            top.push(n.clone());
+        }
+    }
+    let mut bottom: Vec<String> = Vec::new();
+    for n in c.sidebar.bottom.iter().filter(|n| known(n) && !top.contains(n)) {
+        if !bottom.contains(n) {
+            bottom.push(n.clone());
+        }
+    }
+    (top, bottom)
+}
+
+/// Write the stacks that changed, keeping names this version doesn't know where they
+/// were (a newer widget, say).
+fn set_stacks(c: &Config, all: &[Info], top: Vec<String>, bottom: Vec<String>) {
+    let (old_top, old_bottom) = stacks(c, all);
+    let unknown = |list: &[String]| list.iter().filter(|n| !all.iter().any(|w| &w.name == *n)).cloned().collect::<Vec<_>>();
+    if top != old_top {
+        save_list("sidebar.cards", [top, unknown(&c.sidebar.cards)].concat());
+    }
+    if bottom != old_bottom {
+        save_list("sidebar.bottom", [bottom, unknown(&c.sidebar.bottom)].concat());
+    }
+}
+
+// ---------- the fields ----------
+
+fn apps_field(widget: String, max: usize, current: impl Fn() -> Vec<String> + 'static) -> View {
+    let current = {
+        let m = computed(current);
+        move || m.get()
+    };
+    let index = signal(Vec::<App>::new());
+    spawn(async move {
+        if let Ok(list) = background(async { apps::launcher_apps() }).await {
+            index.set(list);
+        }
+    });
+    let query = signal(String::new());
+    let name_of = move |id: &str| index.get().into_iter().find(|a| a.id == id).map(|a| a.name).unwrap_or_else(|| format!("{id} (not installed)"));
+    let save = {
+        let widget = widget.clone();
+        move |list: Vec<String>| widgets::set(&widget, "apps", widgets::strings_item(&list))
+    };
+    let save2 = save.clone();
+    let matches = move || {
+        let q = query.get();
+        if q.trim().is_empty() {
+            return Vec::new();
+        }
+        let pinned = current();
+        let mut found: Vec<(f32, App)> = index
+            .get()
+            .into_iter()
+            .filter(|a| !pinned.contains(&a.id))
+            .filter_map(|a| {
+                let s = crate::launcher::search::score(&q, &a.name);
+                (s >= 0.0).then_some((s, a))
+            })
+            .collect();
+        found.sort_by(|a, b| b.0.total_cmp(&a.0));
+        found.into_iter().take(5).map(|(_, a)| a).collect::<Vec<_>>()
+    };
+    view()
+        .gap(px(6.0))
+        .child(each(
+            move || current().into_iter().enumerate().collect::<Vec<_>>(),
+            |(i, id): &(usize, String)| (*i, id.clone()),
+            move |item, _| {
+                let (i, id) = item.get_untracked();
+                let save = save.clone();
+                view()
+                    .h(px(36.0))
+                    .px(px(12.0))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .rounded(px(10.0))
+                    .bg(tok(|t| fade(t.panel_text, 0.06)))
+                    .child(ui(move || SharedString::from(name_of(&id)), 13.0).flex_1().number_of_lines(1))
+                    .child(ui("×", 16.0).opacity(0.6).hover(|s| s.opacity(1.0)).on_press(move || {
+                        let mut list = current();
+                        if i < list.len() {
+                            list.remove(i);
+                        }
+                        save(list);
+                    }))
+            },
+        ))
+        .child(
+            view().h(px(36.0)).rounded(px(10.0)).bg(tok(|t| fade(t.panel_text, 0.08))).hide_if(move || current().len() >= max).child(
+                input()
+                    .absolute()
+                    .inset_0()
+                    .px(px(12.0))
+                    .placeholder("Add an app…")
+                    .placeholder_color(move || Hsla::from(fade(theme().text, 0.4)))
+                    .font_family(move || SharedString::from(theme().font))
+                    .text_size(px(13.0))
+                    .text_color(tok(|t| t.text))
+                    .value(move || query.get())
+                    .on_change(move |s: &str| query.set(s.to_string())),
+            ),
+        )
+        .child(each(matches, |a: &App| a.id.clone(), move |a, _| {
+            let app = a.get_untracked();
+            let save = save2.clone();
+            view()
+                .h(px(32.0))
+                .px(px(12.0))
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .rounded(px(8.0))
+                .hover(|s| s.bg(tok(|t| t.panel_row_hover)))
+                .on_press(move || {
+                    let mut list = current();
+                    list.push(app.id.clone());
+                    query.set(String::new());
+                    save(list);
+                })
+                .child(ui("+", 14.0).opacity(0.6))
+                .child(ui(a.get_untracked().name, 13.0))
+        }))
+}
+
+fn claude_hooks_field() -> View {
+    let status = signal(None::<Result<(bool, bool), String>>);
+    let refresh = move || {
+        spawn(async move {
+            let r = background(async { crate::services::claude_hooks::claude_hooks_status().map(|s| (s.installed, s.current)) }).await;
+            status.set(Some(r.unwrap_or_else(|e| Err(e.to_string()))));
+        });
+    };
+    refresh();
+    let act = move |install: bool| {
+        spawn(async move {
+            let r = background(async move {
+                if install { crate::services::claude_hooks::claude_hooks_install() } else { crate::services::claude_hooks::claude_hooks_uninstall() }
+            })
+            .await;
+            if let Ok(Err(e)) = r {
+                log::warn!("claude hooks: {e}");
+            }
+            refresh();
+        });
+    };
+    let label = move || {
+        SharedString::from(match status.get() {
+            None => "…".to_string(),
+            Some(Err(e)) => e,
+            Some(Ok((false, _))) => "Not installed: states are inferred from the session files.".into(),
+            Some(Ok((true, true))) => "Installed for this vijver-rs.exe: exact states.".into(),
+            Some(Ok((true, false))) => "Installed for another Vijver (the Tauri app's vijver.exe, say).".into(),
+        })
+    };
+    view()
+        .gap(px(8.0))
+        .child(ui(label, 12.0).line_height(px(17.0)).opacity(0.7))
+        .child(
+            view()
+                .flex_row()
+                .gap(px(8.0))
+                .child(pill(move || SharedString::from(if status.get().is_some_and(|s| s.is_ok_and(|(i, c)| i && !c)) { "Point them here" } else { "Install" }), true, move || act(true)).hide_if(move || status.get().is_some_and(|s| s.is_ok_and(|(i, c)| i && c))))
+                .child(pill("Remove", false, move || act(false)).hide_if(move || !status.get().is_some_and(|s| s.is_ok_and(|(i, _)| i)))),
+        )
+}
+
+/// One setting of `widget`.
+fn field_for(widget: String, setting: Setting, config: ReadSignal<Option<Config>>) -> View {
+    let c = move || config.get().unwrap_or_default();
+    let label_col = view()
+        .flex_1()
+        .gap(px(2.0))
+        .child(ui(setting.label.clone(), 14.0))
+        .child(ui(setting.note.clone().unwrap_or_default(), 12.0).opacity(0.5).hide_if({
+            let empty = setting.note.is_none();
+            move || empty
+        }));
+    let (w, s) = (widget.clone(), setting.clone());
+    let current = move || widgets::value(&c(), &w, &s);
+    let control: AnyElement = match setting.kind.clone() {
+        Kind::Toggle(_) => {
+            let w = widget.clone();
+            let key = setting.key.clone();
+            let current = current.clone();
+            let on = computed(move || current().as_bool().unwrap_or(false));
+            toggle(move || on.get(), || false, 0.12, move |on| widgets::set(&w, &key, toml_edit::value(on))).into_element()
+        }
+        Kind::Choice { options, .. } => {
+            let w = widget.clone();
+            let key = setting.key.clone();
+            let (w2, s2) = (widget.clone(), setting.clone());
+            let cur = move || widgets::value(&config.get().unwrap_or_default(), &w2, &s2).as_str().unwrap_or("").to_string();
+            choice(options, cur, move |v| widgets::set(&w, &key, toml_edit::value(v))).into_element()
+        }
+        Kind::Number { min, max, step, unit, zero, .. } => {
+            let w = widget.clone();
+            let key = setting.key.clone();
+            let (w2, s2) = (widget.clone(), setting.clone());
+            let cur = move || widgets::number_of(&widgets::value(&config.get().unwrap_or_default(), &w2, &s2));
+            let (w3, k3) = (w.clone(), key.clone());
+            stepper(cur, min, max, step, unit, zero, move |v| widgets::set(&w3, &k3, widgets::number_item(v))).into_element()
+        }
+        Kind::Text { placeholder, .. } => {
+            let w = widget.clone();
+            let key = setting.key.clone();
+            let (w2, s2) = (widget.clone(), setting.clone());
+            let cur = move || widgets::value(&config.get().unwrap_or_default(), &w2, &s2).as_str().unwrap_or("").to_string();
+            let placeholder: &'static str = Box::leak(placeholder.into_boxed_str());
+            view().w(px(220.0)).child(field(cur, placeholder, move |v| widgets::set(&w, &key, toml_edit::value(v.trim())))).into_element()
+        }
+        Kind::Apps { max } => {
+            let (w2, s2) = (widget.clone(), setting.clone());
+            let cur = move || {
+                widgets::value(&config.get().unwrap_or_default(), &w2, &s2)
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default()
+            };
+            return view().gap(px(8.0)).child(label_col).child(apps_field(widget, max, cur));
+        }
+        Kind::ClaudeHooks => return view().gap(px(8.0)).child(label_col).child(claude_hooks_field()),
+    };
+    view().flex_row().items_center().gap(px(12.0)).child(label_col).child(control)
+}
+
+// ---------- the page ----------
+
+pub fn sidebar_page() -> View {
+    let config = hub::subscribe::<Config>("config");
+    let c = move || config.get().unwrap_or_default();
+    let open = signal(None::<String>);
+    // Rows: shown widgets in sidebar order (top, then bottom), then the rest.
+    let rows = move || {
+        let cfg = c();
+        let all = widgets::all(&cfg);
+        let (top, bottom) = stacks(&cfg, &all);
+        let info = |n: &String| all.iter().find(|w| &w.name == n).cloned();
+        let mut out: Vec<(Info, Place)> = top.iter().filter_map(info).map(|i| (i, Place::Top)).collect();
+        out.extend(bottom.iter().filter_map(info).map(|i| (i, Place::Bottom)));
+        out.extend(all.iter().filter(|w| !top.contains(&w.name) && !bottom.contains(&w.name)).cloned().map(|i| (i, Place::Off)));
+        out
+    };
+
+    let row_view = move |entry: ReadSignal<(Info, Place)>| {
+        let (info, _) = entry.get_untracked();
+        let name = info.name.clone();
+        let place = move || entry.get().1;
+        let shown = move || place() != Place::Off;
+        let name_open = name.clone();
+        let expanded = move || open.get().as_deref() == Some(name_open.as_str());
+        let (n1, n2, n3, n4, n5, n6) = (name.clone(), name.clone(), name.clone(), name.clone(), name.clone(), name.clone());
+
+        let show = move |on: bool| {
+            let cfg = c();
+            let all = widgets::all(&cfg);
+            let (mut top, mut bottom) = stacks(&cfg, &all);
+            if on {
+                top.push(n1.clone());
+            } else {
+                top.retain(|x| x != &n1);
+                bottom.retain(|x| x != &n1);
+            }
+            set_stacks(&cfg, &all, top, bottom);
+        };
+        // Up and down run through both stacks: down from the last top widget moves it
+        // to the start of the bottom stack, and up from the first bottom one back.
+        let shift = move |by: i64| {
+            let cfg = c();
+            let all = widgets::all(&cfg);
+            let (top, bottom) = stacks(&cfg, &all);
+            let mut list: Vec<String> = top.iter().cloned().chain(std::iter::once(String::new())).chain(bottom.iter().cloned()).collect();
+            let Some(i) = list.iter().position(|x| x == &n2) else { return };
+            let j = i as i64 + by;
+            if j < 0 || j as usize >= list.len() {
+                return;
+            }
+            list.swap(i, j as usize);
+            let d = list.iter().position(|x| x.is_empty()).unwrap_or(list.len());
+            set_stacks(&cfg, &all, list[..d].to_vec(), list[d + 1..].to_vec());
+        };
+        let set_place = move |p: String| {
+            let cfg = c();
+            let all = widgets::all(&cfg);
+            let (mut top, mut bottom) = stacks(&cfg, &all);
+            top.retain(|x| x != &n3);
+            bottom.retain(|x| x != &n3);
+            if p == "bottom" { bottom.push(n3.clone()) } else { top.push(n3.clone()) }
+            set_stacks(&cfg, &all, top, bottom);
+        };
+        let folds = move || c().sidebar.hide_collapsed.contains(&n4);
+        let set_fold = move |v: String| {
+            let mut list: Vec<String> = c().sidebar.hide_collapsed.into_iter().filter(|x| x != &n5).collect();
+            if v == "hide" {
+                list.push(n5.clone());
+            }
+            save_list("sidebar.hide_collapsed", list);
+        };
+        let shift = std::rc::Rc::new(shift);
+        let arrow = move |glyph: &'static str, by: i64| {
+            view()
+                .w(px(28.0))
+                .h(px(28.0))
+                .rounded(px(14.0))
+                .items_center()
+                .justify_center()
+                .hover(|s| s.bg(tok(|t| fade(t.panel_text, 0.1))))
+                .hide_if(move || !shown())
+                .on_press({
+                    let shift = shift.clone();
+                    move || shift(by)
+                })
+                .child(ui(glyph, 14.0).opacity(0.7))
+        };
+        let header = view()
+            .h(px(50.0))
+            .pl(px(20.0))
+            .pr(px(12.0))
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                view()
+                    .flex_1()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .on_press(move || open.update(|o| *o = if o.as_deref() == Some(n6.as_str()) { None } else { Some(n6.clone()) }))
+                    .child(ui(info.title.clone(), 15.0).opacity(move || if shown() { 0.9f32 } else { 0.55 }))
+                    .child(ui("Third-party", 11.0).opacity(0.45).hide_if({
+                        let third = info.third_party;
+                        move || !third
+                    })),
+            )
+            .child(arrow("↑", -1))
+            .child(arrow("↓", 1))
+            .child(toggle(shown, || false, 0.12, show));
+
+        let mut body = view()
+            .gap(px(14.0))
+            .child(ui(info.description.clone(), 13.0).line_height(px(18.0)).opacity(0.6))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.0))
+                    .hide_if(move || !shown())
+                    .child(ui("Place", 14.0).flex_1())
+                    .child(choice(
+                        vec![("top".into(), "Top".into()), ("bottom".into(), "Bottom".into())],
+                        move || if place() == Place::Bottom { "bottom".into() } else { "top".into() },
+                        set_place,
+                    )),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(view().flex_1().gap(px(2.0)).child(ui("When collapsed", 14.0)).child(ui("Hide folds it away while the sidebar is collapsed.", 12.0).opacity(0.5)))
+                    .child(choice(vec![("show".into(), "Show".into()), ("hide".into(), "Hide".into())], move || if folds() { "hide".into() } else { "show".into() }, set_fold)),
+            );
+        for setting in info.settings.clone() {
+            body = body.child(field_for(name.clone(), setting, config));
+        }
+        let expanded2 = expanded.clone();
+        view()
+            .rounded(move || px(theme().panel_radius * if expanded2() { 2.0 } else { 1.5 }))
+            .overflow_hidden()
+            .bg(tok(|t| fade(t.panel_text, 0.06)))
+            .child(header)
+            .child(view().px(px(20.0)).pb(px(20.0)).hide_if(move || !expanded()).child(body))
+    };
+
+    let count = move || rows().iter().filter(|(_, p)| *p != Place::Off).count();
+    view()
+        .px(px(30.0))
+        .gap(px(6.0))
+        .child(ui(move || SharedString::from(format!("{} of {} widgets shown. Click a widget for its settings; the arrows change the order.", count(), rows().len())), 13.0).opacity(0.6).mb(px(6.0)))
+        .child(each(rows, |(i, _): &(Info, Place)| i.name.clone(), move |r, _| row_view(r)))
+}

@@ -154,7 +154,7 @@ pub fn icon(name: &str, size: f32, color: impl IntoReactive<AdaptiveColor>) -> n
 /// next to it and no `fs` grant.
 pub fn icon_path(name: &str) -> String {
     use base64::Engine;
-    const ICONS: [(&str, &str); 58] = [
+    const ICONS: [(&str, &str); 64] = [
         ("balanced", include_str!("../assets/icons/balanced.svg")),
         ("balanced-active", include_str!("../assets/icons/balanced-active.svg")),
         ("battery-plus", include_str!("../assets/icons/battery-plus.svg")),
@@ -178,6 +178,12 @@ pub fn icon_path(name: &str) -> String {
         ("session-system", include_str!("../assets/icons/session-system.svg")),
         ("install-check", include_str!("../assets/icons/install-check.svg")),
         ("install-cross", include_str!("../assets/icons/install-cross.svg")),
+        ("accordion-chevron", include_str!("../assets/icons/accordion-chevron.svg")),
+        ("settings-bluetooth", include_str!("../assets/icons/settings-bluetooth.svg")),
+        ("settings-information", include_str!("../assets/icons/settings-information.svg")),
+        ("updates-available", include_str!("../assets/icons/updates-available.svg")),
+        ("updates-complete", include_str!("../assets/icons/updates-complete.svg")),
+        ("updates-restart", include_str!("../assets/icons/updates-restart.svg")),
         ("bell", include_str!("../assets/icons/bell.svg")),
         ("brightness", include_str!("../assets/icons/brightness.svg")),
         ("bt-bluetooth", include_str!("../assets/icons/bt-bluetooth.svg")),

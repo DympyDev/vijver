@@ -25,8 +25,9 @@ core. It was chosen over Slint, GPUI and iced because it covers both halves of t
 | Sidebar | One transparent, click-through, topmost AppBar per display (both screens), DPI-correct, card stacks from `config.toml` (`cards`, `bottom`, `hide_collapsed`), collapse with Pond's two-stage motion |
 | Theme | Same theme files and `config.toml` `theme`; semantic tokens become one typed `Theme` signal; live switching; bundled fonts (Onest, Advent Pro, Instrument Serif) |
 | Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, Notifications (count, senders, inline preview), Shortcuts (pinned apps), Installs, Claude Code, bottom controls (mute, collapse); the rest show "not ported" |
-| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom; the Wi-Fi panel (on/off toggle, networks, join with a password, connecting status, details with Disconnect / Forget), opened from Wi-Fi in the bottom controls, whose icon shows the connection state; the Bluetooth panel (paired devices, nearby and pairing, details, PIN confirmation), opened through IPC as Settings isn't ported; the notification center (the Action Center's notifications, header with Clear all, cards), from the notifications card, centred on it |
-| IPC | `vijver-rs ipc sidebar\|panel\|volume\|media\|app …` (the Tauri app's syntax) through NSH's single instance |
+| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom; the Wi-Fi panel (on/off toggle, networks, join with a password, connecting status, details with Disconnect / Forget), opened from Wi-Fi in the bottom controls, whose icon shows the connection state; the Bluetooth panel (paired devices, nearby and pairing, details, PIN confirmation), opened from Settings' Bluetooth card or IPC; the notification center (the Action Center's notifications, header with Clear all, cards), from the notifications card, centred on it |
+| Settings | Pond's overlay: category cards, session buttons, power modes, updates badge; Appearance (themes, brightness), Sidebar (widgets, order, widget settings), System and Information pages; the theme editor isn't ported |
+| IPC | `vijver-rs ipc sidebar\|panel\|settings\|launcher\|volume\|media\|theme\|installs\|updates\|feedback\|app …` (the Tauri app's syntax) through NSH's single instance |
 | Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios, bluetooth, notifications, apps, clipboard, installs, claude, claude_hooks, procs, brightness, keyboard: **copied from `src-tauri` with only their imports changed** (Bluetooth's async commands became plain functions) |
 | Widgets | `examples/native-widgets/counter`: TSX compiled in-process and run sandboxed inside its card, themed, using Vijver's own Rust components |
 
@@ -159,7 +160,7 @@ with Pond's two-frame connecting animation), details (Windows settings, Remove d
 service ported with one real change: `bt_set_enabled`, `bt_pair` and `bt_unpair` were async Tauri commands around
 `spawn_blocking`; natively they are plain blocking functions the panel runs on a thread.
 
-In Vijver the Bluetooth panel opens from Settings (not ported) or IPC, so this also brought **IPC** (`ipc.rs`):
+In Vijver the Bluetooth panel opens from Settings (ported later) or IPC, so this also brought **IPC** (`ipc.rs`):
 `vijver-rs ipc sidebar|panel|volume|media|app …` in the Tauri app's syntax, on NSH's single instance
 (`AppOptions::single_instance`: a second launch hands its command line over and exits). Two things to know: NSH
 hands the arguments over *without* the program's path, and a launch that only forwards must not start the services
@@ -241,7 +242,7 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 
 ## Not done
 
-- Settings and the
+- The
   theme editor; notifications, installs, shortcuts, Claude, Docker, stopwatch and weather cards; minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.
@@ -265,11 +266,12 @@ system at the bottom).
   (an SVG drawn natively), check, failure and dismiss; checked with jobs fed through `ipc installs update`
 - [ ] App updates: the service, `winget upgrade` checks, the elevated `update-worker` and `ipc updates check|start`
   are ported; the worker was checked with an empty plan (it exits without starting a shell), not with a real
-  update, which installs software. The updates badge lives in Settings, which isn't ported
+  update, which installs software. The updates badge is in Settings now (it showed "8 updates available"); not
+  clicked
 - [x] Claude Code card (`cards/claude.rs`, 221 lines against 237) and `vijver-rs hook`: checked with the real
   sessions (titles, states, "waiting" count, pulsing dots, collapsed dots); it reads the state files the hooks the
-  Tauri app installed keep writing. Not checked: opening a session (a click). Installing the hooks for
-  `vijver-rs` belongs in Settings (the services' install and uninstall are ported)
+  Tauri app installed keep writing. Not checked: opening a session (a click). Settings' Claude Code widget
+  settings install the hooks, point them at `vijver-rs` or remove them (not clicked: it edits Claude's settings)
 - [x] Toasts beside the collapsed sidebar (`toast.rs`, 93 lines against 123): a window that never takes the focus,
   sized to its card, reusing the center's card; checked with a test toast (placement, no focus taken, gone after
   8 s, none while expanded). Not checked: its hover, dismiss and click
@@ -279,12 +281,22 @@ system at the bottom).
   the audio service back to the Tauri original's `shell::osd::show`. Checked with `ipc feedback <kind>` (new, shows
   the current value without changing it): all three inline and in the window, at Pond's places, focus kept. Not
   checked: real key presses (they change the volume, brightness or layout), the fullscreen case
-- [ ] Settings overlay: theme picker, sidebar cards and order, widget settings, system (autostart, session buttons), information
+- [x] Settings overlay (`settings/`, 1,809 lines: the overlay, its controls, the widget-settings registry ported
+  from `widgets.ts`, the pages): Pond's full-screen dim over the system blur, the category cards and session
+  buttons in a shuffled 28 ms reveal, the power-mode selector, the updates badge, and the pages as a modal
+  (Escape goes back, then closes; a click on the dim closes). Appearance (theme grid, brightness, Wallpaper and
+  Display links), Sidebar (every widget with order arrows, show toggle, top / bottom, collapsed, and its own
+  settings: toggles, choices, numbers, text, the pinned-apps picker, Claude hooks), System (Start with Windows as
+  the Run key "Vijver (native)", launcher hotkey, web search, toasts, indicators, notification access, Windows
+  links, config.toml) and Information (system info). Opens from Settings in the bottom controls (now Pond's
+  joined four-button row) or `ipc settings toggle|open [page]|close`. Checked: every page renders with live
+  values, Escape back and close, the Settings button's selected state. Not clicked: anything that changes the
+  system or config (session buttons, power modes, toggles, theme tiles)
 - [ ] Third-party widgets you have installed: HTML ones (Counter) need porting to TSX, or a compatibility path
   (NSH has WebView2 views, which could host the existing HTML widgets as they are)
 
 **Also in the Tauri app**
-- [ ] Theme editor; `theme set` / `config reload` IPC
+- [ ] Theme editor (Settings, part 2: Appearance has the theme grid but no edit / new / import); `config reload` IPC
 - [ ] Docker, Stopwatch (and its IPC) and Weather cards; screenshot preview; brightness
 - [ ] Glass cards over the blurred wallpaper (`card-backdrop: wallpaper`)
 - [ ] Minimap drag-and-drop between workspaces
@@ -297,6 +309,8 @@ system at the bottom).
   screen's scale from `GetDpiForMonitor` (100 % here) while Windows gives windows on it 144 DPI
   (`GetDpiForWindow`, as the Tauri app and the AppBar code see it); the two disagree since that screen's setup
   changed. Blocks using the launcher there.
+- [ ] Settings' dim reads lighter than the Tauri overlay's (mid grey over the desktop, not near-black): NSH's
+  blur layer under the theme's `overlay-dim` tint isn't the Tauri app's tinted acrylic. Needs a side-by-side.
 
 ## Recommendation
 

@@ -1,0 +1,596 @@
+//! Settings (Pond's settings/Window.qml; the Tauri app's `shell/settings.rs` and
+//! `windows/settings/Settings.svelte`): a dimmed overlay over the whole screen with the
+//! category cards and session buttons revealed in a shuffled stagger, the power-mode
+//! selector on the right edge and the updates badge at the bottom; pages open as a
+//! centred modal. Escape goes back a page, then closes; clicking the dim closes.
+//!
+//! Pages: Appearance (the theme grid, brightness, the Sidebar page), System and
+//! Information. The theme editor isn't ported yet.
+
+mod controls;
+mod pages;
+mod sidebar;
+pub mod widgets;
+
+use std::cell::Cell;
+use std::time::Duration;
+
+use nsh_core::desktop::{WindowAttributes, WindowCloseCause, WindowKind, WindowLevel, WindowPosition};
+use nsh_core::element::desktop::{displays, window};
+use nsh_core::keymap::When;
+use nsh_core::prelude::*;
+
+use crate::cards::SidebarCx;
+use crate::config::Config;
+use crate::hub::{self, AppHandle};
+use crate::services::installs::InstallsState;
+use crate::services::power::BatteryState;
+use crate::ui::*;
+use controls::ui;
+
+#[derive(Clone, Copy)]
+struct Open {
+    /// The sidebar it opened from (its screen).
+    cx: SidebarCx,
+    /// The window that had the focus, to give it back.
+    previous: isize,
+    revision: u32,
+}
+
+impl PartialEq for Open {
+    fn eq(&self, other: &Self) -> bool {
+        self.cx.display == other.cx.display && self.previous == other.previous && self.revision == other.revision
+    }
+}
+
+thread_local! {
+    static OPEN: Cell<Option<Signal<Option<Open>>>> = const { Cell::new(None) };
+    static PAGE: Cell<Option<Signal<Vec<&'static str>>>> = const { Cell::new(None) };
+    static REVISION: Cell<u32> = const { Cell::new(0) };
+}
+
+fn state() -> Signal<Option<Open>> {
+    OPEN.with(|c| match c.get() {
+        Some(s) => s,
+        None => {
+            let s = Owner::detached().run(|| signal(None));
+            c.set(Some(s));
+            s
+        }
+    })
+}
+
+/// The page stack: empty for the category cards, the open page last.
+fn pages() -> Signal<Vec<&'static str>> {
+    PAGE.with(|c| match c.get() {
+        Some(s) => s,
+        None => {
+            let s = Owner::detached().run(|| signal(Vec::new()));
+            c.set(Some(s));
+            s
+        }
+    })
+}
+
+/// Whether Settings is open over `display` (the bottom controls' Settings button).
+pub fn is_open_on(display: u64) -> bool {
+    state().get().is_some_and(|o| o.cx.display == display)
+}
+
+/// The IPC's page names ("" for the category cards).
+pub fn page_name(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "" => "",
+        "appearance" => "appearance",
+        "sidebar" => "sidebar",
+        "system" => "system",
+        "information" => "information",
+        _ => return None,
+    })
+}
+
+/// Open Settings over `cx`'s screen, at `page` ("" for the category cards).
+pub fn open(cx: SidebarCx, page: &'static str) {
+    crate::popup::close(false);
+    let previous = state().get_untracked().map(|o| o.previous).unwrap_or_else(crate::win::foreground);
+    let revision = REVISION.with(|r| {
+        r.set(r.get() + 1);
+        r.get()
+    });
+    pages().set(if page.is_empty() { Vec::new() } else { vec![page] });
+    state().set(Some(Open { cx, previous, revision }));
+}
+
+pub fn close(give_back: bool) {
+    let s = state();
+    let Some(o) = s.get_untracked() else { return };
+    s.set(None);
+    pages().set(Vec::new());
+    if give_back {
+        spawn(async move {
+            let _ = run_on_main_thread(move || crate::win::set_foreground(o.previous)).await;
+        });
+    }
+}
+
+pub fn toggle(cx: SidebarCx) {
+    match state().get_untracked() {
+        Some(o) if o.cx.display == cx.display => close(true),
+        _ => open(cx, ""),
+    }
+}
+
+fn open_page(page: &'static str) {
+    pages().update(|p| p.push(page));
+}
+
+fn back() {
+    let p = pages();
+    if p.get_untracked().is_empty() {
+        close(true);
+    } else {
+        p.update(|p| {
+            p.pop();
+        });
+    }
+}
+
+/// `ms-settings:` pages and the config file: open them and close Settings.
+fn navigate(uri: &'static str) {
+    close(false);
+    std::thread::spawn(move || {
+        let target = if uri == "vijver:config" { crate::paths::config_file().to_string_lossy().to_string() } else { uri.to_string() };
+        if let Err(e) = crate::services::open_uri(&target) {
+            log::warn!("settings: {e}");
+        }
+    });
+}
+
+/// Pond's session buttons: close the overlay first, then act.
+fn session(action: &'static str) {
+    close(false);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        if let Err(e) = crate::services::apps::system_action(action.to_string()) {
+            log::warn!("session action: {e}");
+        }
+    });
+}
+
+/// Keep the Run key in step with `[startup] autostart` (in the app root).
+pub fn follow_autostart(config: ReadSignal<Option<Config>>) {
+    let last = std::rc::Rc::new(Cell::new(None::<bool>));
+    effect(move || {
+        let Some(on) = config.get().map(|c| c.startup.autostart) else { return };
+        if last.replace(Some(on)) != Some(on) {
+            std::thread::spawn(move || pages::apply_autostart(on));
+        }
+    });
+}
+
+// ---------- the overlay ----------
+
+fn attributes() -> WindowAttributes {
+    let mut a = WindowAttributes::default();
+    a.transparent = Some(true);
+    a.taskbar = Some(false);
+    a.level = Some(WindowLevel::AboveDock);
+    a.close_on_blur = Some(true);
+    // Escape goes back a page first (below).
+    a.close_on_escape = Some(false);
+    a.shadow = Some(false);
+    a.resizable = Some(false);
+    a.movable = Some(false);
+    a
+}
+
+/// The settings window, while it's open (in the app root).
+pub fn settings_window() -> impl IntoElement {
+    each(
+        move || state().get().into_iter().collect::<Vec<_>>(),
+        |o: &Open| o.revision,
+        |o, _| {
+            let open = o.get_untracked();
+            let Some(d) = displays().into_iter().find(|d| d.id.0 == open.cx.display) else { return view().into_element() };
+            window()
+                .id("settings")
+                .kind(WindowKind::Popup)
+                .title("Vijver settings")
+                .default_position(WindowPosition::At(d.bounds.origin))
+                .default_size(d.bounds.size)
+                .attributes(attributes())
+                .on_open_change(|e| close(e.reason != WindowCloseCause::Blur))
+                .content(move || overlay(open.cx, d.bounds.size))
+                .into_element()
+        },
+    )
+}
+
+/// Pond: cards appear one by one in a random order, 28 ms apart.
+fn shuffled() -> [usize; 8] {
+    let mut order = [0, 1, 2, 3, 4, 5, 6, 7];
+    let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() as u64).unwrap_or(7) | 1;
+    for i in (1..order.len()).rev() {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        order.swap(i, (seed % (i as u64 + 1)) as usize);
+    }
+    order
+}
+
+fn reveal_style(v: View, shown: impl Fn() -> bool + Copy + 'static) -> View {
+    v.opacity(move || if shown() { 1.0f32 } else { 0.0 })
+        .scale(move || if shown() { 1.0f32 } else { 0.86 })
+        .transition()
+        .duration(180.0)
+        .pointer_events(move || if shown() { PointerEvents::Auto } else { PointerEvents::None })
+}
+
+fn category(name: &'static str, glyph: &'static str, size: (f32, f32), shown: impl Fn() -> bool + Copy + 'static, on_press: impl Fn() + 'static) -> View {
+    let hovered = signal(false);
+    reveal_style(
+        view()
+            .w(px(264.0))
+            .h(px(264.0))
+            .rounded(move || px(theme().panel_radius * 2.0))
+            .overflow_hidden()
+            .bg(move || {
+                let t = theme();
+                if t.light { fade(t.panel_fill, if hovered.get() { 0.85 } else { 0.6 }) } else { fade(t.panel_text, if hovered.get() { 0.2 } else { 0.12 }) }
+            })
+            .border_1()
+            .border_color(move || if hovered.get() { fade(theme().accent, 0.45) } else { theme().panel_outline })
+            .transition_colors()
+            .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+            .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+            .on_press(on_press)
+            .child(
+                view()
+                    .absolute()
+                    .left(px(30.0))
+                    .top(px(30.0))
+                    .w(px(48.0))
+                    .h(px(48.0))
+                    .items_center()
+                    .justify_center()
+                    // Pond's illustrations are white; on light themes they're dark.
+                    .child(image(icon_path(glyph)).w(px(size.0)).h(px(size.1)).tint_color(tok(|t| if t.light { Rgba { r: 0.1, g: 0.1, b: 0.1, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }))),
+            )
+            .child(
+                text(name)
+                    .absolute()
+                    .left(px(30.0))
+                    .bottom(px(26.0))
+                    .font_family(move || SharedString::from(theme().font_display))
+                    .text_size(px(32.0))
+                    .letter_spacing(px(-0.64))
+                    .text_color(tok(|t| t.text)),
+            ),
+        shown,
+    )
+}
+
+fn session_button(name: &'static str, glyph: &'static str, color: fn(&crate::theme::Theme) -> Rgba, dot: bool, shown: impl Fn() -> bool + Copy + 'static, action: &'static str) -> View {
+    let hovered = signal(false);
+    let deep = |c: Rgba| {
+        let l = crate::theme::luminance(c);
+        if l > 0.3 { mix(c, Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, 0.3) } else { mix(c, Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, 0.22) }
+    };
+    reveal_style(
+        view()
+            .w(px(127.0))
+            .h(px(127.0))
+            .child(
+                view()
+                    .absolute()
+                    .inset_0()
+                    .rounded(move || px(theme().panel_radius * 1.5))
+                    .items_center()
+                    .justify_center()
+                    .bg(move || {
+                        let t = theme();
+                        if hovered.get() { color(&t) } else if t.light { fade(t.panel_fill, 0.6) } else { fade(t.panel_text, 0.12) }
+                    })
+                    .border_1()
+                    .border_color(tok(|t| t.panel_outline))
+                    .transition_colors()
+                    .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                    .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                    .on_press(move || session(action))
+                    .child(
+                        view()
+                            .w(px(80.0))
+                            .h(px(80.0))
+                            .rounded(move || px(40.0 * theme().control_roundness))
+                            .items_center()
+                            .justify_center()
+                            .bg(move || {
+                                let t = theme();
+                                if hovered.get() { deep(color(&t)) } else { fade(t.panel_text, if t.light { 0.07 } else { 0.15 }) }
+                            })
+                            .child(image(icon_path(glyph)).w(px(32.0)).h(px(32.0)).tint_color(move || {
+                                let t = theme();
+                                if hovered.get() {
+                                    if crate::theme::luminance(deep(t.status_good)) > 0.4 { Rgba { r: 0.11, g: 0.11, b: 0.1, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }
+                                } else {
+                                    t.panel_text
+                                }
+                            })),
+                    )
+                    .child(view().absolute().left(px(110.0)).top(px(11.0)).w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(tok(|t| t.status_danger)).hide_if(move || !dot)),
+            )
+            .child(
+                // The name, beside it while hovered.
+                text(name)
+                    .absolute()
+                    .left(px(143.0))
+                    .top(px(45.0))
+                    .font_family(move || SharedString::from(theme().font_display))
+                    .text_size(px(32.0))
+                    .line_height(px(36.0))
+                    .letter_spacing(px(-0.64))
+                    .text_color(move || color(&theme()))
+                    .opacity(move || if hovered.get() { 0.7f32 } else { 0.0 })
+                    .transition_opacity()
+                    .pointer_events(PointerEvents::None),
+            ),
+        shown,
+    )
+}
+
+/// Pond's power-mode selector on the right edge.
+fn profiles() -> View {
+    let battery = hub::subscribe::<BatteryState>("battery");
+    let current = move || battery.get().and_then(|b| b.profile);
+    let modes: [(&'static str, &'static str, fn(&crate::theme::Theme) -> Rgba); 3] =
+        [("eco", "Eco", |t| t.status_good), ("balanced", "Balanced", |t| t.status_special), ("performance", "Performance", |t| t.status_warning)];
+    let mut body = view().w(px(56.0)).h(px(136.0)).rounded(px(12.0)).bg(tok(|t| fade(t.panel_text, 0.14))).items_center().justify_center();
+    for (id, name, accent) in modes {
+        let hovered = signal(false);
+        let selected = move || current().as_deref() == Some(id);
+        let lit = move || selected() || hovered.get();
+        body = body.child(
+            view()
+                .w(px(40.0))
+                .h(px(40.0))
+                .rounded(px(20.0))
+                .items_center()
+                .justify_center()
+                .bg(move || {
+                    let t = theme();
+                    if selected() { fade(accent(&t), 0.1) } else if hovered.get() { fade(t.panel_text, 0.06) } else { Rgba { a: 0.0, ..t.panel_text } }
+                })
+                .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+                .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                .on_press(move || {
+                    std::thread::spawn(move || {
+                        if let Err(e) = crate::services::power::power_set_profile(AppHandle, id.to_string()) {
+                            log::warn!("power mode: {e}");
+                        }
+                    });
+                })
+                .child(
+                    image(move || SharedString::from(icon_path(&if lit() { format!("{id}-active") } else { id.to_string() })))
+                        .w(px(20.0))
+                        .h(px(20.0))
+                        .tint_color(move || if lit() { accent(&theme()) } else { theme().panel_text })
+                        .opacity(move || if lit() { 1.0f32 } else { 0.5 }),
+                )
+                .child(
+                    text(name)
+                        .absolute()
+                        .right(px(56.0))
+                        .font_family(move || SharedString::from(theme().font_display))
+                        .text_size(px(20.0))
+                        .text_color(move || accent(&theme()))
+                        .opacity(move || if hovered.get() { 0.7f32 } else { 0.0 })
+                        .pointer_events(PointerEvents::None),
+                ),
+        );
+    }
+    view()
+        .w(px(56.0))
+        .h(px(143.0))
+        .hide_if(move || current().is_none())
+        .child(view().absolute().left(px(20.0)).top(px(0.0)).w(px(16.0)).h(px(5.0)).rounded(px(2.0)).bg(tok(|t| fade(t.panel_text, 0.14))))
+        .child(body.absolute().top(px(7.0)))
+}
+
+/// Pond's updates badge: what winget found, Updating with the dots, Update complete,
+/// Restart recommended; click to act.
+fn updates_badge() -> View {
+    let installs = hub::subscribe::<InstallsState>("installs");
+    let u = move || installs.get().map(|s| s.updates).unwrap_or_default();
+    let status = move || u().status;
+    let hovered = signal(false);
+    let frame = signal(0usize);
+    set_interval(Duration::from_millis(500), move || {
+        if status() == "updating" {
+            frame.update(|f| *f = (*f + 1) % 5)
+        }
+    });
+    let accent = move || if status() == "complete" { theme().status_good } else { theme().accent };
+    let restart_hovered = move || status() == "restart" && hovered.get();
+    let label = move || {
+        SharedString::from(match status().as_str() {
+            "available" if u().packages.len() > 1 => format!("{} updates available", u().packages.len()),
+            "available" => "Update available".into(),
+            "updating" => "Updating".into(),
+            "complete" => "Update complete".into(),
+            "restart" => if hovered.get() { "Click to restart".into() } else { "Restart recommended".into() },
+            _ => String::new(),
+        })
+    };
+    let dot_colors: [fn(&crate::theme::Theme) -> Rgba; 5] = [|t| t.accent, |t| t.status_caution, |t| t.status_special, |t| t.status_warning, |t| t.status_good];
+    let mut dots = view().w(px(16.0)).h(px(16.0)).hide_if(move || status() != "updating");
+    for (i, (x, y)) in [(6.0, 0.0), (12.0, 6.0), (6.0, 12.0), (0.0, 6.0), (6.0, 6.0)].into_iter().enumerate() {
+        let color = dot_colors[i];
+        dots = dots.child(view().absolute().left(px(x)).top(px(y)).w(px(4.0)).h(px(4.0)).rounded(px(2.0)).bg(move || if frame.get() == i { color(&theme()) } else { fade(theme().panel_text, 0.2) }));
+    }
+    view()
+        .h(px(36.0))
+        .px(px(14.0))
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .rounded(px(18.0))
+        .bg(move || if restart_hovered() { accent() } else { fade(accent(), 0.1) })
+        .hide_if(move || status().is_empty())
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+        .on_press(move || match status().as_str() {
+            "available" => {
+                close(false);
+                std::thread::spawn(|| {
+                    if let Err(e) = crate::services::installs::updates_start(AppHandle) {
+                        log::warn!("updates: {e}");
+                    }
+                });
+            }
+            "complete" => crate::services::installs::updates_acknowledge(AppHandle),
+            "restart" => session("restart"),
+            _ => {}
+        })
+        .child(icon("updates-complete", 16.0, tok(|t| t.status_good)).hide_if(move || status() != "complete"))
+        .child(image(icon_path("updates-restart")).w(px(16.0)).h(px(16.0)).tint_color(move || if restart_hovered() { theme().on_accent } else { accent() }).hide_if(move || status() != "restart"))
+        .child(dots)
+        .child(ui(label, 14.0).font_weight(FontWeight::MEDIUM).text_color(move || if restart_hovered() { theme().on_accent } else { accent() }))
+        .child(icon("updates-available", 16.0, tok(|t| t.accent)).hide_if(move || status() != "available"))
+}
+
+/// Pond's modal: the page's title, its content (scrolling), the close button at its
+/// top right corner.
+fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
+    let title = match page {
+        "appearance" => "Appearance",
+        "system" => "System",
+        "information" => "Information",
+        "sidebar" => "Sidebar",
+        other => other,
+    };
+    let content: AnyElement = match page {
+        "appearance" => pages::appearance(open_page, navigate).into_element(),
+        "system" => pages::system(navigate).into_element(),
+        "information" => pages::information().into_element(),
+        "sidebar" => sidebar::sidebar_page().into_element(),
+        _ => ui("Not ported yet", 14.0).px(px(30.0)).into_element(),
+    };
+    let _ = cx;
+    view()
+        .w(px(580.0))
+        .max_h(px((height - 70.0).max(200.0)))
+        .rounded(move || px(theme().panel_radius * 4.0))
+        .border_1()
+        .border_color(tok(|t| t.panel_outline))
+        .windows_backdrop(move || theme().glass.then(nsh_core::WindowsBackdrop::default))
+        .bg(move || {
+            let t = theme();
+            if t.panel_gradient.is_empty() { t.panel_fill } else { t.panel_gradient[t.panel_gradient.len() / 2] }
+        })
+        // Clicks inside the modal don't reach the dim (which closes).
+        .on_press(|| {})
+        .child(
+            text(title)
+                .h(px(82.0))
+                .px(px(30.0))
+                .pt(px(20.0))
+                .font_family(move || SharedString::from(theme().font_display))
+                .text_size(px(32.0))
+                .line_height(px(42.0))
+                .letter_spacing(px(-0.64))
+                .text_color(tok(|t| t.text)),
+        )
+        .child(scroll().flex_shrink(1.0).child(view().pb(px(30.0)).child(content)))
+        .child(
+            view()
+                .absolute()
+                .right(px(-20.0))
+                .top(px(-13.0))
+                .w(px(40.0))
+                .h(px(40.0))
+                .rounded(px(12.0))
+                .items_center()
+                .justify_center()
+                .bg(tok(|t| t.panel_control))
+                .border_1()
+                .border_color(tok(|t| t.panel_outline))
+                .hover(|s| s.bg(tok(|t| t.accent)))
+                .on_press(back)
+                .child(icon("close", 20.0, tok(|t| t.panel_text))),
+        )
+}
+
+fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
+    let ranks = shuffled();
+    let step = signal(-1i32);
+    let page = move || pages().get().last().copied();
+    // The stagger runs each time the cards show.
+    let stagger = move || {
+        step.set(-1);
+        let task = std::rc::Rc::new(Cell::new(None::<Spawned<()>>));
+        let t = task.clone();
+        task.set(Some(set_interval(Duration::from_millis(28), move || {
+            if step.get_untracked() >= 7 {
+                if let Some(task) = t.take() {
+                    task.cancel();
+                }
+            } else {
+                step.update(|s| *s += 1);
+            }
+        })));
+    };
+    effect(move || {
+        if page().is_none() {
+            stagger();
+        }
+    });
+    let shown = move |slot: usize| move || step.get() >= ranks[slot] as i32;
+    on_key_with("escape", KeyOptions { when: When::Always, ..Default::default() }, move |_| back());
+
+    let categories = view()
+        .w(px(675.0))
+        .h(px(538.0))
+        .child(view().absolute().left(px(0.0)).top(px(0.0)).child(category("Appearance", "session-appearance", (48.0, 48.0), shown(0), || open_page("appearance"))))
+        .child(view().absolute().left(px(274.0)).top(px(0.0)).child(category("Bluetooth", "settings-bluetooth", (30.0, 48.0), shown(1), move || {
+            close(false);
+            crate::popup::toggle("bluetooth", cx);
+        })))
+        .child(view().absolute().left(px(0.0)).top(px(274.0)).child(category("System", "session-system", (42.0, 36.0), shown(2), || open_page("system"))))
+        .child(view().absolute().left(px(274.0)).top(px(274.0)).child(category("Information", "settings-information", (48.0, 48.0), shown(3), || open_page("information"))))
+        .child(view().absolute().left(px(548.0)).top(px(0.0)).child(session_button("Lock screen", "session-lock", |t| t.status_warning, false, shown(4), "lock")))
+        .child(view().absolute().left(px(548.0)).top(px(137.0)).child(session_button("Sleep", "session-sleep", |t| t.status_special, false, shown(5), "sleep")))
+        .child(view().absolute().left(px(548.0)).top(px(274.0)).child(session_button("Restart", "session-restart", |t| t.status_good, false, shown(6), "restart")))
+        .child(view().absolute().left(px(548.0)).top(px(411.0)).child(session_button("Power off", "session-power", |t| t.status_danger, true, shown(7), "shutdown")));
+
+    view()
+        .w(size.width)
+        .h(size.height)
+        .child(
+            // The dim: Pond's tint at the theme's overlay-dim over the system blur (the
+            // Tauri app's acrylic), so the translucent cards blur what's underneath; a
+            // click on it closes.
+            view()
+                .absolute()
+                .inset_0()
+                .child(view().absolute().inset_0().pointer_events(PointerEvents::None).windows_backdrop(|| Some(nsh_core::WindowsBackdrop::default())))
+                .child(view().absolute().inset_0().pointer_events(PointerEvents::None).bg(move || {
+                    let t = theme();
+                    let tint = if t.light { Rgba { r: 0.957, g: 0.953, b: 0.941, a: 1.0 } } else { Rgba { r: 0.063, g: 0.063, b: 0.063, a: 1.0 } };
+                    fade(tint, t.overlay_dim)
+                }))
+                .on_press(|| close(true)),
+        )
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_center()
+                .pointer_events(PointerEvents::BoxNone)
+                .child(when(move || page().is_none(), move || categories.clone()))
+                .child(each(move || page().into_iter().collect::<Vec<_>>(), |p: &&'static str| *p, move |p, _| modal(p.get_untracked(), size.height.0, cx))),
+        )
+        .child(view().absolute().right(px(10.0)).top(px(size.height.0 / 2.0 - 72.0)).hide_if(move || page().is_some()).child(profiles()))
+        .child(view().absolute().left(px(0.0)).right(px(0.0)).bottom(px(15.0)).items_center().pointer_events(PointerEvents::BoxNone).hide_if(move || page().is_some()).child(updates_badge()))
+}

@@ -1,0 +1,321 @@
+//! The Appearance, System and Information pages (the Svelte port's `AppearancePage`,
+//! `ThemeGrid`, `ThemePreview`, `SystemPage` and `InformationPage`).
+
+use nsh_core::prelude::*;
+
+use super::controls::*;
+use crate::config::Config;
+use crate::hub::{self, AppHandle};
+use crate::services::brightness::BrightnessState;
+use crate::services::notifications::NotificationsState;
+use crate::services::sysinfo::SystemInfo;
+use crate::theme::Theme;
+use crate::ui::*;
+
+fn set_config(key: &'static str, value: toml_edit::Item) {
+    std::thread::spawn(move || {
+        if let Err(e) = crate::config::set_value(&AppHandle, key, value) {
+            log::warn!("settings: {key}: {e}");
+        }
+    });
+}
+
+// ---------- Appearance ----------
+
+/// A small sidebar drawn with theme `t`'s own tokens: the panel behind, three cards and
+/// the accent, as the Svelte preview does (without the wallpaper behind it).
+fn preview(t: Theme, selected: bool) -> View {
+    let card = |h: f32| {
+        view()
+            .w(px(52.0))
+            .h(px(h))
+            .rounded(px(t.card_radius / 3.0))
+            .bg(t.card_fill)
+            .border_1()
+            .border_color(t.card_outline)
+    };
+    let fill = if t.panel_gradient.is_empty() { t.panel_fill } else { t.panel_gradient[0] };
+    view()
+        .w(px(160.0))
+        .h(px(100.0))
+        .rounded(px(10.0))
+        .overflow_hidden()
+        .bg(fill)
+        .border(px(if selected { 2.0 } else { 1.0 }))
+        .border_color(if selected { t.accent } else { t.panel_outline })
+        .flex_row()
+        .p(px(8.0))
+        .gap(px(10.0))
+        .child(view().gap(px(4.0)).child(card(24.0).child(view().m(px(5.0)).w(px(26.0)).h(px(6.0)).rounded(px(3.0)).bg(t.card_text))).child(card(30.0)).child(card(16.0)))
+        .child(
+            view()
+                .flex_1()
+                .gap(px(6.0))
+                .pt(px(4.0))
+                .child(view().w(px(60.0)).h(px(6.0)).rounded(px(3.0)).bg(fade(t.panel_text, 0.7)))
+                .child(view().w(px(40.0)).h(px(6.0)).rounded(px(3.0)).bg(fade(t.panel_text, 0.35)))
+                .child(view().mt(px(10.0)).w(px(34.0)).h(px(14.0)).rounded(px(7.0)).bg(t.accent)),
+        )
+}
+
+/// The theme grid: a tile per theme (bundled and the user's), drawn with its own tokens;
+/// click one to use it. (Editing themes waits for the theme editor's port.)
+fn theme_grid() -> View {
+    let themes: Vec<(String, String, bool)> = {
+        let user_dir = crate::paths::themes_dir();
+        crate::theme::available().into_iter().map(|(id, label)| {
+            let user = user_dir.join(format!("{id}.json")).exists();
+            (id, label, user)
+        }).collect()
+    };
+    let mut grid = view().flex_row().flex_wrap().gap(px(14.0)).px(px(30.0));
+    for (id, label, user) in themes {
+        let t = crate::theme::load(&id);
+        let id2 = id.clone();
+        let current = move || theme().id == id2;
+        grid = grid.child(
+            view()
+                .w(px(160.0))
+                .gap(px(6.0))
+                .on_press(move || {
+                    let id = id.clone();
+                    set_config("theme", toml_edit::value(id));
+                })
+                .child(when(current.clone(), {
+                    let t = t.clone();
+                    move || preview(t.clone(), true)
+                }))
+                .child(when(move || !current(), move || preview(t.clone(), false)))
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(ui(label, 13.0).font_weight(FontWeight::MEDIUM))
+                        .child(ui("Yours", 11.0).opacity(0.5).hide_if(move || !user)),
+                ),
+        );
+    }
+    grid
+}
+
+pub fn appearance(open_page: impl Fn(&'static str) + Copy + 'static, navigate: impl Fn(&'static str) + Copy + 'static) -> View {
+    let config = hub::subscribe::<Config>("config");
+    let brightness = hub::subscribe::<BrightnessState>("brightness");
+    let expanded = signal(false);
+    let available = move || brightness.get().is_some_and(|b| b.available);
+    let shown = move || {
+        let c = config.get().unwrap_or_default();
+        let all = super::widgets::all(&c);
+        let mut names: Vec<&String> = c.sidebar.cards.iter().chain(&c.sidebar.bottom).filter(|n| all.iter().any(|w| &w.name == *n)).collect();
+        names.sort();
+        names.dedup();
+        names.len()
+    };
+    view()
+        .gap(px(10.0))
+        .child(theme_grid())
+        .child(
+            view()
+                .px(px(30.0))
+                .pt(px(16.0))
+                .gap(px(6.0))
+                .child(accordion(
+                    nav_row(
+                        "Screen brightness",
+                        move || SharedString::from(match brightness.get() {
+                            Some(b) if b.available => format!("{}%", (b.value * 100.0).round()),
+                            _ => "Unavailable".into(),
+                        }),
+                        false,
+                        move || expanded.get() && available(),
+                        move || {
+                            if available() {
+                                expanded.update(|e| *e = !*e)
+                            }
+                        },
+                    ),
+                    move || expanded.get() && available(),
+                    Some(
+                        view()
+                            .child(slider(
+                                480.0,
+                                move || brightness.get().map(|b| b.value).unwrap_or(0.0),
+                                || false,
+                                move || !available(),
+                                move || fade(theme().panel_text, 0.1),
+                                |v| {
+                                    std::thread::spawn(move || {
+                                        let _ = crate::services::brightness::brightness_set(v);
+                                    });
+                                },
+                            ))
+                            .into_element(),
+                    ),
+                ))
+                .child(row(nav_row("Sidebar", move || SharedString::from(format!("{} widgets", shown())), true, || false, move || open_page("sidebar"))))
+                .child(row(nav_row("Wallpaper", "Windows", true, || false, move || navigate("ms-settings:personalization-background"))))
+                .child(row(nav_row("Display", "Windows", true, || false, move || navigate("ms-settings:display")))),
+        )
+}
+
+// ---------- System ----------
+
+/// Start with Windows: `vijver-rs.exe` in the current user's Run key, under its own
+/// name (the Tauri app keeps its own entry), following `[startup] autostart`.
+pub fn apply_autostart(on: bool) {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW, RegSetKeyValueW, REG_SZ};
+    use windows::core::{HSTRING, w};
+    let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    let name = w!("Vijver (native)");
+    unsafe {
+        if on {
+            let Ok(exe) = std::env::current_exe() else { return };
+            let value = HSTRING::from(format!("\"{}\"", exe.display()));
+            let bytes = std::slice::from_raw_parts(value.as_ptr() as *const u8, (value.len() + 1) * 2);
+            let r = RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ.0, Some(bytes.as_ptr() as *const _), bytes.len() as u32);
+            if r.is_err() {
+                log::warn!("autostart: {r:?}");
+            }
+        } else {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, key, name);
+        }
+    }
+}
+
+pub fn system(navigate: impl Fn(&'static str) + Copy + 'static) -> View {
+    let config = hub::subscribe::<Config>("config");
+    let notifications = hub::subscribe::<NotificationsState>("notifications");
+    let c = move || config.get().unwrap_or_default();
+    let open = signal(None::<&'static str>);
+    let toggle_row = |title: &'static str, get: fn(&Config) -> bool, key: &'static str| {
+        row(control_row(
+            title,
+            "",
+            toggle(move || get(&c()), || false, 0.12, move |on| set_config(key, toml_edit::value(on))),
+        ))
+    };
+    let search_host = move || {
+        let url = c().launcher.search_url.replace("{query}", "x");
+        url.split("://").nth(1).and_then(|r| r.split('/').next()).map(|h| h.trim_start_matches("www.").to_string()).unwrap_or_else(|| "Custom".into())
+    };
+    let access = move || match notifications.get().map(|n| n.status) {
+        Some("ok") => "Allowed",
+        Some("no-identity") => "Needs identity",
+        Some("denied") => "Not allowed",
+        Some("error") => "Unavailable",
+        _ => "…",
+    };
+    let edit_row = |title: &'static str, summary: Box<dyn Fn() -> String>, id: &'static str, value: fn(&Config) -> String, placeholder: &'static str, hint: &'static str, key: &'static str, valid: fn(&str) -> bool| {
+        accordion(
+            nav_row(title, move || SharedString::from(summary()), false, move || open.get() == Some(id), move || open.update(|o| *o = if *o == Some(id) { None } else { Some(id) })),
+            move || open.get() == Some(id),
+            Some(
+                view()
+                    .gap(px(8.0))
+                    .child(field(move || value(&c()), placeholder, move |v| {
+                        let v = v.trim().to_string();
+                        if valid(&v) {
+                            set_config(key, toml_edit::value(v));
+                        }
+                    }))
+                    .child(ui(hint, 12.0).opacity(0.6))
+                    .into_element(),
+            ),
+        )
+    };
+    view()
+        .px(px(30.0))
+        .gap(px(6.0))
+        .child(toggle_row("Start with Windows", |c| c.startup.autostart, "startup.autostart"))
+        .child(edit_row(
+            "Launcher shortcut",
+            Box::new(move || c().launcher.hotkey),
+            "hotkey",
+            |c| c.launcher.hotkey.clone(),
+            "Alt+Space",
+            "Like Alt+Space or Ctrl+Alt+K. Press Enter to apply.",
+            "launcher.hotkey",
+            |v| !v.is_empty(),
+        ))
+        .child(edit_row(
+            "Web search",
+            Box::new(search_host),
+            "search",
+            |c| c.launcher.search_url.clone(),
+            "https://www.google.com/search?q={query}",
+            "{query} is replaced with what you type in the launcher. Press Enter to apply.",
+            "launcher.search_url",
+            |v| v.contains("{query}"),
+        ))
+        .child(toggle_row("Notification toasts", |c| c.notifications.toasts, "notifications.toasts"))
+        .child(row(nav_row("Notification access", move || SharedString::from(access()), true, || false, move || navigate("ms-settings:privacy-notifications"))))
+        .child(toggle_row("Volume and brightness indicators", |c| c.feedback.enabled, "feedback.enabled"))
+        .child(heading("Windows"))
+        .child(row(nav_row("Mouse", "Windows", true, || false, move || navigate("ms-settings:mousetouchpad"))))
+        .child(row(nav_row("Keyboard language", "Windows", true, || false, move || navigate("ms-settings:regionlanguage"))))
+        .child(row(nav_row("Lock screen", "Windows", true, || false, move || navigate("ms-settings:lockscreen"))))
+        .child(row(nav_row("Power and sleep", "Windows", true, || false, move || navigate("ms-settings:powersleep"))))
+        .child(row(nav_row("Date and time", "Windows", true, || false, move || navigate("ms-settings:dateandtime"))))
+        .child(heading("Vijver"))
+        .child(row(nav_row("Open config.toml", "Everything above, and more", true, || false, move || navigate("vijver:config"))))
+}
+
+// ---------- Information ----------
+
+pub fn information() -> View {
+    let info = signal(None::<SystemInfo>);
+    spawn(async move {
+        if let Ok(i) = background(async { crate::services::sysinfo::system_info() }).await {
+            info.set(i);
+        }
+    });
+    let rows: [(&str, fn(&SystemInfo) -> String); 7] = [
+        ("OS", |i| i.os.clone()),
+        ("Host", |i| i.host.clone()),
+        ("Board", |i| i.board.clone()),
+        ("CPU", |i| i.cpu.clone()),
+        ("GPU", |i| i.gpu.clone()),
+        ("Memory", |i| i.memory.clone()),
+        ("Disk", |i| i.disk.clone()),
+    ];
+    let mut list = view().px(px(30.0)).gap(px(2.0));
+    for (n, (label, get)) in rows.into_iter().enumerate() {
+        list = list.child(
+            view()
+                .h(px(44.0))
+                .flex_row()
+                .items_center()
+                .gap(px(14.0))
+                .border_b(px(1.0))
+                .border_color(tok(|t| fade(t.panel_text, 0.08)))
+                .child(ui(format!("{}", n + 1), 13.0).w(px(16.0)).opacity(0.4).tabular_nums())
+                .child(ui(label, 14.0).w(px(70.0)).opacity(0.6))
+                .child(
+                    text(move || SharedString::from(info.get().map(|i| get(&i)).unwrap_or_else(|| "…".into())))
+                        .flex_1()
+                        .number_of_lines(1)
+                        .font_family(move || SharedString::from(theme().font_display))
+                        .text_size(px(18.0))
+                        .text_color(tok(|t| t.text)),
+                ),
+        );
+    }
+    view()
+        .gap(px(20.0))
+        .child(list)
+        .child(
+            view()
+                .px(px(30.0))
+                .gap(px(6.0))
+                .child(ui(format!("Vijver {} (native experiment)", env!("CARGO_PKG_VERSION")), 15.0).font_weight(FontWeight::MEDIUM))
+                .child(
+                    ui(
+                        "A Windows port of the Butterfly Pond shell for use with LeopardWM. Design, motion, icons and colour schemes come from pond-interface, © Butterfly Interaction Inc., BSD-3-Clause. Not affiliated with or endorsed by Butterfly. Drawn with Native Shell (NSH, Apache-2.0).",
+                        13.0,
+                    )
+                    .line_height(px(19.0))
+                    .opacity(0.6),
+                ),
+        )
+}

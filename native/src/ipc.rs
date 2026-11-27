@@ -112,6 +112,16 @@ fn dispatch(args: &[String]) {
         ["media", "playPause"] => blocking(media::media_play_pause),
         ["media", "next"] => blocking(media::media_next),
         ["media", "previous"] => blocking(media::media_previous),
+        ["settings", "toggle"] => match focused_sidebar() {
+            Some(cx) => crate::settings::toggle(cx),
+            None => log::warn!("ipc: no sidebar"),
+        },
+        ["settings", "close"] => crate::settings::close(true),
+        ["settings", "open", page @ ..] => match (focused_sidebar(), crate::settings::page_name(page.first().copied().unwrap_or(""))) {
+            (Some(cx), Some(page)) => crate::settings::open(cx, page),
+            (None, _) => log::warn!("ipc: no sidebar"),
+            (_, None) => log::warn!("ipc: no settings page {page:?}"),
+        },
         ["launcher", "toggle"] => crate::launcher::toggle(),
         ["launcher", "show"] => crate::launcher::show(),
         ["launcher", "hide"] => crate::launcher::hide(true),

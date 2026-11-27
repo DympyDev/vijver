@@ -35,6 +35,7 @@ pub fn App() -> impl IntoElement {
     crate::ipc::listen();
     crate::launcher::follow_hotkey(config);
     crate::osd::follow(config);
+    crate::settings::follow_autostart(config);
     let screens = move || {
         let all = displays();
         if cfg().sidebar.screens == "primary" { all.into_iter().filter(|d| d.primary).collect() } else { all }
@@ -45,6 +46,7 @@ pub fn App() -> impl IntoElement {
         .child(crate::launcher::launcher_window())
         .child(crate::toast::toasts())
         .child(crate::osd::osd_window())
+        .child(crate::settings::settings_window())
 
 }
 
@@ -158,8 +160,8 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
 }
 
 /// Pond's BottomControls.qml: Wi-Fi (its icon the connection state) and Sound open
-/// their panels and stay selected while they're open; Collapse. (Settings isn't
-/// ported yet.) A row expanded, a column collapsed.
+/// their panels and stay selected while they're open; Settings opens the overlay over
+/// this screen; Collapse. A joined row expanded, a column collapsed.
 fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
     let audio = hub::subscribe::<AudioState>("audio");
     let wifi = hub::subscribe::<crate::services::wifi::WifiState>("wifi");
@@ -172,48 +174,61 @@ fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
         Some(w) if w.connected.is_some() => if w.internet { "wifi" } else { "no-internet" },
         Some(_) => "disconnected",
     };
-    let panel_button = move |name: &'static str, glyph: Box<dyn Fn() -> &'static str>, size: f32| {
+    let open_here = move |name: &str| crate::popup::current().is_some_and(|o| o.name == name && o.display == cx.display);
+    // Pond's segmented buttons: 38/36/36/38 wide in a row (joined, the outer corners
+    // round), 40 wide in a column while collapsed (the top and bottom ones round).
+    let segment = move |slot: usize, selected: Box<dyn Fn() -> bool>, on_press: Box<dyn Fn()>, glyph: View| {
+        let corner = move |expanded: f32, folded: f32| move || px(lerp(expanded, folded, progress()) * theme().control_roundness.max(0.25).min(1.0));
+        let (tl, tr, br, bl) = match slot {
+            0 => ((12.0, 12.0), (4.0, 12.0), (4.0, 4.0), (12.0, 4.0)),
+            3 => ((4.0, 4.0), (12.0, 4.0), (12.0, 12.0), (4.0, 12.0)),
+            _ => ((4.0, 4.0), (4.0, 4.0), (4.0, 4.0), (4.0, 4.0)),
+        };
         view()
-            .w(px(32.0))
-            .h(px(32.0))
+            // 38/36/36/38 fill the 148 px row exactly; growing from 36 avoids a
+            // rounding wrap.
+            .w(move || px(if collapsed() { 40.0 } else { 36.0 }))
+            .flex_grow(1.0)
+            .h(px(40.0))
             .items_center()
             .justify_center()
-            .rounded(move || px(16.0 * theme().control_roundness.max(0.25)))
-            .bg(move || {
-                let open = crate::popup::current().is_some_and(|o| o.name == name && o.display == cx.display);
-                if open { theme().card_control_selected } else { theme().card_control }
-            })
+            .rounded_tl(corner(tl.0, tl.1))
+            .rounded_tr(corner(tr.0, tr.1))
+            .rounded_br(corner(br.0, br.1))
+            .rounded_bl(corner(bl.0, bl.1))
+            .bg(move || if selected() { theme().card_control_selected } else { theme().card_control })
             .transition_colors()
             .hover(|s| s.bg(tok(|t| t.card_control_hover)))
-            .on_press(move || crate::popup::toggle(name, cx))
-            .child(image(move || SharedString::from(icon_path(glyph()))).w(px(size)).h(px(size)).tint_color(tok(|t| t.card_text)))
+            .on_press(move || on_press())
+            .child(glyph)
     };
+    let glyph = |name: Box<dyn Fn() -> &'static str>, w: f32, h: f32| image(move || SharedString::from(icon_path(name()))).w(px(w)).h(px(h)).tint_color(tok(|t| t.card_text));
     // Pond: a volume change reveals the slider above the buttons (expanded only).
     let volume_feedback = move || crate::osd::inline_on(cx.monitor.get().as_deref()) == Some("volume");
     card()
-        .h(move || px(lerp(48.0, 128.0, collapse_height(progress())) + if volume_feedback() { 32.0 } else { 0.0 }))
-        .p(px(8.0))
+        .h(move || px(lerp(48.0, 168.0, collapse_height(progress())) + if volume_feedback() { 32.0 } else { 0.0 }))
+        .p(px(4.0))
         .flex_row()
         .flex_wrap()
+        .content_end()
         .items_center()
-        .justify_between()
-        .gap(px(8.0))
-        .child(view().w(px(140.0)).h(px(24.0)).pl(px(4.0)).hide_if(move || !volume_feedback()).child(crate::osd::volume(132.0)))
-        .child(panel_button("wifi", Box::new(network_icon), 16.0))
-        .child(panel_button("audio", Box::new(move || if muted() { "volume-mute" } else { "sound" }), 18.0))
-        .child(
-            view()
-                .w(px(32.0))
-                .h(px(32.0))
-                .items_center()
-                .justify_center()
-                .rounded(move || px(16.0 * theme().control_roundness.max(0.25)))
-                .transition_colors()
-                .hover(|s| s.bg(tok(|t| t.card_control_hover)))
-                .on_press(toggle_collapse)
-                .child(icon("collapse", 12.0, tok(|t| t.card_text)).rotate(move || nsh_core::geometry::deg(if collapsed() { -90.0 } else { 90.0 }))),
-        )
+        .child(view().w(px(148.0)).h(px(32.0)).pl(px(8.0)).justify_center().hide_if(move || !volume_feedback()).child(crate::osd::volume(132.0)))
+        .child(segment(0, Box::new(move || open_here("wifi")), Box::new(move || crate::popup::toggle("wifi", cx)), view().child(glyph(Box::new(network_icon), 16.0, 16.0))))
+        .child(segment(
+            1,
+            Box::new(move || open_here("audio")),
+            Box::new(move || crate::popup::toggle("audio", cx)),
+            view().child(glyph(Box::new(move || if muted() { "volume-mute" } else { "sound" }), 18.0, 18.0)),
+        ))
+        .child(segment(2, Box::new(move || crate::settings::is_open_on(cx.display)), Box::new(move || crate::settings::toggle(cx)), view().child(glyph(Box::new(|| "settings"), 13.6667, 11.9167))))
+        .child(segment(
+            3,
+            Box::new(|| false),
+            Box::new(toggle_collapse),
+            view().child(icon("collapse", 12.0, tok(|t| t.card_text)).rotate(move || nsh_core::geometry::deg(if collapsed() { -90.0 } else { 90.0 }))),
+        ))
 }
+
 
 
 fn toggle_collapse() {
