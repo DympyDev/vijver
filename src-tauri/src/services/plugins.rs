@@ -51,6 +51,8 @@ struct Manifest {
     permissions: Permissions,
     /// A helper program Vijver keeps running while the widget is shown (API 3).
     backend: Option<Backend>,
+    /// An https URL of a small JSON file naming the newest version (plugin_updates.rs).
+    updates: Option<String>,
 }
 
 /// A widget's background helper: a program on PATH or an .exe in the widget's folder,
@@ -151,6 +153,8 @@ pub struct Plugin {
     /// "granted" (for exactly this list of permissions).
     pub consent: String,
     pub folder: String,
+    /// Where Vijver looks for a newer version, if anywhere.
+    pub updates: Option<String>,
     /// Why it can't be used, if it can't.
     pub error: Option<String>,
 }
@@ -212,6 +216,7 @@ pub fn load(dir: &Path) -> Plugin {
         permissions: Permissions::default(),
         consent: "none".into(),
         folder: folder.clone(),
+        updates: None,
         error: Some(error),
     };
     let text = match std::fs::read_to_string(dir.join("widget.json")) {
@@ -238,6 +243,8 @@ pub fn load(dir: &Path) -> Plugin {
         Some(format!("backend: {problem}"))
     } else if let Some(p) = m.permissions.exec.iter().find(|p| !valid_program(p)) {
         Some(format!("\"{p}\" in permissions.exec isn't a program name or an existing .exe path"))
+    } else if m.updates.as_ref().is_some_and(|u| !u.starts_with("https://") || tauri::Url::parse(u).is_err()) {
+        Some("\"updates\" must be an https URL".to_string())
     } else {
         None
     };
@@ -256,6 +263,7 @@ pub fn load(dir: &Path) -> Plugin {
         consent: if m.permissions.needs_consent() || m.backend.is_some() { "pending".into() } else { "none".into() },
         permissions: Permissions { backend: m.backend, ..m.permissions },
         folder,
+        updates: m.updates,
         error,
     }
 }

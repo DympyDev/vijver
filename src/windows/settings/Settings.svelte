@@ -17,6 +17,7 @@
   import InformationPage from "$lib/settings/InformationPage.svelte";
   import UpdatesBadge from "$lib/settings/UpdatesBadge.svelte";
   import { picking } from "$lib/settings/picking";
+  import { ZipDrop } from "$lib/widgetDrop.svelte";
   import appearanceIcon from "../../assets/pond/settings/appearance.svg";
   import bluetoothIcon from "../../assets/pond/settings/bluetooth.svg";
   import systemIcon from "../../assets/pond/settings/system.svg";
@@ -44,6 +45,8 @@
   let editorTarget = $state<{ id: string | null; base: string }>({ id: null, base: "daylight" });
 
   const open = $derived(settings.value?.open ?? false);
+  // Drop a widget's .zip anywhere on Settings to install it (Appearance > Sidebar).
+  const drop = new ZipDrop();
   let page = $state("");
   let history: string[] = [];
 
@@ -185,6 +188,9 @@
       <UpdatesBadge />
     </div>
   {/if}
+  {#if drop.over}
+    <div class="drop-hint">Drop to install this widget</div>
+  {/if}
 </div>
 
 <style>
@@ -195,6 +201,18 @@
   .overlay {
     position: fixed;
     inset: 0;
+  }
+  .drop-hint {
+    position: absolute;
+    left: 50%;
+    top: 40px;
+    translate: -50% 0;
+    padding: 10px 18px;
+    border-radius: calc(var(--panel-radius, 8px) * 1.5);
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 500;
+    pointer-events: none;
   }
   .dim {
     position: absolute;

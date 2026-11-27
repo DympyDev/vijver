@@ -83,6 +83,14 @@ pub fn open(app: &AppHandle, sidebar: &WebviewWindow, page: &str) -> Result<(), 
     Ok(())
 }
 
+/// Switch the open Settings to a page.
+pub fn show_page(app: &AppHandle, page: &str) {
+    if !STATE.lock().unwrap().open {
+        return;
+    }
+    publish(app, |s| s.page = page.to_string());
+}
+
 pub fn close(app: &AppHandle) {
     if !STATE.lock().unwrap().open {
         return;

@@ -3,7 +3,7 @@
      settings), wallpaper and display. -->
 <script lang="ts">
   import { call } from "$lib/bridge";
-  import { brightness, config } from "$lib/services";
+  import { brightness, config, pluginUpdates } from "$lib/services";
   import Slider from "$lib/ui/Slider.svelte";
   import Accordion from "./Accordion.svelte";
   import ThemeGrid from "./ThemeGrid.svelte";
@@ -23,6 +23,7 @@
   let expanded = $state("");
   const toggle = (name: string) => (expanded = expanded === name ? "" : name);
 
+  const updateCount = $derived(Object.keys(pluginUpdates.value?.available ?? {}).length);
   const shownCount = $derived(
     new Set([...(config.value?.sidebar.cards ?? []), ...(config.value?.sidebar.bottom ?? [])].filter((c) => widgetInfo(c))).size,
   );
@@ -49,7 +50,12 @@
     {/if}
   </Accordion>
 
-  <Accordion title="Sidebar" summary="{shownCount} widgets" navigation ontoggle={() => onpage("sidebar")} />
+  <Accordion
+    title="Sidebar"
+    summary={updateCount ? `${shownCount} widgets · ${updateCount} ${updateCount === 1 ? "update" : "updates"}` : `${shownCount} widgets`}
+    navigation
+    ontoggle={() => onpage("sidebar")}
+  />
 
   <Accordion title="Wallpaper" summary="Windows" navigation ontoggle={() => onnavigate("ms-settings:personalization-background")} />
   <Accordion title="Display" summary="Windows" navigation ontoggle={() => onnavigate("ms-settings:display")} />

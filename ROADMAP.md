@@ -36,7 +36,7 @@ Pond's themes only restyle popups, panels and the settings overlay: every glass 
 - **idea**: Replace the built-in Docker widget with the Containers example once it covers everything (Start Docker Desktop needs an `exec` path).
 - **done**: Third-party widgets, phase 3 (API 3): backends, helper programs Vijver keeps running while a widget is shown (JSON lines over stdin/stdout: state, requests, settings, logs), restarted on crashes with back-off and on every change to the widget's files, killed with Vijver through a job object; `vijver.log`. Example: `examples/widgets/ping` (PowerShell).
 - **done**: Install widgets from a .zip in Settings (unpacked and checked in a staging folder first, shown with its permissions before installing; updates keep settings and data and put the old version back if installing fails) and remove them to the Recycle Bin.
-- **planned**: Update checks (a manifest URL to compare versions against), and installing by dropping a .zip on Settings.
+- **done**: Widget update checks (`updates` in widget.json names a small JSON file with the newest version and its .zip; checked daily and on demand, updated through the normal install overview) and installing by dropping a .zip on the sidebar or Settings.
 - **idea**: Built-in widgets on the widget API (Docker first, then maybe Claude Code with a backend).
 - **done**: Keyboard input in the sidebar: while a text field (the Stopwatch label, a widget's field) has focus the sidebar takes focus, and hands it back to the window you came from afterwards.
 

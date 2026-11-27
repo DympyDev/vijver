@@ -6,7 +6,8 @@
   import { call } from "$lib/bridge";
   import { config } from "$lib/services";
   import { allWidgets, setWidgetSetting, widgetInfo, widgetSettings, type WidgetSetting, type WidgetValue } from "$lib/cards/widgets";
-  import { plugins } from "$lib/services";
+  import { pluginUpdates, plugins, widgetOffer, type Inspection, type WidgetOffer } from "$lib/services";
+  import { tick, untrack } from "svelte";
   import { picking } from "./picking";
   import Icon from "$lib/ui/Icon.svelte";
   import Toggle from "$lib/ui/Toggle.svelte";
@@ -91,20 +92,51 @@
   const broken = $derived((plugins.value?.widgets ?? []).filter((w) => w.error));
 
   // ---- installing from a .zip (src-tauri/src/services/plugin_install.rs) ----
-  type Inspection = {
-    token: string;
-    id: string;
-    name: string;
-    version: string;
-    author: string;
-    description: string;
-    permissions: { open: boolean; fetch: string[]; exec: string[]; backend: { program: string; args: string[] } | null };
-    replaces: string | null;
-    permissionsChanged: boolean;
-    files: number;
-    bytes: number;
-  };
   let inspection = $state<Inspection | null>(null);
+  let panel = $state<HTMLElement>();
+  /** Show a widget to install (replacing one shown before) and bring it into view. */
+  function offer(next: Inspection | null, message = "") {
+    if (inspection && inspection.token !== next?.token) call("plugin_zip_cancel", { token: inspection.token }).catch(() => {});
+    inspection = next;
+    installMessage = message;
+    tick().then(() => (panel ?? messageEl)?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  }
+  let messageEl = $state<HTMLElement>();
+
+  // A .zip dropped on a sidebar or on Settings: taken once, here.
+  let seenOffer = -1;
+  $effect(() => {
+    const o = widgetOffer.value;
+    if (!o || o.revision === seenOffer) return;
+    seenOffer = o.revision;
+    if (!o.inspection && !o.error) return;
+    untrack(() =>
+      call<WidgetOffer | null>("plugin_offer_take")
+        .then((taken) => taken && offer(taken.inspection, taken.error ?? ""))
+        .catch(console.warn),
+    );
+  });
+
+  // ---- updates (src-tauri/src/services/plugin_updates.rs) ----
+  const updates = $derived(pluginUpdates.value);
+  const updatable = $derived((plugins.value?.widgets ?? []).some((w) => w.updates && !w.error));
+  let downloading = $state("");
+  async function getUpdate(id: string) {
+    downloading = id;
+    try {
+      offer(await call<Inspection>("plugin_update_download", { id }));
+    } catch (e) {
+      offer(null, String(e));
+    } finally {
+      downloading = "";
+    }
+  }
+  const checkedAgo = $derived.by(() => {
+    const t = updates?.checked;
+    if (!t) return "not checked yet";
+    const min = Math.round((Date.now() / 1000 - t) / 60);
+    return min < 1 ? "checked just now" : min < 60 ? `checked ${min} min ago` : min < 60 * 24 ? `checked ${Math.round(min / 60)} h ago` : "checked over a day ago";
+  });
   let installMessage = $state("");
   let installing = $state(false);
   async function pickZip() {
@@ -113,8 +145,7 @@
     try {
       const path = await call<string | null>("plugin_pick_zip");
       if (!path) return;
-      if (inspection) await call("plugin_zip_cancel", { token: inspection.token }).catch(() => {});
-      inspection = await call<Inspection>("plugin_zip_inspect", { path });
+      offer(await call<Inspection>("plugin_zip_inspect", { path }));
     } catch (e) {
       installMessage = `Can't install this: ${String(e)}`;
     } finally {
@@ -203,6 +234,7 @@
           {info.title}
           {#if info.plugin}<span class="tag" title="From the widgets folder ({info.plugin.folder})">Third-party</span>{/if}
           {#if info.plugin?.consent === "pending"}<span class="tag pending">Needs permission</span>{/if}
+          {#if info.plugin && updates?.available[info.name]}<span class="tag update">Update {updates.available[info.name].version}</span>{/if}
         </button>
         {#if on}
           <button class="icon" aria-label="Move {info.title} up" disabled={i === 0} onclick={() => move(info.name, -1)}>
@@ -265,6 +297,20 @@
             {#each info.settings as s (s.key)}
               <WidgetField setting={s} value={values[s.key]} onchange={(v) => set(info.name, s.key, v)} />
             {/each}
+            {#if info.plugin && updates?.available[info.name]}
+              {@const u = updates.available[info.name]}
+              <div class="consent update">
+                <div class="text">
+                  <span class="label">Version {u.version} is available{info.plugin.version ? ` (you have ${info.plugin.version})` : ""}</span>
+                  {#if u.notes}<span class="note">{u.notes}</span>{/if}
+                </div>
+                <button class="small primary" disabled={downloading === info.name} onclick={() => getUpdate(info.name)}>
+                  {downloading === info.name ? "Downloading…" : "Update"}
+                </button>
+              </div>
+            {:else if info.plugin && updates?.errors[info.name]}
+              <p class="note update-error">Couldn't check for updates: {updates.errors[info.name]}</p>
+            {/if}
             {#if info.plugin}
               <div class="remove-row">
                 <button class="small danger" onclick={() => remove(info.name)}>
@@ -282,7 +328,7 @@
   <div class="third-party">
     <p class="hint">
       Third-party widgets are folders with a widget.json in the widgets folder. They run sandboxed and can only use what
-      Vijver offers them.
+      Vijver offers them. To install one, pick its .zip below or drop it on the sidebar or here.
     </p>
     {#each broken as w (w.folder)}
       <p class="broken">
@@ -293,7 +339,7 @@
 
     {#if inspection}
       {@const p = inspection.permissions}
-      <div class="inspection">
+      <div class="inspection" bind:this={panel}>
         <div class="what">
           <strong>{inspection.name}</strong>
           <span class="note">
@@ -323,11 +369,17 @@
         </div>
       </div>
     {/if}
-    {#if installMessage}<p class="install-message">{installMessage}</p>{/if}
+    {#if installMessage}<p class="install-message" bind:this={messageEl}>{installMessage}</p>{/if}
 
     <div class="footer-buttons">
       <button class="folder" onclick={pickZip}>Install from .zip…</button>
       <button class="folder" onclick={() => call("plugins_open_folder").catch(console.warn)}>Widgets folder</button>
+      {#if updatable}
+        <button class="folder" disabled={updates?.checking} onclick={() => call("plugin_updates_check").catch(console.warn)}>
+          {updates?.checking ? "Checking…" : "Check for updates"}
+        </button>
+        <span class="checked">{checkedAgo}</span>
+      {/if}
     </div>
   </div>
 </div>
@@ -433,6 +485,25 @@
     font-size: 11px;
     opacity: 0.8;
   }
+  .tag.update {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    opacity: 1;
+  }
+  .consent.update {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  .update-error {
+    margin: 0 0 8px;
+    font-size: 12px;
+    opacity: 0.7;
+  }
+  .checked {
+    white-space: nowrap;
+    align-self: center;
+    font-size: 12px;
+    opacity: 0.55;
+  }
   .tag.pending {
     background: var(--status-warning);
     color: var(--on-status);
@@ -528,7 +599,8 @@
   }
   .footer-buttons {
     display: flex;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 0 8px;
   }
   .remove-row {
     margin-top: 8px;
@@ -587,6 +659,7 @@
     opacity: 0.8;
   }
   .folder {
+    white-space: nowrap;
     height: 32px;
     margin: 2px 0 4px;
     padding: 0 14px;

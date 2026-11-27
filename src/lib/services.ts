@@ -197,10 +197,38 @@ export type Plugin = {
   /** none: asks for nothing that needs consent; pending: waits for your OK; granted. */
   consent: "none" | "pending" | "granted";
   folder: string;
+  /** Where Vijver looks for a newer version (the manifest's "updates"). */
+  updates: string | null;
   error: string | null;
 };
 export type Plugins = { widgets: Plugin[]; folder: string; revision: number };
 export const plugins = new ServiceState<Plugins>("plugins");
+/** src-tauri/src/services/plugin_updates.rs: newer versions of third-party widgets. */
+export type PluginUpdates = {
+  checking: boolean;
+  /** Unix seconds of the last check. */
+  checked: number | null;
+  available: Record<string, { version: string; notes: string }>;
+  errors: Record<string, string>;
+};
+export const pluginUpdates = new ServiceState<PluginUpdates>("plugin-updates");
+/** What `plugin_zip_inspect` returns: a widget unpacked for installing. */
+export type Inspection = {
+  token: string;
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  permissions: { open: boolean; fetch: string[]; exec: string[]; backend: { program: string; args: string[] } | null };
+  replaces: string | null;
+  permissionsChanged: boolean;
+  files: number;
+  bytes: number;
+};
+/** A .zip dropped on a sidebar or Settings, waiting for Settings to take it (plugin_install.rs). */
+export type WidgetOffer = { revision: number; inspection: Inspection | null; error: string | null };
+export const widgetOffer = new ServiceState<WidgetOffer>("widget-offer");
 /** src-tauri/src/services/plugin_backend.rs: status of each widget backend that should run. */
 export type BackendStatus = { status: "running" | "restarting" | "failed"; error: string; restarts: number };
 export const pluginBackends = new ServiceState<Record<string, BackendStatus>>("plugin-backends");

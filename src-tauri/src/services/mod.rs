@@ -19,6 +19,7 @@ pub mod notifications;
 pub mod plugin_api;
 pub mod plugin_backend;
 pub mod plugin_install;
+pub mod plugin_updates;
 pub mod plugins;
 pub mod power;
 pub mod procs;

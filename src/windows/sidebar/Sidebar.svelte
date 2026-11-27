@@ -11,6 +11,7 @@
   import PluginCard from "$lib/cards/PluginCard.svelte";
   import { dropKeyboard, keyboardActive, typeable, wantKeyboard } from "$lib/sidebar/keyboard";
   import { plugins } from "$lib/services";
+  import { ZipDrop } from "$lib/widgetDrop.svelte";
   import BottomControls from "$lib/sidebar/BottomControls.svelte";
   import { provideSidebar } from "$lib/sidebar/context.svelte";
   import { audio, brightness, feedback, keyboard, popup, settings, wifi } from "$lib/services";
@@ -26,6 +27,9 @@
 
   useTheme();
   const ctx = provideSidebar();
+  // A widget's .zip dragged over the sidebar: outline the cards; dropping it opens
+  // Settings to install it.
+  const drop = new ZipDrop();
 
   // A panel counts as open (button highlighted) only if it was opened from this sidebar.
   const openHere = $derived(popup.value?.monitor === ctx.label ? popup.value?.name : null);
@@ -170,6 +174,7 @@
 
 <main
   bind:this={root}
+  class:dropping={drop.over}
   style:--backdrop-blurred={bd ? `url(${bd.blurred})` : "none"}
   style:--backdrop-size={bd ? `${bd.width}px ${bd.height}px` : "cover"}
   style:padding="{SIZE.outerMargin}px 0 {SIZE.outerMargin}px {SIZE.outerMargin}px"
@@ -246,6 +251,10 @@
     min-height: 0;
     flex: 0 1 auto;
     margin-bottom: var(--sidebar-card-gap);
+  }
+  .dropping :global(.card) {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
   .fold {
     display: grid;

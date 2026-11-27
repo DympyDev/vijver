@@ -12,6 +12,11 @@
 //! Settings and storage are kept by id, so an update keeps them; consent covers exact
 //! permissions, so an update that asks for more waits for your OK again.
 //! `plugin_remove` moves a widget's folder to the Recycle Bin.
+//!
+//! A .zip dropped on a sidebar or on Settings (`plugin_zip_dropped`) is inspected the
+//! same way and offered in Settings > Appearance > Sidebar, which opens for it: the
+//! offer is published as `widget-offer` and taken once by that page
+//! (`plugin_offer_take`).
 
 use crate::paths;
 use serde::Serialize;
@@ -37,11 +42,11 @@ struct Staged {
 static STAGED: Mutex<Option<HashMap<String, Staged>>> = Mutex::new(None);
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn staging_root() -> Result<PathBuf, String> {
+pub(crate) fn staging_root() -> Result<PathBuf, String> {
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("vijver").join("widget-staging")).ok_or_else(|| "no local app data folder".into())
 }
 
-fn token() -> String {
+pub(crate) fn token() -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     format!("{nanos:x}{:x}", COUNTER.fetch_add(1, Ordering::Relaxed))
 }
@@ -91,7 +96,7 @@ fn pick(owner: isize) -> Result<Option<String>, String> {
 
 // ---------- inspecting ----------
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Inspection {
     pub token: String,
@@ -171,7 +176,7 @@ pub async fn plugin_zip_inspect(path: String) -> Result<Inspection, String> {
     tauri::async_runtime::spawn_blocking(move || inspect(Path::new(&path))).await.map_err(|e| e.to_string())?
 }
 
-fn inspect(zip: &Path) -> Result<Inspection, String> {
+pub(crate) fn inspect(zip: &Path) -> Result<Inspection, String> {
     let token = token();
     let base = staging_root()?.join(&token);
     std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
@@ -256,6 +261,7 @@ pub fn plugin_zip_install(app: AppHandle, token: String) -> Result<String, Strin
     result?;
     log::info!("widgets: installed {} into {}", staged.id, target.display());
     super::plugins::reload(&app);
+    super::plugin_updates::refresh(&app);
     Ok(staged.id)
 }
 
@@ -280,7 +286,74 @@ pub fn plugin_remove(app: AppHandle, id: String) -> Result<(), String> {
     }
     log::info!("widgets: removed {id} (to the Recycle Bin)");
     super::plugins::reload(&app);
+    super::plugin_updates::refresh(&app);
     Ok(())
+}
+
+// ---------- dropping a .zip ----------
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Offer {
+    pub revision: u64,
+    pub inspection: Option<Inspection>,
+    pub error: Option<String>,
+}
+
+static OFFER: Mutex<Option<Offer>> = Mutex::new(None);
+
+fn publish_offer(app: &AppHandle, inspection: Option<Inspection>, error: Option<String>) {
+    let offer = {
+        let mut guard = OFFER.lock().unwrap();
+        let revision = guard.as_ref().map_or(0, |o| o.revision) + 1;
+        // An offer nobody took is discarded with its staging folder.
+        if let Some(old) = guard.as_ref().and_then(|o| o.inspection.as_ref()) {
+            plugin_zip_cancel(old.token.clone());
+        }
+        let offer = Offer { revision, inspection, error };
+        *guard = Some(offer.clone());
+        offer
+    };
+    crate::state::publish(app, "widget-offer", &offer);
+}
+
+/// Files dropped on a sidebar or on Settings: inspect the first .zip and offer it in
+/// Settings > Appearance > Sidebar, opened (or switched to) for it.
+#[tauri::command]
+pub async fn plugin_zip_dropped(app: AppHandle, window: WebviewWindow, paths: Vec<String>) -> Result<(), String> {
+    let zip = paths.into_iter().find(|p| p.to_ascii_lowercase().ends_with(".zip"));
+    let result = match zip {
+        Some(path) => tauri::async_runtime::spawn_blocking(move || inspect(Path::new(&path))).await.map_err(|e| e.to_string())?,
+        None => Err("only a widget's .zip can be installed by dropping it".into()),
+    };
+    match result {
+        Ok(inspection) => publish_offer(&app, Some(inspection), None),
+        Err(e) => publish_offer(&app, None, Some(format!("Can't install this: {e}"))),
+    }
+    if window.label() == "settings" {
+        crate::shell::settings::show_page(&app, "sidebar");
+        Ok(())
+    } else {
+        // From a sidebar: open Settings on that sidebar's screen.
+        crate::shell::settings::open(&app, &window, "sidebar")
+    }
+}
+
+/// The dropped widget waiting to be offered, once (the page that shows it takes it).
+#[tauri::command]
+pub fn plugin_offer_take(app: AppHandle) -> Option<Offer> {
+    let taken = OFFER.lock().unwrap().as_mut().and_then(|o| {
+        let had = o.inspection.is_some() || o.error.is_some();
+        let taken = had.then(|| o.clone());
+        o.inspection = None;
+        o.error = None;
+        taken
+    });
+    if taken.is_some() {
+        let offer = OFFER.lock().unwrap().clone().unwrap_or_default();
+        crate::state::publish(&app, "widget-offer", &offer);
+    }
+    taken
 }
 
 fn recycle(path: &Path) -> Result<(), String> {

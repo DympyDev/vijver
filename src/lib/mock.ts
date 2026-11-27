@@ -61,7 +61,20 @@ const store: Record<string, any> = {
     updated: Date.now(),
     error: "",
   },
-  plugins: { widgets: [], folder: "C:\\Users\\you\\AppData\\Roaming\\vijver\\widgets", revision: 1 },
+  plugins: {
+    widgets: [
+      {
+        id: "counter", name: "Counter", version: "1.0.0", description: "Counts clicks.", author: "Example",
+        entry: "/counter/index.html", icon: null, height: 80, collapsed: "icon", settings: [],
+        permissions: { open: false, fetch: [], exec: [], backend: null }, consent: "none", folder: "counter",
+        updates: "https://example.com/counter/update.json", error: null,
+      },
+    ],
+    folder: "C:\\Users\\you\\AppData\\Roaming\\vijver\\widgets",
+    revision: 1,
+  },
+  "plugin-updates": { checking: false, checked: Math.floor(Date.now() / 1000) - 600, available: { counter: { version: "1.1.0", notes: "Counts down too." } }, errors: {} },
+  "widget-offer": { revision: 0, inspection: null, error: null },
   docker: {
     status: "ok",
     error: "",
@@ -265,6 +278,13 @@ const commands: Record<string, (args: any) => any> = {
   plugin_zip_install: () => "",
   plugin_zip_cancel: () => {},
   plugin_remove: () => {},
+  plugin_zip_dropped: () => {},
+  plugin_offer_take: () => null,
+  plugin_updates_check: () => publish("plugin-updates", { ...store["plugin-updates"], checked: Math.floor(Date.now() / 1000) }),
+  plugin_update_download: ({ id }) => ({
+    token: "mock", id, name: "Counter", version: "1.1.0", author: "Example", description: "Counts clicks.",
+    permissions: { open: false, fetch: [], exec: [], backend: null }, replaces: "1.0.0", permissionsChanged: false, files: 3, bytes: 4096,
+  }),
   sidebar_keyboard: () => {},
   claude_hooks_uninstall: () => {},
   docker_desktop_start: () => {},

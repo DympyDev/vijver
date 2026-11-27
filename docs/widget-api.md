@@ -8,9 +8,27 @@ Working examples: [`examples/widgets/counter`](../examples/widgets/counter) (set
 
 **Install from .zip…** (Settings → Appearance → Sidebar, under the widget list) installs a zipped widget: `widget.json` at the top of the zip, or in its one top-level folder (zipping the widget's folder itself works). Before anything is installed Vijver unpacks it into a separate staging folder and shows what it is: name, version, author, whether it replaces an installed version, and what it will ask permission for. **Install** (or **Update**) moves it into the widgets folder; **Cancel** throws it away.
 
+You can also **drop the .zip** on the sidebar or on Settings: Settings opens at the widget list with the same overview. Only a `.zip` is taken (the first one, if you drop several files).
+
 A zip is refused when an entry points outside the widget (`..`, absolute paths) or is a link, or when it has more than 1000 files, more than 50 MB unpacked, or is over 20 MB itself, and when its `widget.json` doesn't pass the same checks as a widget in the folder.
 
 An update keeps the widget's settings and storage (they're kept by id). Consent covers exact permissions, so an update that asks for different ones waits for your OK again. If installing the new version fails, the installed one is put back.
+
+### Update checks
+
+A widget can name a small JSON file that says what its newest version is:
+
+```json
+"updates": "https://example.com/my-widget/update.json"
+```
+
+```json
+{ "version": "1.3.0", "download": "https://example.com/my-widget/my-widget-1.3.0.zip", "notes": "What changed, in a line." }
+```
+
+Vijver reads it a minute after starting and then once a day, or when you press **Check for updates** in Settings (shown once a widget has an `updates` URL). Both URLs must be https; redirects are followed, to https only (release downloads on GitHub redirect), and the file may be at most 64 KB. Versions compare by number (`1.10.0` is newer than `1.9.3`, a leading `v` is ignored, `1.3.0-beta.1` comes before `1.3.0`).
+
+A newer version shows as a tag on the widget and, under its arrow, as **Update**: Vijver downloads the zip (at most 20 MB) and shows the same overview as installing from a .zip, so a new version that asks for other permissions is visible before you install it. The download must be the same widget (same `id`). Settings → Appearance also shows the number of updates on the Sidebar row. [`examples/widgets/counter/update.json`](../examples/widgets/counter/update.json) shows the file's shape.
 
 **Remove widget** (under a third-party widget's arrow) moves its folder to the Recycle Bin and forgets your consent; its settings and storage stay, in case you install it again.
 
@@ -56,6 +74,7 @@ Files are served from the widget's own folder only, as `http://vwidget.localhost
 | `collapsed` | `"icon"` (default): collapsed, Vijver shows the icon and the badge. `"custom"`: the page stays visible at 48 px wide and gets `collapsed: true` to draw its own layout. |
 | `settings` | Same kinds as the built-in widgets: `toggle` (`default` true/false), `choice` (`options: [{ value, label }]`), `number` (`min`, `max`, `step`, optional `unit`), `text` (optional `placeholder`). Each has `key`, `label` and optional `note`. Settings shows them; values are saved in `config.toml` under `[widgets.<id>]`. Malformed entries are skipped. |
 | `permissions` | `open`: may open http(s) links in the browser. `fetch`: hosts it may request over https (`"api.github.com"`, or `"*.example.com"` for subdomains). `exec`: programs it may run, by name on PATH (`"docker"`) or as an absolute path to an `.exe`. `fetch` and `exec` need your consent (below). |
+| `updates` | An https URL of the widget's update file (see *Update checks*). Optional. |
 | `backend` | `{ "program", "args" }`: a helper Vijver keeps running while the widget is shown (see *Backends*). `program` is a name on PATH (`"powershell"`, `"node"`) or an `.exe` in the widget's folder; it starts in the widget's folder. Needs your consent. |
 
 ## Consent

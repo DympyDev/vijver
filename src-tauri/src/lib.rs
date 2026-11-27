@@ -89,6 +89,10 @@ pub fn run() {
             services::plugin_install::plugin_zip_install,
             services::plugin_install::plugin_zip_cancel,
             services::plugin_install::plugin_remove,
+            services::plugin_install::plugin_zip_dropped,
+            services::plugin_install::plugin_offer_take,
+            services::plugin_updates::plugin_updates_check,
+            services::plugin_updates::plugin_update_download,
             services::claude_hooks::claude_hooks_install,
             services::claude_hooks::claude_hooks_uninstall,
             services::icons::app_icon,
@@ -162,6 +166,7 @@ pub fn run() {
             // Before the sidebars exist, so their first look at the widget list finds it.
             services::plugin_install::init();
             services::plugins::init(handle);
+            services::plugin_updates::init(handle);
             shell::init(handle)?;
             // These flash shell UI (toast, feedback), so they start once it exists.
             services::notifications::init(handle);
