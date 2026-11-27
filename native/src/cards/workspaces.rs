@@ -1,7 +1,8 @@
 //! Pond's minimap/Map.qml for LeopardWM: one row per workspace in use on this
 //! sidebar's screen, each with up to three window icons (the carousel keeps the
 //! last-focused window in view); collapsed, numbered rows. Clicks focus the
-//! workspace or the window.
+//! workspace or the window. Past the windows each slot has a dot, and the first a "+"
+//! (on hover) that opens the launcher on that workspace.
 //!
 //! Window icons drag to another slot or workspace (Pond's minimap/DragSession.qml, the
 //! Svelte port's MinimapCard): past 6 px the icon lifts and follows the pointer, the
@@ -275,6 +276,7 @@ fn expanded_row(
     list: Memo<Vec<Row>>,
     drag: Signal<Option<Drag>>,
     press: Signal<Option<Press>>,
+    hovered: Signal<Option<usize>>,
     focused_window: impl Fn() -> Option<isize> + Copy + 'static,
 ) -> View {
     let index = move || row.get().ws.index;
@@ -285,6 +287,7 @@ fn expanded_row(
         .right(px(0.0))
         .top(move || px(PAD + row_pos.get() as f32 * ROW_PITCH))
         .h(px(CONTROL))
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(Some(index())))
         // The active workspace (or where a drag would land): a soft band under the row.
         .child(
             view()
@@ -319,24 +322,92 @@ fn expanded_row(
                         .duration(move || if progress() == 0.0 { 220.0 } else { 0.0 })
                         .ease_bezier(0.2, 0.0, 0.0, 1.0)
                         .child(each(
+                            move || {
+                                let n = tiled(&row.get().ws).len();
+                                (n..COLUMNS.max(n + 1)).collect::<Vec<_>>()
+                            },
+                            |i: &usize| *i,
+                            move |i, _| empty_slot(i.get_untracked(), row, hovered, drag),
+                        ))
+                        .child(each(
                             move || tiled(&row.get().ws),
                             |w: &WindowView| w.hwnd,
                             move |w, i| slot_view(w, i, row, row_pos, list, drag, press, focused_window),
                         )),
-                )
-                .child(
-                    // An empty workspace: a quiet tile that switches to it.
-                    view()
-                        .absolute()
-                        .left(px(0.0))
-                        .w(px(CONTROL))
-                        .h(px(CONTROL))
-                        .rounded(move || px(CONTROL / 2.0 * theme().control_roundness.max(0.2)))
-                        .border_1()
-                        .border_color(tok(|t| fade(t.card_text, 0.15)))
-                        .hide_if(move || !tiled(&row.get().ws).is_empty() || drag.with(|d| d.as_ref().is_some_and(|d| d.dest.is_some_and(|(r, _)| r == row_pos.get()))))
-                        .on_press(move || focus_workspace(index())),
                 ),
+        )
+}
+
+/// Pond's PlusButton: go to that workspace and open the launcher there, so what gets
+/// launched opens on it (LeopardWM places new windows on the active workspace).
+fn add_on(index: usize) {
+    spawn(async move {
+        let switched = background(async move { leopard::wm_focus_workspace(index) }).await;
+        match switched {
+            Ok(Ok(())) => crate::launcher::show(),
+            Ok(Err(e)) => log::warn!("workspace {index}: {e}"),
+            Err(e) => log::warn!("workspace {index}: {e}"),
+        }
+    });
+}
+
+/// A slot past the row's windows: a dot, or on an empty active workspace a ringed
+/// circle; the first one holds the "+", shown while the pointer is on the row.
+fn empty_slot(i: usize, row: Memo<Row>, hovered: Signal<Option<usize>>, drag: Signal<Option<Drag>>) -> View {
+    let index = move || row.get().ws.index;
+    let count = move || tiled(&row.get().ws).len();
+    let is_add = move || i == count();
+    let plus = move || is_add() && progress() == 0.0 && hovered.get() == Some(index()) && drag.with(|d| d.is_none());
+    let empty_active = move || i == 0 && count() == 0 && row.get().active;
+    let round = move || px(CONTROL / 2.0 * theme().control_roundness.max(0.2));
+    view()
+        .absolute()
+        .top(px(0.0))
+        .left(move || px(i as f32 * PITCH * (1.0 - collapse_width(progress()))))
+        .w(px(CONTROL))
+        .h(px(CONTROL))
+        .items_center()
+        .justify_center()
+        .pointer_events(PointerEvents::BoxNone)
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .rounded(round)
+                .bg(tok(|t| fade(t.card_text, 0.05)))
+                .border_1()
+                .border_color(tok(|t| t.card_outline))
+                .pointer_events(PointerEvents::None)
+                .hide_if(move || !empty_active()),
+        )
+        .child(
+            view()
+                .w(px(4.0))
+                .h(px(4.0))
+                .rounded(px(2.0))
+                .bg(tok(|t| fade(t.card_text, 0.3)))
+                .opacity(move || if plus() { 0.0f32 } else { 1.0 })
+                .transition_opacity()
+                .pointer_events(PointerEvents::None)
+                .hide_if(empty_active),
+        )
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .rounded(round)
+                .items_center()
+                .justify_center()
+                .border_1()
+                .border_color(tok(|t| t.card_outline))
+                .opacity(move || if plus() { 1.0f32 } else { 0.0 })
+                .scale(move || if plus() { 1.0f32 } else { 0.65 })
+                .transition()
+                .pointer_events(move || if plus() { PointerEvents::Auto } else { PointerEvents::None })
+                .hover(|s| s.bg(tok(|t| t.card_control_hover)).border_color(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }))
+                .on_press(move || add_on(index()))
+                .hide_if(move || !is_add())
+                .child(icon("plus", 16.0, tok(|t| t.card_text))),
         )
 }
 
@@ -370,6 +441,8 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
         lerp(expanded, folded, hp())
     };
     let drag = signal(None::<Drag>);
+    // The workspace row under the pointer (its "+" shows).
+    let hovered = signal(None::<usize>);
     let press = signal(None::<Press>);
     // A drag ends if the sidebar starts collapsing.
     effect(move || {
@@ -395,6 +468,7 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
                 .absolute()
                 .inset_0()
                 .hide_if(move || collapsed() || !available())
+                .on_mouse_leave(move |_: &MouseEvent| hovered.set(None))
                 .opacity(move || 1.0 - ramp(collapse_width(progress()), 0.0, 0.4))
                 .child(each(
                     move || list.get().into_iter().enumerate().map(|(i, r)| (i, r)).collect::<Vec<_>>(),
@@ -402,7 +476,7 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
                     move |item, _| {
                         let row = computed(move || item.get().1);
                         let pos = computed(move || item.get().0);
-                        expanded_row(row, pos, list, drag, press, focused_window)
+                        expanded_row(row, pos, list, drag, press, hovered, focused_window)
                     },
                 ))
                 // Pond: a tinted circle (glass) or a dashed one (solid) where it'll land.

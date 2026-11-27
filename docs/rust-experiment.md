@@ -340,8 +340,11 @@ system at the bottom).
   curve (not while the sidebar collapses, when the pitch closes up instead). Checked: the start logic by
   tests (scrolls just enough, stays put, follows its first window when one before it closes), the layout and
   a dry-run drag unchanged. Not watched: the slide itself (it needs focusing one of your windows out of view)
-- [ ] The minimap's slot dots, "+" (open the launcher on that workspace), workspace numbers on hover, filler
-  rows (`min_rows`) and the spare row (`spare_row`)
+- [x] The minimap's slot dots and "+": a row has at least three slots and one past its windows; empty ones show
+  a dot (an empty active workspace a ringed circle), and the first holds the "+", which grows in while the
+  pointer is on the row and switches to that workspace, then opens the launcher there. Checked by hovering
+  rows: the "+" after a window and on an empty workspace. Not clicked (it switches your workspace)
+- [ ] The minimap's workspace numbers on hover, filler rows (`min_rows`) and the spare row (`spare_row`)
 - [ ] Widget installs from a .zip, update checks, permissions consent, backends (API 3)
 - [ ] Keyboard input in the sidebar (text fields in cards): `shell::sidebar_keyboard` ports the Tauri app's
   (the sidebar may take the focus while a field is open, then hands it back) and the stopwatch label uses it;
