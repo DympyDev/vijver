@@ -25,7 +25,7 @@ core. It was chosen over Slint, GPUI and iced because it covers both halves of t
 | Sidebar | One transparent, click-through, topmost AppBar per display (both screens), DPI-correct, card stacks from `config.toml` (`cards`, `bottom`, `hide_collapsed`), collapse with Pond's two-stage motion |
 | Theme | Same theme files and `config.toml` `theme`; semantic tokens become one typed `Theme` signal; live switching; bundled fonts (Onest, Advent Pro, Instrument Serif) |
 | Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, bottom controls (mute, collapse); the rest show "not ported" |
-| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip |
+| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom |
 | Services | leopard, media, power, audio, sysmon, icons, wmi, win: **copied from `src-tauri` with only their imports changed** |
 | Widgets | `examples/native-widgets/counter`: TSX compiled in-process and run sandboxed inside its card, themed, using Vijver's own Rust components |
 
@@ -124,6 +124,18 @@ The battery panel (`popups/battery.rs`, about the size of `BatteryPanel.svelte`)
 power service as it was; it opens from the clock's battery strip (or the level in the collapsed clock). Checked
 while charging; its power-mode buttons weren't pressed, as they change the Windows power mode.
 
+The sound panel (`popups/audio.rs`, 147 lines against 143 for `AudioPanel.svelte`) brought two shared pieces:
+- **Pond's slider** (`ui::slider`, ~140 lines against `Slider.svelte`'s 185): the value in the handle, the bubble while
+  hovering or dragging, the muted look. Dragging uses NSH's touch events, which carry mouse drags too; the Svelte
+  version's per-frame coalescing isn't needed, as NSH delivers moves at most once a frame.
+- **Bottom-anchored popups**: the control panels hang from the bottom of the strip. The popup opens at the height the
+  panel will have (the panel knows it: 114 + 40 per device row) and keeps its bottom edge with `set_bounds` when its
+  height changes, where the WebView version resized and moved the window from Rust after every measure.
+
+Checked: it opens at the bottom margin, shows the muted output and the default device. Not checked: dragging the
+slider, switching devices and the Input tab (they change the real audio setup), and the bottom edge holding when the
+height changes.
+
 ### 5. Performance
 
 Release builds side by side on the same machine (two screens, North theme, 16 cores), measured over the same 60 s
@@ -147,7 +159,7 @@ install time).
 
 ## Not done
 
-- Popups other than the calendar and battery (Wi-Fi, sound, Bluetooth, notification center), launcher, toasts, OSDs, settings and the
+- Popups other than the calendar, battery and sound (Wi-Fi, Bluetooth, notification center), launcher, toasts, OSDs, settings and the
   theme editor; notifications, installs, shortcuts, Claude, Docker, stopwatch and weather cards; minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.

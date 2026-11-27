@@ -111,7 +111,7 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
                 cx.hwnd.set(device.map(|d| d.1));
                 // VIJVER_OPEN_POPUP=calendar|battery opens a popup from the first sidebar up (testing).
                 if let Ok(name) = std::env::var("VIJVER_OPEN_POPUP") {
-                    let popup = match name.as_str() { "calendar" => Some("calendar"), "battery" => Some("battery"), _ => None };
+                    let popup = match name.as_str() { "calendar" => Some("calendar"), "battery" => Some("battery"), "audio" => Some("audio"), _ => None };
                     if let (None, Some(popup)) = (crate::popup::current(), popup) {
                         crate::popup::toggle(popup, cx);
                     }
@@ -146,12 +146,13 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
                 .pointer_events(PointerEvents::BoxNone)
                 .gap(px(CARD_GAP))
                 .child(stack(|c| c.sidebar.bottom.clone()))
-                .child(controls()),
+                .child(controls(cx)),
         )
 }
 
-/// Pond's bottom controls: sound (click mutes) and the collapse button.
-fn controls() -> impl IntoElement {
+/// Pond's bottom controls: Sound (opens the sound panel; selected while it's open)
+/// and the collapse button.
+fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
     let audio = hub::subscribe::<AudioState>("audio");
     let muted = move || audio.get().is_some_and(|a| a.output.muted);
     let volume = move || audio.get().map(|a| a.output.volume).unwrap_or(0.0);
@@ -175,11 +176,11 @@ fn controls() -> impl IntoElement {
         .gap(px(8.0))
         .child(
             button()
-                .on_press(|| {
-                    background(async {
-                        let _ = crate::services::audio::toggle_mute("output");
-                    });
+                .bg(move || {
+                    let open = crate::popup::current().is_some_and(|o| o.name == "audio" && o.display == cx.display);
+                    if open { theme().card_control_selected } else { theme().card_control }
                 })
+                .on_press(move || crate::popup::toggle("audio", cx))
                 .child(image(move || SharedString::from(icon_path(if muted() { "volume-mute" } else { "sound" }))).w(px(18.0)).h(px(18.0)).tint_color(tok(|t| t.card_text))),
         )
         .child(

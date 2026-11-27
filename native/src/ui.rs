@@ -8,6 +8,7 @@ use std::time::Duration;
 use nsh_core::prelude::*;
 
 use crate::theme::{self, Theme};
+use nsh_core::{TouchEvent, TouchPhase};
 
 // ---------- theme ----------
 
@@ -149,7 +150,7 @@ pub fn icon(name: &str, size: f32, color: impl IntoReactive<AdaptiveColor>) -> n
 /// next to it and no `fs` grant.
 pub fn icon_path(name: &str) -> String {
     use base64::Engine;
-    const ICONS: [(&str, &str); 25] = [
+    const ICONS: [(&str, &str); 26] = [
         ("balanced", include_str!("../assets/icons/balanced.svg")),
         ("balanced-active", include_str!("../assets/icons/balanced-active.svg")),
         ("battery-plus", include_str!("../assets/icons/battery-plus.svg")),
@@ -158,6 +159,7 @@ pub fn icon_path(name: &str) -> String {
         ("performance", include_str!("../assets/icons/performance.svg")),
         ("performance-active", include_str!("../assets/icons/performance-active.svg")),
         ("bell", include_str!("../assets/icons/bell.svg")),
+        ("check", include_str!("../assets/icons/check.svg")),
         ("chevron-down", include_str!("../assets/icons/chevron-down.svg")),
         ("chevron-up", include_str!("../assets/icons/chevron-up.svg")),
         ("return", include_str!("../assets/icons/return.svg")),
@@ -219,3 +221,141 @@ pub trait HideIf: Styled + Sized {
     }
 }
 impl<T: Styled> HideIf for T {}
+
+// ---------- slider (Pond Slider.qml) ----------
+
+/// Pond's slider: a 12 px track filled to a 26 px handle that shows the value; while
+/// hovering or dragging the handle a bubble shows it instead. Muted: a hollow track,
+/// a thin fill and a mute glyph in the handle. Outside updates resume after a drag.
+pub fn slider(
+    width: f32,
+    value: impl Fn() -> f32 + Copy + 'static,
+    muted: impl Fn() -> bool + Copy + 'static,
+    disabled: impl Fn() -> bool + Copy + 'static,
+    track: impl Fn() -> Rgba + Copy + 'static,
+    on_input: impl Fn(f32) + 'static,
+) -> View {
+    let dragging = signal(false);
+    let drag_value = signal(0.0f32);
+    let handle_hover = signal(false);
+    // Where the drag started, in the slider and on the page.
+    let start = signal((0.0f32, 0.0f32));
+    let avail = width - 2.0;
+    let shown = move || (if dragging.get() { drag_value.get() } else { value() }).clamp(0.0, 1.0);
+    let centre = move || 1.0 + shown() * avail;
+    let size = move || if dragging.get() { 20.0 } else { 26.0 };
+    let at = move |x: f32| ((x - 1.0) / avail).clamp(0.0, 1.0);
+    let on_input = std::rc::Rc::new(on_input);
+    let percent = move || SharedString::from(format!("{}", (shown() * 100.0).round()));
+    let round = move |r: f32| px(r * theme().control_roundness);
+
+    view()
+        .w(px(width))
+        .h(px(32.0))
+        .opacity(move || if disabled() { 0.4f32 } else { 1.0 })
+        .on_mouse_move(move |e: &MouseEvent| {
+            let (x, y) = (e.position.x.0, e.position.y.0);
+            handle_hover.set((x - centre()).abs() <= 13.0 && (3.0..=31.0).contains(&y));
+        })
+        .on_mouse_leave(move |_: &MouseEvent| handle_hover.set(false))
+        .on_touch({
+            let on_input = on_input.clone();
+            move |e: &TouchEvent| {
+                if disabled() {
+                    return;
+                }
+                let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };
+                match e.phase {
+                    TouchPhase::Start => {
+                        start.set((p.location.x.0, p.page.x.0));
+                        dragging.set(true);
+                        drag_value.set(at(p.location.x.0));
+                        on_input(drag_value.get_untracked());
+                    }
+                    TouchPhase::Move if dragging.get_untracked() => {
+                        let (x0, page0) = start.get_untracked();
+                        drag_value.set(at(x0 + p.page.x.0 - page0));
+                        on_input(drag_value.get_untracked());
+                    }
+                    TouchPhase::End | TouchPhase::Cancel => dragging.set(false),
+                    _ => {}
+                }
+            }
+        })
+        .child(
+            view()
+                .absolute()
+                .left(px(0.0))
+                .right(px(0.0))
+                .top(px(12.0))
+                .h(px(12.0))
+                .pointer_events(PointerEvents::None)
+                .rounded(move || round(6.0))
+                .bg(move || if muted() { Rgba { a: 0.0, ..track() } } else { track() })
+                .border_1()
+                .border_color(move || if muted() { fade(theme().panel_text, 0.2) } else { Rgba { a: 0.0, ..track() } }),
+        )
+        .child(
+            view()
+                .absolute()
+                .pointer_events(PointerEvents::None)
+                .left(move || px(if muted() { 5.0 } else { 1.0 }))
+                .top(move || px(if muted() { 17.0 } else { 13.0 }))
+                .h(move || px(if muted() { 2.0 } else { 10.0 }))
+                .w(move || px((centre() - if muted() { 5.0 } else { 1.0 }).max(0.0)))
+                .rounded(move || round(5.0))
+                .bg(move || if muted() { fade(theme().panel_text, 0.2) } else { theme().control_fill }),
+        )
+        .child(
+            view()
+                .absolute()
+                .pointer_events(PointerEvents::None)
+                .left(move || px(centre() - size() / 2.0))
+                .top(move || px(if dragging.get() { 8.0 } else { 5.0 }))
+                .w(move || px(size()))
+                .h(move || px(size()))
+                .rounded(move || round(size() / 2.0))
+                .items_center()
+                .justify_center()
+                .bg(move || {
+                    let t = theme();
+                    if muted() { fade(t.panel_text, 0.1) } else if dragging.get() { t.accent } else { t.control_fill }
+                })
+                .border_1()
+                .border_color(move || {
+                    let t = theme();
+                    if muted() { fade(t.panel_text, 0.5) } else if handle_hover.get() && !dragging.get() { t.accent } else { t.outline }
+                })
+                .child(icon("volume-mute", 16.0, tok(|t| t.panel_text)).hide_if(move || !muted()))
+                .child(
+                    text(percent)
+                        .font_family(move || SharedString::from(theme().font))
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .tabular_nums()
+                        // Pond's `surface`: dark on a light handle, light on a dark one.
+                        .text_color(tok(|t| if crate::theme::luminance(t.control_fill) > 0.4 { Rgba { r: 0.11, g: 0.11, b: 0.12, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }))
+                        .hide_if(move || muted() || handle_hover.get() || dragging.get()),
+                ),
+        )
+        .child(
+            // The bubble over the handle while hovering or dragging.
+            text(percent)
+                .absolute()
+                .pointer_events(PointerEvents::None)
+                .left(move || px(centre() - 13.0))
+                .top(px(-19.0))
+                .w(px(26.0))
+                .h(px(22.0))
+                .rounded(px(4.0))
+                .text_center()
+                .line_height(px(22.0))
+                .font_family(move || SharedString::from(theme().font))
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .bg(tok(|t| t.control_fill))
+                .text_color(tok(|t| if crate::theme::luminance(t.control_fill) > 0.4 { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }))
+                .opacity(move || if handle_hover.get() || dragging.get() { 1.0f32 } else { 0.0 })
+                .transition_opacity(),
+        )
+}

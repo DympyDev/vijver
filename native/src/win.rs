@@ -175,18 +175,18 @@ pub fn set_foreground(hwnd: isize) {
     }
 }
 
-/// The window's top left corner relative to its screen's, in points (DIPs).
-pub fn offset_on_monitor(hwnd: isize) -> (f32, f32) {
+/// The window's top left corner relative to its screen's, and its height, in points (DIPs).
+pub fn offset_on_monitor(hwnd: isize) -> (f32, f32, f32) {
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
     let h = HWND(hwnd as *mut _);
     let mut r = RECT::default();
     unsafe {
         if GetWindowRect(h, &mut r).is_err() {
-            return (0.0, 0.0);
+            return (0.0, 0.0, 0.0);
         }
         let m = monitor_rect(h);
         let scale = GetDpiForWindow(h).max(96) as f32 / 96.0;
-        ((r.left - m.left) as f32 / scale, (r.top - m.top) as f32 / scale)
+        ((r.left - m.left) as f32 / scale, (r.top - m.top) as f32 / scale, (r.bottom - r.top) as f32 / scale)
     }
 }
