@@ -22,6 +22,7 @@ pub mod screenshots;
 pub mod radios;
 pub mod stopwatch;
 pub mod weather;
+pub mod widget_backend;
 pub mod sysinfo;
 pub mod sysmon;
 pub mod wallpaper;

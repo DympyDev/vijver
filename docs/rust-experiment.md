@@ -242,7 +242,7 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 
 ## Not done
 
-- Widget installs/updates and backends (API 3) for TSX widgets (the widget platform below).
+- Widget installs and updates (the widget platform below).
 - Click-through was configured (`box-none`) but not tested with the real pointer.
 - `ipc notifications clear` is in (the IPC now takes everything the Tauri app's does) but wasn't run: it
   clears every Windows notification.
@@ -402,7 +402,18 @@ against 541 for `MinimapCard.svelte`).
     a scratch config with a widget asking for api.github.com: the bar, Settings opening on the page, Allow
     (file in the Tauri format, the widget restarted with the host), Withdraw (back without), and a write to
     the file from outside (picked up live); the signature and the gating have tests
-  - [ ] 3. `exec` and backends (API 3) as host calls for TSX widgets
+  - [x] 3. Programs and backends (API 3) for TSX widgets (`services/widget_backend.rs`, 457 lines with tests,
+    from the Tauri app's `plugin_api.rs` exec and `plugin_backend.rs`), over NSH's host channel:
+    `await host.call("exec", { program, args })` → `{ code, stdout, stderr, timedOut }` (listed programs
+    only, no shell, 30 s, output capped); a manifest `backend` runs while the widget is shown and allowed,
+    speaking the Tauri app's JSON lines (so one backend serves both apps): its state arrives as
+    `host.on("backend", …)` (the last one also reaches views that start later), `await host.call(
+    "backend.call", { method, params })` resolves with its reply, settings go to it at start and on every
+    change; crash restarts with back-off, giving up after 5 quick crashes ("Backend stopped: …" on the
+    card); a job object ends it with Vijver; `host.post("log", …)` writes to Vijver's log. Checked on a
+    scratch config with a PowerShell backend and `where`: nothing before consent, the backend started on
+    allowing and its state reached the widget, a ping answered, `where` ran (code 0), a settings change
+    reached it, withdrawing stopped it, and quitting Vijver ended it. Not checked: the crash back-off
   - [ ] 4. Installs from a .zip, removing to the Recycle Bin, update checks, in Settings
   - [ ] 5. Text fields inside widgets taking the keyboard (the engine reporting focus)
 - [x] Keyboard input in the sidebar: `shell::sidebar_keyboard` (the Tauri app's) lets the sidebar take the

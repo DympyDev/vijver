@@ -78,7 +78,7 @@ fn native_entry(dir: &std::path::Path, manifest: &Value) -> Option<String> {
 /// declares them; otherwise its Tauri-style `permissions`, as far as they need no
 /// consent (`open`). `fetch`, `exec` and a backend need the consent step, which the
 /// native app doesn't have yet, so they aren't granted.
-fn declared_capabilities(name: &str, manifest: &Value, granted: bool) -> Value {
+fn declared_capabilities(_name: &str, manifest: &Value, granted: bool) -> Value {
     let mut caps = match manifest.pointer("/native/capabilities").or_else(|| manifest.get("capabilities")) {
         Some(Value::Object(c)) => c.clone(),
         _ => serde_json::Map::new(),
@@ -92,9 +92,6 @@ fn declared_capabilities(name: &str, manifest: &Value, granted: bool) -> Value {
     let asks = Asks::of(manifest);
     if granted && !asks.fetch.is_empty() {
         caps.insert("network".into(), json!({ "hosts": asks.fetch }));
-    }
-    if granted && (!asks.exec.is_empty() || asks.backend.is_some()) {
-        log::warn!("widget {name}: exec and backends aren't in the native app yet (allowed, but not available)");
     }
     Value::Object(caps)
 }
@@ -202,10 +199,11 @@ pub fn consent_of(name: &str, manifest: &Value, consents: &Consents) -> Consent 
 
 /// A widget's folder and manifest (the one [`find`] runs), without compiling it.
 pub fn manifest_of(name: &str) -> Option<Value> {
-    find_dir(name).map(|(_, m)| m)
+    locate(name).map(|(_, m)| m)
 }
 
-fn find_dir(name: &str) -> Option<(PathBuf, Value)> {
+/// A widget's folder and manifest: the first with a native form, else an HTML-only one.
+pub fn locate(name: &str) -> Option<(PathBuf, Value)> {
     let mut html_only = None;
     for dir in search_dirs().into_iter().map(|d| d.join(name)) {
         let Some(manifest) = std::fs::read_to_string(dir.join("widget.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { continue };
@@ -352,11 +350,67 @@ fn start(s: Start) -> Result<(), String> {
         };
         set_badge(&key, text);
     });
+    // Programs and the backend (API 3; services/widget_backend.rs checks consent):
+    // answered from a thread, as they take a while.
+    let name = s.name.clone();
+    host.handle("exec", move |call| {
+        let name = name.clone();
+        std::thread::spawn(move || {
+            let program = call.data()["program"].as_str().unwrap_or("").to_string();
+            let args: Vec<String> = call.data()["args"].as_array().map(|a| a.iter().map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).collect()).unwrap_or_default();
+            match crate::services::widget_backend::exec(&name, &program, &args) {
+                Ok(result) => call.resolve(result),
+                Err(e) => call.reject(e),
+            }
+        });
+    });
+    let name = s.name.clone();
+    host.handle("backend.call", move |call| {
+        let name = name.clone();
+        std::thread::spawn(move || {
+            let method = call.data()["method"].as_str().unwrap_or("").to_string();
+            let params = call.data().get("params").cloned().unwrap_or(Value::Null);
+            match crate::services::widget_backend::call(&name, &method, params) {
+                Ok(result) => call.resolve(result),
+                Err(e) => call.reject(e),
+            }
+        });
+    });
+    let name = s.name.clone();
+    host.handle("log", move |call| {
+        let text = call.data().as_str().map(str::to_string).unwrap_or_else(|| call.data().to_string());
+        log::info!("widget {name}: {}", text.chars().take(500).collect::<String>());
+    });
+    // Live hosts, for the backend's state; the last state reaches a view that starts late.
+    if let Some(state) = BACKEND_STATE.lock().unwrap().get(&s.name).cloned() {
+        let _ = host.send("backend", state);
+    }
+    let channel = host.clone();
+    HOSTS.lock().unwrap().push((s.key.clone(), s.name.clone(), Box::new(move |event: &str, data: Value| {
+        let _ = channel.send(event, data);
+    })));
     log::info!("widget {}: starting with capabilities {}", s.name, s.capabilities.as_deref().unwrap_or("{}"));
     let bundle = Bundle::source(s.code).with_capabilities_json(s.capabilities.as_deref())?;
     view.load(bundle.into());
     VIEWS.with(|v| v.borrow_mut().insert(s.key, view));
     Ok(())
+}
+
+/// Every live widget view's host channel: (instance key, widget name, channel).
+type SendEvent = Box<dyn Fn(&str, Value) + Send>;
+static HOSTS: std::sync::Mutex<Vec<(String, String, SendEvent)>> = std::sync::Mutex::new(Vec::new());
+/// Each widget's backend's last state, for views that start after it was sent.
+static BACKEND_STATE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Value>>> = std::sync::LazyLock::new(Default::default);
+
+/// A widget backend's `{"type":"state"}`: to every view of that widget, as the
+/// `backend` event (`host.on("backend", …)`). Any thread.
+pub fn backend_state(name: &str, data: Value) {
+    BACKEND_STATE.lock().unwrap().insert(name.to_string(), data.clone());
+    for (_, n, send) in HOSTS.lock().unwrap().iter() {
+        if n == name {
+            send("backend", data.clone());
+        }
+    }
 }
 
 fn place(key: &str, rect: (i32, i32, i32, i32), radius: i32, visible: bool) {
@@ -430,6 +484,7 @@ fn set_theme_all(json: String) {
 }
 
 fn stop(key: String) {
+    HOSTS.lock().unwrap().retain(|(k, _, _)| *k != key);
     if let Some(view) = VIEWS.with(|v| v.borrow_mut().remove(&key)) {
         view.stop();
         unsafe {
@@ -486,7 +541,7 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
         move || {
             let mut caps = declared_capabilities(&name, &manifest, untracked(|| consent.get()) == Consent::Granted);
             if let Value::Object(map) = &mut caps {
-                map.insert("host".into(), json!(["badge"]));
+                map.insert("host".into(), json!(["badge", "exec", "backend.call", "log"]));
             }
             Some(caps.to_string())
         }
@@ -605,6 +660,12 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
     let initial: String = title.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     // Waiting for your OK: a bar under the widget that opens Settings to review it.
     let pending = move || consent.get() == Consent::Pending;
+    let backends = crate::hub::subscribe::<crate::services::widget_backend::Statuses>("widget-backends");
+    let failed = {
+        let name = name.clone();
+        computed(move || backends.with(|b| b.as_ref().and_then(|b| b.0.get(&name)).filter(|s| s.status == "failed").map(|s| s.error.clone())))
+    };
+    let backend_failed = move || failed.get();
     let banner = move || if pending() { 28.0 } else { 0.0 };
     card()
         .h(move || px(lerp(height + banner(), collapsed_height(), collapse_height(progress()))))
@@ -640,6 +701,18 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
                         // derive.ts `on-status`: dark text on a bright warning colour.
                         .text_color(tok(|t| if crate::theme::luminance(t.status_warning) > 0.3 { Rgba { r: 0.17, g: 0.14, b: 0.06, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } })),
                 ),
+        )
+        // Its backend gave up (5 quick crashes): why, until it changes or you allow it again.
+        .child(
+            label(move || SharedString::from(format!("Backend stopped: {}", backend_failed().unwrap_or_default())))
+                .absolute()
+                .left(px(10.0))
+                .right(px(10.0))
+                .bottom(px(6.0))
+                .number_of_lines(1)
+                .text_size(px(11.0))
+                .text_color(tok(|t| t.status_danger))
+                .hide_if(move || backend_failed().is_none() || progress() >= 0.25),
         )
         .child(
             // Collapsed: the icon (or the name's first letter) and the badge.

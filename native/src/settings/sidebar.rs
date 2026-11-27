@@ -317,9 +317,6 @@ fn consent_block(name: String, manifest: Value) -> View {
     if let Some(cmd) = &asks.backend {
         lines = lines.child(note(format!("keep running {cmd} in the background while it's shown, as you")));
     }
-    if !asks.exec.is_empty() || asks.backend.is_some() {
-        lines = lines.child(ui("Programs and backends don't run in the native app yet.", 12.0).opacity(0.5));
-    }
     let signature = asks.signature();
     let set = move |allow: bool| {
         let (id, signature) = (id.clone(), signature.clone());
