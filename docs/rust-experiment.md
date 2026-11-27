@@ -335,7 +335,10 @@ system at the bottom).
   dismiss and copy; a click opens it (copies it, collapsed). Checked with a generated image in a scratch
   folder (`VIJVER_SCREENSHOTS_DIR`): the thumbnail, "Copy'd", hover and dismiss. Not clicked: copy (it
   replaces your clipboard) and open (it opens a viewer)
-- [ ] Brightness
+- [x] Brightness: everything the Tauri app does with it is native already, ported with the indicators and
+  Settings: the service (WMI, `brightness_set`), its indicator inline above the controls or in the OSD
+  window (`osd.rs`), Settings' Screen brightness slider (`settings/pages.rs`) and the indicators toggle. The
+  Tauri app has no brightness card or IPC
 - [x] Glass cards over the blurred wallpaper (`card-backdrop: wallpaper`; `backdrop.rs` and
   `services/wallpaper.rs`, 290 lines with tests against 161 for `backdrop.svelte.ts` and `shell/wallpaper.rs`):
   each sidebar renders its strip of the wallpaper in Rust (decoded by the shell, so any format; placed as
@@ -380,7 +383,8 @@ against 541 for `MinimapCard.svelte`).
 - [ ] Keyboard input in the sidebar (text fields in cards): `shell::sidebar_keyboard` ports the Tauri app's
   (the sidebar may take the focus while a field is open, then hands it back) and the stopwatch label uses it;
   not checked yet
-- [ ] Autostart at sign-in, a log file, a release build that runs from anywhere (assets are compiled in already)
+- [ ] A log file, a release build that runs from anywhere (assets are compiled in already). (Autostart at sign-in
+  came with Settings: the "Vijver (native)" Run key)
 
 **Known issues**
 - [ ] The second screen: an empty sidebar, and the launcher drawn at the wrong scale and place. NSH takes each
