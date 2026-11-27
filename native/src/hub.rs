@@ -18,6 +18,16 @@ use tokio::sync::watch;
 #[derive(Clone, Copy, Default)]
 pub struct AppHandle;
 
+impl AppHandle {
+    /// What Tauri's did for the services that focus windows: here it runs `f` at once.
+    /// Taking the foreground is the process's right (it had the last input), not one
+    /// thread's, so `SetForegroundWindow` works from the service's thread too.
+    pub fn run_on_main_thread(&self, f: impl FnOnce() + Send + 'static) -> Result<(), String> {
+        f();
+        Ok(())
+    }
+}
+
 type Channels = HashMap<&'static str, Box<dyn Any + Send>>;
 
 fn channels() -> &'static Mutex<Channels> {

@@ -24,10 +24,10 @@ core. It was chosen over Slint, GPUI and iced because it covers both halves of t
 |---|---|
 | Sidebar | One transparent, click-through, topmost AppBar per display (both screens), DPI-correct, card stacks from `config.toml` (`cards`, `bottom`, `hide_collapsed`), collapse with Pond's two-stage motion |
 | Theme | Same theme files and `config.toml` `theme`; semantic tokens become one typed `Theme` signal; live switching; bundled fonts (Onest, Advent Pro, Instrument Serif) |
-| Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, Notifications (count, senders, inline preview), Shortcuts (pinned apps), Installs, bottom controls (mute, collapse); the rest show "not ported" |
+| Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, Notifications (count, senders, inline preview), Shortcuts (pinned apps), Installs, Claude Code, bottom controls (mute, collapse); the rest show "not ported" |
 | Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom; the Wi-Fi panel (on/off toggle, networks, join with a password, connecting status, details with Disconnect / Forget), opened from Wi-Fi in the bottom controls, whose icon shows the connection state; the Bluetooth panel (paired devices, nearby and pairing, details, PIN confirmation), opened through IPC as Settings isn't ported; the notification center (the Action Center's notifications, header with Clear all, cards), from the notifications card, centred on it |
 | IPC | `vijver-rs ipc sidebar\|panel\|volume\|media\|app …` (the Tauri app's syntax) through NSH's single instance |
-| Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios, bluetooth, notifications, apps, clipboard, installs: **copied from `src-tauri` with only their imports changed** (Bluetooth's async commands became plain functions) |
+| Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios, bluetooth, notifications, apps, clipboard, installs, claude, claude_hooks, procs: **copied from `src-tauri` with only their imports changed** (Bluetooth's async commands became plain functions) |
 | Widgets | `examples/native-widgets/counter`: TSX compiled in-process and run sandboxed inside its card, themed, using Vijver's own Rust components |
 
 About 4,100 lines of Rust in `native/src`, of which ~1,700 are the copied services.
@@ -266,7 +266,10 @@ system at the bottom).
 - [ ] App updates: the service, `winget upgrade` checks, the elevated `update-worker` and `ipc updates check|start`
   are ported; the worker was checked with an empty plan (it exits without starting a shell), not with a real
   update, which installs software. The updates badge lives in Settings, which isn't ported
-- [ ] Claude Code card (sessions and their state) and its hooks (`vijver.exe hook`)
+- [x] Claude Code card (`cards/claude.rs`, 221 lines against 237) and `vijver-rs hook`: checked with the real
+  sessions (titles, states, "waiting" count, pulsing dots, collapsed dots); it reads the state files the hooks the
+  Tauri app installed keep writing. Not checked: opening a session (a click). Installing the hooks for
+  `vijver-rs` belongs in Settings (the services' install and uninstall are ported)
 - [ ] Toasts beside the collapsed sidebar, and the volume / brightness / keyboard-layout indicators (OSDs)
 - [ ] Settings overlay: theme picker, sidebar cards and order, widget settings, system (autostart, session buttons), information
 - [ ] Third-party widgets you have installed: HTML ones (Counter) need porting to TSX, or a compatibility path

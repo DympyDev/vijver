@@ -56,6 +56,11 @@ fn main() -> impl std::process::Termination {
     if args.get(1).map(String::as_str) == Some("update-worker") && args.len() == 4 {
         std::process::exit(services::installs::worker_main(std::path::Path::new(&args[2]), std::path::Path::new(&args[3])));
     }
+    // `vijver-rs hook`: a Claude Code hook (services/claude_hooks.rs). Records the
+    // session's state from stdin and exits at once; never starts the shell.
+    if args.get(1).map(String::as_str) == Some("hook") {
+        std::process::exit(services::claude_hooks::hook_main());
+    }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     // `vijver-rs ipc …` with no instance running: say so instead of starting a shell.
     // (With one running, NSH forwards the whole command line to it and exits.)
@@ -80,6 +85,7 @@ fn main() -> impl std::process::Termination {
         services::bluetooth::init(&app);
         services::notifications::init(&app);
         services::installs::init(&app);
+        services::claude::init(&app);
     }
     // The UI sets every widget engine serves: NSH's and Vijver's own `vijver/ui`.
     platform::set_ui_sets(widgets::ui_sets());
