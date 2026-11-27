@@ -4,6 +4,7 @@
 
 mod clock;
 mod media;
+mod notifications;
 mod placeholder;
 mod system;
 mod workspaces;
@@ -29,6 +30,7 @@ pub fn card_for(name: &str, cx: SidebarCx) -> AnyElement {
         "workspaces" => workspaces::workspaces(cx).into_element(),
         "media" => media::media().into_element(),
         "system" => system::system().into_element(),
+        "notifications" => notifications::notifications_card(cx).into_element(),
         other => crate::widgets::widget_card(other.to_string(), cx.hwnd),
     }
 }

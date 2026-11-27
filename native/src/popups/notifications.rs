@@ -14,6 +14,16 @@ use nsh_core::prelude::*;
 const WIDTH: f32 = 280.0;
 const LIST_MAX: f32 = 587.0;
 
+/// About what the center measures, so it opens in place (it corrects itself on layout).
+pub fn height(state: Option<&NotificationsState>) -> f32 {
+    let n = state.map(|s| s.items.len()).unwrap_or(0) as f32;
+    match n as usize {
+        0 => 50.0,
+        1 => 92.0,
+        _ => 60.0 + (n * 92.0).min(LIST_MAX),
+    }
+}
+
 /// Run a notifications command off the UI thread (activating waits for LeopardWM).
 fn act(f: impl FnOnce() -> Result<(), String> + Send + 'static) {
     std::thread::spawn(move || {
@@ -120,7 +130,7 @@ fn card(item: ReadSignal<Item>, state: ReadSignal<Option<NotificationsState>>, d
                 .opacity(move || if hovered.get() { 1.0f32 } else { 0.0 })
                 .hide_if(move || !hovered.get())
                 .on_press(move || dismiss(n().id))
-                .child(icon("close", 16.0, Rgba { r: 0.11, g: 0.11, b: 0.12, a: 1.0 })),
+                .child(icon("close", 16.0, tok(|t| t.on_accent))),
         )
 }
 

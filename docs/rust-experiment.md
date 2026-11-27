@@ -24,8 +24,8 @@ core. It was chosen over Slint, GPUI and iced because it covers both halves of t
 |---|---|
 | Sidebar | One transparent, click-through, topmost AppBar per display (both screens), DPI-correct, card stacks from `config.toml` (`cards`, `bottom`, `hide_collapsed`), collapse with Pond's two-stage motion |
 | Theme | Same theme files and `config.toml` `theme`; semantic tokens become one typed `Theme` signal; live switching; bundled fonts (Onest, Advent Pro, Instrument Serif) |
-| Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, bottom controls (mute, collapse); the rest show "not ported" |
-| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom; the Wi-Fi panel (on/off toggle, networks, join with a password, connecting status, details with Disconnect / Forget), opened from Wi-Fi in the bottom controls, whose icon shows the connection state; the Bluetooth panel (paired devices, nearby and pairing, details, PIN confirmation), opened through IPC as Settings isn't ported; the notification center (the Action Center's notifications, header with Clear all, cards), through IPC as the notifications card isn't ported |
+| Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, Notifications (count, senders, inline preview), bottom controls (mute, collapse); the rest show "not ported" |
+| Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom; the Wi-Fi panel (on/off toggle, networks, join with a password, connecting status, details with Disconnect / Forget), opened from Wi-Fi in the bottom controls, whose icon shows the connection state; the Bluetooth panel (paired devices, nearby and pairing, details, PIN confirmation), opened through IPC as Settings isn't ported; the notification center (the Action Center's notifications, header with Clear all, cards), from the notifications card, centred on it |
 | IPC | `vijver-rs ipc sidebar\|panel\|volume\|media\|app …` (the Tauri app's syntax) through NSH's single instance |
 | Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios, bluetooth, notifications, apps: **copied from `src-tauri` with only their imports changed** (Bluetooth's async commands became plain functions) |
 | Widgets | `examples/native-widgets/counter`: TSX compiled in-process and run sandboxed inside its card, themed, using Vijver's own Rust components |
@@ -188,8 +188,16 @@ Checked with self-sent PowerShell toasts (tagged, removed afterwards; real notif
 touched): identity and access ("mirroring the Action Center"), the header with the count and Clear all, the list's
 height cap, a card (sender icon, title, time in the Windows format, message), removals and arrivals while the
 center is open (5 → 3 → 4 → 3). Not checked: hover, dismiss, activate and Clear all (they need the mouse, and Clear
-all would remove the real notifications too). The sidebar's notifications card isn't ported, so the center opens
-through `ipc panel notifications` for now.
+all would remove the real notifications too). It opens from the notifications card (below)
+and through `ipc panel notifications`.
+
+The notifications card (`cards/notifications.rs`, 252 lines against 199 for `NotificationsCard.svelte`) is Pond's
+48 px summary (bell, count, the five latest senders' icons, `[widgets.notifications] app_icons`) plus the inline
+preview of a new arrival on the focused screen, which grows the card for the service's 8 s and goes again. It opens
+the center centred on itself: the popup gained a third anchor (`Anchor::Center`, kept between the margins, as the
+Tauri popup's `center`), alongside top and bottom. Checked with self-sent toasts: the summary row (count and
+sender icons, newest at full strength), the preview appearing ("Now") and leaving after 8 s, the collapsed form.
+Not checked: opening the center from the card, and the preview's dismiss and click (they need the mouse).
 
 ### 5. Performance
 
@@ -214,10 +222,13 @@ install time).
 
 ## Not done
 
-- The notifications card, launcher, toasts, OSDs, settings and the
+- The launcher, toasts, OSDs, settings and the
   theme editor; notifications, installs, shortcuts, Claude, Docker, stopwatch and weather cards; minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.
+- **A second screen at 150 % above the primary one draws an empty sidebar**: NSH reports that window at scale 1
+  (166 × 1080 pt) while Windows sized it for 150 % (249 × 1620 px). It isn't the embedded manifest (the same
+  without it); it showed after that screen's setup changed, and needs a closer look in NSH's per-monitor DPI handling.
 - IPC beyond sidebar, panel, volume, media and quit; autostart, the elevated update worker, Claude hooks.
 
 ## Recommendation

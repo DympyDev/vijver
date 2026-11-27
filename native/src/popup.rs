@@ -17,6 +17,28 @@ use nsh_core::prelude::*;
 use crate::cards::SidebarCx;
 use crate::ui::*;
 
+/// How a popup keeps its place while it sizes itself to its content.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Anchor {
+    /// Its top edge stays (calendar, battery).
+    Top,
+    /// Its bottom edge stays at this y (the control panels).
+    Bottom(f32),
+    /// Centred on `y`, kept between `top` and `bottom` (the notification center on its card).
+    Center { y: f32, top: f32, bottom: f32 },
+}
+
+impl Anchor {
+    /// The top edge for a popup `height` tall, or `None` to leave it.
+    fn top_for(self, height: f32) -> Option<f32> {
+        match self {
+            Anchor::Top => None,
+            Anchor::Bottom(bottom) => Some(bottom - height),
+            Anchor::Center { y, top, bottom } => Some((y - height / 2.0).min(bottom - height).max(top)),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct Open {
     pub name: &'static str,
@@ -26,8 +48,7 @@ pub struct Open {
     pub at: Point<Points>,
     /// The window that had the focus before, to give it back on Escape / toggle.
     pub previous: isize,
-    /// The bottom edge it keeps while it sizes itself (bottom-anchored panels).
-    pub bottom: Option<f32>,
+    pub anchor: Anchor,
 }
 
 /// The open popup's name, for the services (any thread).
@@ -62,20 +83,22 @@ fn anchored_bottom(name: &str) -> bool {
     matches!(name, "wifi" | "audio" | "bluetooth")
 }
 
-/// What a panel will measure, so a bottom-anchored one opens in place (it corrects
-/// itself on layout if this was off).
+/// What a panel will measure, so an anchored one opens in place (it corrects itself
+/// on layout if this was off).
 fn expected_height(name: &str) -> f32 {
     match name {
         "audio" => crate::popups::audio::height(crate::hub::get::<crate::services::audio::AudioState>("audio").as_ref(), false) + 2.0,
         "wifi" => crate::popups::wifi::height() + 2.0,
         "bluetooth" => crate::popups::bluetooth::height(crate::hub::get::<crate::services::bluetooth::BluetoothState>("bluetooth").as_ref()) + 2.0,
+        "notifications" => crate::popups::notifications::height(crate::hub::get::<crate::services::notifications::NotificationsState>("notifications").as_ref()) + 2.0,
         _ => 300.0,
     }
 }
 
-/// Pond: panels open 10 px right of the cards, level with the top or bottom margin.
-/// Returns the top left corner and, for bottom-anchored panels, the bottom edge.
-fn position(name: &str, cx: SidebarCx) -> (Point<Points>, Option<f32>) {
+/// Pond: panels open 10 px right of the cards, level with the top or bottom margin, or
+/// centred on `center` (a y in the sidebar window, points). Returns the top left corner
+/// and how it keeps its place.
+fn position(name: &str, cx: SidebarCx, center: Option<f32>) -> (Point<Points>, Anchor) {
     let mut o = cx.origin.get_untracked();
     let mut height = 0.0;
     // Where Windows put the strip on its screen (beside any other AppBar), from the
@@ -86,24 +109,31 @@ fn position(name: &str, cx: SidebarCx) -> (Point<Points>, Option<f32>) {
         height = hh;
     }
     let x = px(o.x.0 + OUTER_MARGIN + card_width() + 10.0);
-    if anchored_bottom(name) && height > 0.0 {
-        let bottom = o.y.0 + height - OUTER_MARGIN;
-        (Point { x, y: px(bottom - expected_height(name)) }, Some(bottom))
-    } else {
-        (Point { x, y: px(o.y.0 + OUTER_MARGIN) }, None)
-    }
+    let (top, bottom) = (o.y.0 + OUTER_MARGIN, o.y.0 + height - OUTER_MARGIN);
+    let anchor = match center {
+        Some(y) if height > 0.0 => Anchor::Center { y: o.y.0 + y, top, bottom },
+        _ if anchored_bottom(name) && height > 0.0 => Anchor::Bottom(bottom),
+        _ => Anchor::Top,
+    };
+    let y = anchor.top_for(expected_height(name)).unwrap_or(top);
+    (Point { x, y: px(y) }, anchor)
 }
 
 /// Open `name` beside this sidebar, or close it if it's open there already.
 pub fn toggle(name: &'static str, cx: SidebarCx) {
+    toggle_at(name, cx, None);
+}
+
+/// [`toggle`], centred on `center` (a y in the sidebar window, in points).
+pub fn toggle_at(name: &'static str, cx: SidebarCx, center: Option<f32>) {
     let s = state();
     match s.get_untracked() {
         Some(o) if o.name == name && o.display == cx.display => close(true),
         open => {
             // Switching popups keeps the window the first one took the focus from.
             let previous = open.map(|o| o.previous).unwrap_or_else(crate::win::foreground);
-            let (at, bottom) = position(name, cx);
-            s.set(Some(Open { name, display: cx.display, at, previous, bottom }));
+            let (at, anchor) = position(name, cx, center);
+            s.set(Some(Open { name, display: cx.display, at, previous, anchor }));
             *OPEN_NAME.lock().unwrap() = Some(name);
         }
     }
@@ -153,14 +183,14 @@ pub fn popups() -> impl IntoElement {
                 .default_size(Size { width: px(264.0), height: px(300.0) })
                 .attributes(attributes())
                 .on_open_change(|e| close(e.reason != WindowCloseCause::Blur))
-                .content(move || panel(open.name, open.bottom))
+                .content(move || panel(open.name, open.anchor))
         },
     )
 }
 
 /// Pond's PanelBackground: the theme's panel gradient or fill, a 1 px outline, the
 /// panel radius; the system blur behind it on glass themes.
-fn panel(name: &'static str, bottom: Option<f32>) -> impl IntoElement {
+fn panel(name: &'static str, anchor: Anchor) -> impl IntoElement {
     let content = match name {
         "calendar" => crate::popups::calendar::calendar().into_element(),
         "battery" => crate::popups::battery::battery().into_element(),
@@ -172,14 +202,14 @@ fn panel(name: &'static str, bottom: Option<f32>) -> impl IntoElement {
     };
     view()
         .rounded(move || px(theme().panel_radius.min(8.0)))
-        // A bottom-anchored panel keeps its bottom edge as its height changes
-        // (switching tabs, a device coming or going): the window sizes itself to
-        // the content, so only its top moves.
+        // An anchored panel keeps its bottom edge (or its centre) as its height changes
+        // (switching tabs, a device or a notification coming or going): the window sizes
+        // itself to the content, so only its top moves.
         .on_layout({
             let win = current_window();
             move |b: &Bounds<Points>| {
-                if let Some(bottom) = bottom {
-                    win.set_bounds(WindowFrame { y: Some(px(bottom - b.size.height.0)), ..Default::default() });
+                if let Some(y) = anchor.top_for(b.size.height.0) {
+                    win.set_bounds(WindowFrame { y: Some(px(y)), ..Default::default() });
                 }
             }
         })

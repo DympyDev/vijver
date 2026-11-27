@@ -2,7 +2,7 @@
 <!-- Embedded into vijver-rs.exe by build.rs. The <msix> element ties the exe to the
      sparse package in package/AppxManifest.xml, which gives it package identity once
      that package is registered (scripts/identity.ps1). Without the registration the
-     exe simply runs unpackaged. Common Controls v6 and per-monitor DPI as usual. -->
+     exe simply runs unpackaged. Common Controls v6; NSH sets DPI awareness itself. -->
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity version="1.0.0.0" name="VijverNative" />
   <dependency>
@@ -17,11 +17,6 @@
       />
     </dependentAssembly>
   </dependency>
-  <application xmlns="urn:schemas-microsoft-com:asm.v3">
-    <windowsSettings>
-      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
-    </windowsSettings>
-  </application>
   <msix xmlns="urn:schemas-microsoft-com:msix.v1"
         publisher="CN=VijverDev"
         packageName="VijverNative"
