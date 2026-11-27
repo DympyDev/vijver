@@ -34,6 +34,8 @@ While it runs, a second launch controls it, as `vijver ipc` does the Tauri app:
 .\target\debug\vijver-rs.exe ipc launcher toggle   # show | hide
 .\target\debug\vijver-rs.exe ipc settings toggle   # close | open [appearance | sidebar | system | information | theme-editor]
 .\target\debug\vijver-rs.exe ipc theme set north
+.\target\debug\vijver-rs.exe ipc config reload             # read config.toml again (it's also watched)
+.\target\debug\vijver-rs.exe ipc notifications clear       # clears every Windows notification
 .\target\debug\vijver-rs.exe ipc volume increase   # decrease | muteOutput | muteInput
 .\target\debug\vijver-rs.exe ipc media playPause   # next | previous
 .\target\debug\vijver-rs.exe ipc installs update my-id "My app" installing 40   # installed | failed, -1 for unknown

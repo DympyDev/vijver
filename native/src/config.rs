@@ -172,13 +172,20 @@ pub fn init(app: &AppHandle) {
             // Editors save in several steps: settle first.
             std::thread::sleep(Duration::from_millis(120));
             while rx.try_recv().is_ok() {}
-            let next = load();
-            if hub::get::<Config>("config").as_ref() != Some(&next) {
-                log::info!("config reloaded");
-                hub::publish(&app, "config", &next);
-            }
+            reload(&app);
         }
     });
+}
+
+/// Read config.toml again and publish it if it changed (the watcher, and `ipc config
+/// reload` for when a change didn't reach it, as on some network drives). Everything that
+/// depends on it follows the published config: the theme, the launcher hotkey, autostart.
+pub fn reload(app: &AppHandle) {
+    let next = load();
+    if hub::get::<Config>("config").as_ref() != Some(&next) {
+        log::info!("config reloaded");
+        hub::publish(app, "config", &next);
+    }
 }
 
 /// Set one top-level string key (e.g. `theme`) without disturbing comments or layout.

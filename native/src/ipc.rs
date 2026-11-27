@@ -7,6 +7,8 @@
 //!   vijver-rs ipc media playPause|next|previous
 //!   vijver-rs ipc launcher toggle|show|hide
 //!   vijver-rs ipc theme set <id>
+//!   vijver-rs ipc config reload
+//!   vijver-rs ipc notifications clear
 //!   vijver-rs ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
 //!   vijver-rs ipc updates check|start
 //!   vijver-rs ipc stopwatch toggle|reset|label <text>
@@ -132,6 +134,11 @@ fn dispatch(args: &[String]) {
             let id = id.to_string();
             blocking(move || crate::config::set_string(&crate::hub::AppHandle, "theme", &id));
         }
+        ["notifications", "clear"] => blocking(crate::services::notifications::notifications_clear),
+        ["config", "reload"] => blocking(|| {
+            crate::config::reload(&AppHandle);
+            Ok(())
+        }),
         ["installs", "update", id, name, status, percent, message @ ..] => match percent.parse::<i32>() {
             Ok(p) => {
                 let (id, name, status, message) = (id.to_string(), name.to_string(), status.to_string(), message.join(" "));

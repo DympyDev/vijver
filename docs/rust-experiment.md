@@ -247,7 +247,8 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 - **A second screen at 150 % above the primary one draws an empty sidebar**: NSH reports that window at scale 1
   (166 × 1080 pt) while Windows sized it for 150 % (249 × 1620 px). It isn't the embedded manifest (the same
   without it); it showed after that screen's setup changed, and needs a closer look in NSH's per-monitor DPI handling.
-- IPC beyond sidebar, panel, volume, media and quit; autostart, the elevated update worker, Claude hooks.
+- `ipc notifications clear` is in (the IPC now takes everything the Tauri app's does) but wasn't run: it
+  clears every Windows notification.
 
 ## Road to replacing the Tauri app
 
@@ -304,7 +305,10 @@ system at the bottom).
   opens with the right base values, the picker, a live change (panel text) and its reset on leaving, the
   filter reaching Advanced; `derive` has tests against derive.ts's output. Not clicked: Save / Delete / Paste
   (they write theme files or config.toml). Missing: the Tauri version's installed-font suggestions
-- [ ] `config reload` IPC
+- [x] `ipc config reload`: reads config.toml again and publishes it if it changed (`config::reload`, which the
+  file watcher now uses too), and the theme, launcher hotkey and autostart follow as they do for the
+  watcher. Checked on a scratch config: no change publishes nothing; after an edit one reload lands
+  (`min_rows` 6 → 4 resized the minimap)
 - [x] Docker card (`cards/docker.rs`, 306 lines with tests against 269 for `DockerCard.svelte`; the service
   copied with `docker_action` made blocking): containers with status dots and Docker's status shortened, running
   first, compose prefixes dropped, Start / Stop on hover, Start Docker Desktop when the engine is down, the count
