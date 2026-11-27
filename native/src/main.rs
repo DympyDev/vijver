@@ -89,6 +89,7 @@ fn main() -> impl std::process::Termination {
         services::notifications::init(&app);
         services::installs::init(&app);
         services::claude::init(&app);
+        services::docker::init(&app);
         services::brightness::init(&app);
         services::keyboard::init(&app);
     }

@@ -135,7 +135,19 @@ pub fn widget_number(app: &AppHandle, widget: &str, key: &str, default: f64) -> 
 fn load() -> Config {
     let path = paths::config_file();
     match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|s| toml::from_str(&s).map_err(|e| e.to_string())) {
-        Ok(cfg) => cfg,
+        Ok(mut cfg) => {
+            // VIJVER_EXTRA_CARDS=docker,weather adds cards to the top stack in memory only
+            // (testing a card without touching the config.toml the Tauri app shares).
+            if let Some(extra) = std::env::var_os("VIJVER_EXTRA_CARDS") {
+                for name in extra.to_string_lossy().split(',').map(str::trim).filter(|n| !n.is_empty()) {
+                    let cfg: &mut Config = &mut cfg;
+                    if !cfg.sidebar.shows(name) {
+                        cfg.sidebar.cards.push(name.to_string());
+                    }
+                }
+            }
+            cfg
+        }
         Err(e) => {
             log::warn!("config {}: {e}; using defaults", path.display());
             Config::default()

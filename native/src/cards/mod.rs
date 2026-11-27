@@ -4,6 +4,7 @@
 
 mod claude;
 mod clock;
+mod docker;
 mod installs;
 mod media;
 mod notifications;
@@ -36,6 +37,7 @@ pub fn card_for(name: &str, cx: SidebarCx) -> AnyElement {
         "shortcuts" => shortcuts::shortcuts().into_element(),
         "installs" => installs::installs_card().into_element(),
         "claude" => claude::claude_card().into_element(),
+        "docker" => docker::docker_card().into_element(),
         "notifications" => notifications::notifications_card(cx).into_element(),
         other => crate::widgets::widget_card(other.to_string(), cx.hwnd),
     }

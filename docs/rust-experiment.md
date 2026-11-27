@@ -242,7 +242,7 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 
 ## Not done
 
-- Docker, stopwatch and weather cards; minimap drag-and-drop.
+- Stopwatch and weather cards; minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.
 - **A second screen at 150 % above the primary one draws an empty sidebar**: NSH reports that window at scale 1
@@ -306,7 +306,13 @@ system at the bottom).
   filter reaching Advanced; `derive` has tests against derive.ts's output. Not clicked: Save / Delete / Paste
   (they write theme files or config.toml). Missing: the Tauri version's installed-font suggestions
 - [ ] `config reload` IPC
-- [ ] Docker, Stopwatch (and its IPC) and Weather cards; screenshot preview; brightness
+- [x] Docker card (`cards/docker.rs`, 306 lines with tests against 269 for `DockerCard.svelte`; the service
+  copied with `docker_action` made blocking): containers with status dots and Docker's status shortened, running
+  first, compose prefixes dropped, Start / Stop on hover, Start Docker Desktop when the engine is down, the count
+  and a dot per container collapsed; `all` and `rows` from its widget settings. Checked against the real engine
+  (23 stopped containers) through `VIJVER_EXTRA_CARDS=docker` and a scratch `APPDATA` with `all = true`:
+  expanded, collapsed and the hover button. Not clicked: Start / Stop (they change containers)
+- [ ] Stopwatch (and its IPC) and Weather cards; screenshot preview; brightness
 - [ ] Glass cards over the blurred wallpaper (`card-backdrop: wallpaper`)
 - [ ] Minimap drag-and-drop between workspaces
 - [ ] Widget installs from a .zip, update checks, permissions consent, backends (API 3)

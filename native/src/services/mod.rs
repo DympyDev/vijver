@@ -9,6 +9,7 @@ pub mod brightness;
 pub mod claude;
 pub mod claude_hooks;
 pub mod clipboard;
+pub mod docker;
 pub mod icons;
 pub mod installs;
 pub mod keyboard;
