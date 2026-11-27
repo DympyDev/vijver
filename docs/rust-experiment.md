@@ -348,7 +348,14 @@ system at the bottom).
   the gutter left of the card (the minimap card no longer clips: `ui::card_unclipped`, its glass sheen now
   rounded itself), brighter on hover, switching to that workspace on click. Checked: shown on hover, kept
   while on a pill, gone after leaving. Not clicked (it switches your workspace)
-- [ ] The minimap's filler rows (`min_rows`) and the spare row (`spare_row`)
+- [x] The minimap's filler rows and spare row: the card keeps room for `min_rows` rows (default 3), the unused
+  ones three quiet dots; with `spare_row` the first unused workspace joins as a row to start a new one from,
+  its "+" showing without hover while the screen has no windows. Checked against a scratch config
+  (`min_rows = 6`, the spare row off and on): six rows tall, and hovering row 4 shows filler (off) or
+  workspace 4 with its number and "+" (on); the spare row's pick has a test
+
+The minimap now matches the Tauri one feature for feature (`cards/workspaces.rs`, 681 lines with tests,
+against 541 for `MinimapCard.svelte`).
 - [ ] Widget installs from a .zip, update checks, permissions consent, backends (API 3)
 - [ ] Keyboard input in the sidebar (text fields in cards): `shell::sidebar_keyboard` ports the Tauri app's
   (the sidebar may take the focus while a field is open, then hands it back) and the stopwatch label uses it;

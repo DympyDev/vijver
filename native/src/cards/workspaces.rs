@@ -36,21 +36,31 @@ struct Row {
     active: bool,
     /// The carousel's first visible slot.
     start: usize,
+    /// The spare row: an empty workspace to start a new one from (`spare_row`).
+    creation: bool,
 }
 
 /// Each workspace's carousel start and the window there (Pond's updateWindowStart), so a
 /// row keeps showing the same windows as others come and go.
 type Carousel = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<usize, (usize, Option<isize>)>>>;
 
-fn rows(state: &WorkspacesState, monitor: Option<&str>, carousel: &Carousel) -> Vec<Row> {
+/// LeopardWM has nine fixed workspaces: the rows are the ones in use (windows, a name, or
+/// active), plus with `spare` the first unused one, like niri's trailing empty workspace
+/// in Pond.
+fn rows(state: &WorkspacesState, monitor: Option<&str>, carousel: &Carousel, spare: bool) -> Vec<Row> {
     let Some(m) = state.monitors.iter().find(|m| Some(m.device.as_str()) == monitor).or(state.monitors.first()) else {
         return Vec::new();
     };
-    m.workspaces
+    let used = |w: &WorkspaceView| !w.windows.is_empty() || w.name.is_some() || w.index == m.active;
+    let spare_index = if spare { m.workspaces.iter().find(|w| !used(w)).map(|w| w.index) } else { None };
+    let mut rows: Vec<Row> = m
+        .workspaces
         .iter()
-        .filter(|w| !w.windows.is_empty() || w.name.is_some() || w.index == m.active)
-        .map(|w| Row { ws: w.clone(), active: w.index == m.active, start: window_start(carousel, w) })
-        .collect()
+        .filter(|w| used(w) || Some(w.index) == spare_index)
+        .map(|w| Row { ws: w.clone(), active: w.index == m.active, start: window_start(carousel, w), creation: Some(w.index) == spare_index })
+        .collect();
+    rows.sort_by_key(|r| r.ws.index);
+    rows
 }
 
 /// The workspace's tiled windows in column order (the slots a drag moves between).
@@ -328,7 +338,7 @@ fn expanded_row(
                                 (n..COLUMNS.max(n + 1)).collect::<Vec<_>>()
                             },
                             |i: &usize| *i,
-                            move |i, _| empty_slot(i.get_untracked(), row, hovered, drag),
+                            move |i, _| empty_slot(i.get_untracked(), row, list, hovered, drag),
                         ))
                         .child(each(
                             move || tiled(&row.get().ws),
@@ -389,11 +399,16 @@ fn add_on(index: usize) {
 
 /// A slot past the row's windows: a dot, or on an empty active workspace a ringed
 /// circle; the first one holds the "+", shown while the pointer is on the row.
-fn empty_slot(i: usize, row: Memo<Row>, hovered: Signal<Option<usize>>, drag: Signal<Option<Drag>>) -> View {
+fn empty_slot(i: usize, row: Memo<Row>, list: Memo<Vec<Row>>, hovered: Signal<Option<usize>>, drag: Signal<Option<Drag>>) -> View {
     let index = move || row.get().ws.index;
     let count = move || tiled(&row.get().ws).len();
     let is_add = move || i == count();
-    let plus = move || is_add() && progress() == 0.0 && hovered.get() == Some(index()) && drag.with(|d| d.is_none());
+    // On the hovered row; on the spare row always while the screen has no windows at all
+    // (somewhere to start).
+    let no_windows = move || list.with(|rows| rows.iter().all(|r| r.ws.windows.is_empty()));
+    let plus = move || {
+        is_add() && progress() == 0.0 && drag.with(|d| d.is_none()) && (hovered.get() == Some(index()) || (row.get().creation && no_windows()))
+    };
     let empty_active = move || i == 0 && count() == 0 && row.get().active;
     let round = move || px(CONTROL / 2.0 * theme().control_roundness.max(0.2));
     view()
@@ -465,15 +480,23 @@ fn collapsed_row(row: ReadSignal<Row>) -> impl IntoElement {
 pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
     let state = hub::subscribe::<WorkspacesState>("workspaces");
     let available = move || state.get().is_some_and(|s| s.available);
+    let config = hub::subscribe::<crate::config::Config>("config");
+    let setting = move |key: &str| config.get().and_then(|c| c.widgets.get("workspaces").and_then(|w| w.get(key)).cloned());
+    let spare = move || setting("spare_row").and_then(|v| v.as_bool()).unwrap_or(true);
+    // Pond keeps room for three rows; `min_rows` changes that.
+    let min_rows = move || {
+        let n = setting("min_rows").and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64))).unwrap_or(3.0);
+        n.round().clamp(1.0, 9.0) as usize
+    };
     let carousel = Carousel::default();
-    let list = computed(move || state.get().map(|s| rows(&s, cx.monitor.get().as_deref(), &carousel)).unwrap_or_default());
+    let list = computed(move || state.get().map(|s| rows(&s, cx.monitor.get().as_deref(), &carousel, spare())).unwrap_or_default());
     let focused_window = move || state.get().and_then(|s| s.focused_window);
     let hp = move || collapse_height(progress());
     let collapsed = move || progress() >= 0.56;
     let height = move || {
-        let n = list.get().len().max(1) as f32;
+        let n = list.get().len().max(min_rows()).max(1) as f32;
         let expanded = PAD * 2.0 + n * CONTROL + (n - 1.0) * ROW_GAP;
-        let folded = 8.0 + n * C_PITCH;
+        let folded = 8.0 + list.get().len().max(1) as f32 * C_PITCH;
         lerp(expanded, folded, hp())
     };
     let drag = signal(None::<Drag>);
@@ -520,6 +543,31 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
                         let row = computed(move || item.get().1);
                         let pos = computed(move || item.get().0);
                         expanded_row(row, pos, list, drag, press, hovered, card_hover, focused_window)
+                    },
+                ))
+                // Filler rows up to `min_rows`: three quiet dots each, so the card keeps its size.
+                .child(each(
+                    move || (list.get().len()..min_rows()).collect::<Vec<_>>(),
+                    |r: &usize| *r,
+                    |r, _| {
+                        let mut slots = view()
+                            .absolute()
+                            .left(px(PAD))
+                            .top(move || px(PAD + r.get() as f32 * ROW_PITCH))
+                            .flex_row()
+                            .gap(px(GAP))
+                            .pointer_events(PointerEvents::None);
+                        for _ in 0..COLUMNS {
+                            slots = slots.child(
+                                view()
+                                    .w(px(CONTROL))
+                                    .h(px(CONTROL))
+                                    .items_center()
+                                    .justify_center()
+                                    .child(view().w(px(4.0)).h(px(4.0)).rounded(px(2.0)).bg(tok(|t| fade(t.card_text, 0.3)))),
+                            );
+                        }
+                        slots
                     },
                 ))
                 // Pond: a tinted circle (glass) or a dashed one (solid) where it'll land.
@@ -610,9 +658,21 @@ mod tests {
     }
 
     #[test]
+    fn adds_the_first_unused_workspace_as_the_spare_row() {
+        let ws = |index, n: isize| WorkspaceView { index, name: None, windows: (0..n).map(|h| win(index as isize * 10 + h)).collect(), active_window: None };
+        let monitor = crate::services::leopard::MonitorView { device: "D".into(), active: 0, workspaces: vec![ws(0, 1), ws(1, 0), ws(2, 2), ws(3, 0)] };
+        let state = WorkspacesState { available: true, monitors: vec![monitor], ..Default::default() };
+        let carousel = Carousel::default();
+        let indexes = |spare| rows(&state, Some("D"), &carousel, spare).iter().map(|r| (r.ws.index, r.creation)).collect::<Vec<_>>();
+        assert_eq!(indexes(false), vec![(0, false), (2, false)]);
+        // The first unused one (1, between the used ones), in workspace order.
+        assert_eq!(indexes(true), vec![(0, false), (1, true), (2, false)]);
+    }
+
+    #[test]
     fn finds_the_slot_under_the_pointer() {
         let ws = |index, n: isize| WorkspaceView { index, name: None, windows: (0..n).map(|h| win(index as isize * 10 + h)).collect(), active_window: None };
-        let rows = vec![Row { ws: ws(0, 2), active: true, start: 0 }, Row { ws: ws(1, 1), active: false, start: 0 }];
+        let rows = vec![Row { ws: ws(0, 2), active: true, start: 0, creation: false }, Row { ws: ws(1, 1), active: false, start: 0, creation: false }];
         // Over row 2's second slot (past its one window: clamped to the end).
         assert_eq!(destination(&rows, 0, PAD + PITCH * 2.0, PAD + ROW_PITCH + 20.0), Some((1, 1)));
         assert_eq!(destination(&rows, 0, PAD + 5.0, PAD + 5.0), Some((0, 0)));
