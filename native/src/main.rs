@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod backdrop;
 mod appbar;
 mod cards;
 mod config;
@@ -94,6 +95,7 @@ fn main() -> impl std::process::Termination {
         services::stopwatch::init(&app);
         services::weather::init(&app);
         services::screenshots::init(&app);
+        services::wallpaper::init(&app);
         services::brightness::init(&app);
         services::keyboard::init(&app);
     }

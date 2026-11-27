@@ -336,7 +336,17 @@ system at the bottom).
   folder (`VIJVER_SCREENSHOTS_DIR`): the thumbnail, "Copy'd", hover and dismiss. Not clicked: copy (it
   replaces your clipboard) and open (it opens a viewer)
 - [ ] Brightness
-- [ ] Glass cards over the blurred wallpaper (`card-backdrop: wallpaper`)
+- [x] Glass cards over the blurred wallpaper (`card-backdrop: wallpaper`; `backdrop.rs` and
+  `services/wallpaper.rs`, 290 lines with tests against 161 for `backdrop.svelte.ts` and `shell/wallpaper.rs`):
+  each sidebar renders its strip of the wallpaper in Rust (decoded by the shell, so any format; placed as
+  Windows' "Fill"; three box blurs for CSS `blur()`, CSS's `saturate()` matrix; at a quarter resolution past
+  16 px of blur), and each card shows the part behind it (measured, so it lines up as
+  `background-attachment: fixed` does) under its tint, which still follows hover. Rebuilt on a new wallpaper
+  or screen (the AppBar's notices, now listened to) and on `card-blur` / `card-saturation`, coalesced while
+  the theme editor drags. Checked with test themes on a scratch config: blur 24 / saturation 1.3, then blur 0
+  / saturation 0 (a sharp grey copy that lines up with the wallpaper around the card), expanded and
+  collapsed; blur and saturation have tests. Not done: fit modes other than Fill, per-monitor wallpapers (as
+  in the Tauri app)
 - [x] Minimap drag-and-drop between workspaces (`cards/workspaces.rs`, now 457 lines with tests; the expanded
   rows are absolute slots, as in the Svelte card): past 6 px the icon lifts and rides under the pointer, its
   row closes the hole, the row under it opens a gap and lights up, a circle marks the spot; on release

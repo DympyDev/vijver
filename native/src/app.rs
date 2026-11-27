@@ -89,6 +89,8 @@ fn sidebar_attributes() -> WindowAttributes {
 
 fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u64, origin: Point<Points>) -> impl IntoElement {
     let cx = SidebarCx { monitor: signal(None), hwnd: signal(None), display, origin: signal(origin) };
+    // The wallpaper strip glass cards in this sidebar show (`card-backdrop: "wallpaper"`).
+    provide_context(crate::backdrop::follow(cx.hwnd));
     // Reserve the strip as an AppBar once the window is on screen, and learn which
     // screen it is in LeopardWM's terms.
     let attached = Rc::new(Cell::new(false));

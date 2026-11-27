@@ -73,6 +73,7 @@ src/settings/     the settings overlay (cards, session buttons, power modes, upd
 src/toast.rs       the toast beside the collapsed sidebar (new notifications)
 src/osd.rs         volume / brightness / keyboard-layout feedback, inline or in a click-through window
 src/screenshot.rs  the newest screenshot above the bottom controls (Pond's preview)
+src/backdrop.rs    glass cards over the blurred wallpaper (`card-backdrop: "wallpaper"`)
 src/ipc.rs         `vijver-rs ipc …` from a second launch (NSH single instance)
 src/shell.rs       what the Tauri shell gave the services (open popup, focused sidebar), for any thread
 package/, app.manifest, build.rs   the sparse package and the embedded manifest that give identity

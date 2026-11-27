@@ -46,6 +46,11 @@ pub struct Theme {
     pub card_control_selected: Rgba,
     pub card_radius: f32,
     pub card_sheen: f32,
+    /// Glass cards show the blurred wallpaper behind them (`card-backdrop: "wallpaper"`).
+    pub card_backdrop: bool,
+    /// That backdrop's blur (CSS px) and saturation.
+    pub card_blur: f32,
+    pub card_saturation: f32,
     pub panel_fill: Rgba,
     /// `panel-gradient`'s colours top to bottom, when the theme has one (it replaces the fill).
     pub panel_gradient: Vec<Rgba>,
@@ -159,6 +164,9 @@ fn from_tokens(id: &str, label: String, glass: bool, t: &Tokens) -> Theme {
         card_control_selected: c("card-control-selected"),
         card_radius: n("card-radius", 16.0),
         card_sheen: n("card-sheen", 0.0),
+        card_backdrop: s("card-backdrop").as_deref() == Some("wallpaper"),
+        card_blur: n("card-blur", 24.0),
+        card_saturation: n("card-saturation", 1.0),
         panel_fill,
         panel_gradient: s("panel-gradient").filter(|g| g != "none").map(|g| gradient_colors(&g)).unwrap_or_default(),
         panel_outline: c("panel-outline"),

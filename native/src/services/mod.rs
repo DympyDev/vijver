@@ -24,6 +24,7 @@ pub mod stopwatch;
 pub mod weather;
 pub mod sysinfo;
 pub mod sysmon;
+pub mod wallpaper;
 pub mod wifi;
 pub mod win;
 pub mod wmi;

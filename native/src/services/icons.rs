@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
-    SIIGBF_THUMBNAILONLY,
+    SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
 };
 
 const SIZE_PX: i32 = 48;
@@ -81,6 +81,38 @@ fn render(path: &str, size: i32, flags: SIIGBF) -> Result<Vec<u8>, String> {
 }
 
 unsafe fn to_png(bitmap: HBITMAP) -> Result<Vec<u8>, String> {
+    let (w, h, pixels) = unsafe { to_rgba(bitmap)? };
+    encode_png(w, h, &pixels)
+}
+
+/// RGBA pixels as a PNG file.
+pub fn encode_png(w: u32, h: u32, pixels: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(pixels).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// An image file decoded by the shell (any format Windows reads), fitted within
+/// `size` × `size`, as (width, height, RGBA). COM must be initialised on this thread.
+pub fn shell_image(path: &str, size: i32) -> Result<(u32, u32, Vec<u8>), String> {
+    unsafe {
+        let factory: IShellItemImageFactory =
+            SHCreateItemFromParsingName(&HSTRING::from(path), None).map_err(|e| e.to_string())?;
+        let bitmap = factory
+            .GetImage(SIZE { cx: size, cy: size }, SIIGBF_BIGGERSIZEOK | SIIGBF_RESIZETOFIT)
+            .map_err(|e| e.to_string())?;
+        let result = to_rgba(bitmap);
+        let _ = DeleteObject(HGDIOBJ(bitmap.0));
+        result
+    }
+}
+
+unsafe fn to_rgba(bitmap: HBITMAP) -> Result<(u32, u32, Vec<u8>), String> {
     unsafe {
         let mut info = BITMAP::default();
         if GetObjectW(HGDIOBJ(bitmap.0), size_of::<BITMAP>() as i32, Some(&mut info as *mut _ as *mut _)) == 0 {
@@ -115,14 +147,7 @@ unsafe fn to_png(bitmap: HBITMAP) -> Result<Vec<u8>, String> {
             px[1] = un(g);
             px[2] = un(b);
         }
-        let mut out = Vec::new();
-        let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        let mut writer = enc.write_header().map_err(|e| e.to_string())?;
-        writer.write_image_data(&pixels).map_err(|e| e.to_string())?;
-        writer.finish().map_err(|e| e.to_string())?;
-        Ok(out)
+        Ok((w as u32, h as u32, pixels))
     }
 }
 

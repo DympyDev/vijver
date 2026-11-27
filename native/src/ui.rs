@@ -132,7 +132,7 @@ pub fn card() -> View {
 /// [`card`] that lets its content reach outside it (the minimap's workspace numbers sit
 /// in the gutter by the screen edge, as Pond's do).
 pub fn card_unclipped() -> View {
-    view()
+    let mut card = view()
         // The space above it is its own, so a card that hides itself (media with nothing
         // playing, installs with nothing installing) leaves no gap behind; the stacks
         // take one gap back at their top.
@@ -145,7 +145,59 @@ pub fn card_unclipped() -> View {
         .border_color(tok(|t| t.card_outline))
         .transition_colors()
         .hover(|s| s.bg(tok(|t| t.card_hover_fill)))
-        .child(
+        .group();
+    if let Some(crate::backdrop::Backdrop(strip)) = use_context::<crate::backdrop::Backdrop>() {
+        // Glass over the wallpaper: the sidebar's strip, placed so the part behind this
+        // card shows (CSS's `background-attachment: fixed`), under the card's tint.
+        let layer = element_ref();
+        let at = signal((0.0f32, 0.0f32));
+        let measure = {
+            let layer = layer.clone();
+            move || {
+                let layer = layer.clone();
+                spawn(async move {
+                    if let Some(m) = layer.measure().await {
+                        at.set((m.page.x.0, m.page.y.0));
+                    }
+                });
+            }
+        };
+        let on = move || {
+            let t = theme();
+            t.glass && t.card_backdrop && strip.with(|s| s.is_some())
+        };
+        let measure2 = measure.clone();
+        // A new strip (the sidebar moved, a screen changed): place it again.
+        effect(move || {
+            if strip.with(|s| s.is_some()) {
+                measure2();
+            }
+        });
+        card = card.on_layout(move |_: &Bounds<Points>| measure()).child(
+            view()
+                .absolute()
+                .inset_0()
+                .rounded(move || px((theme().card_radius - 1.0).max(0.0)))
+                .overflow_hidden()
+                .pointer_events(PointerEvents::None)
+                .element_ref(&layer)
+                .hide_if(move || !on())
+                // Made once there's a strip (an image without a source only warns).
+                .child(when(
+                    move || strip.with(|s| s.is_some()),
+                    move || {
+                        image(move || SharedString::from(strip.with(|s| s.as_ref().map(|s| s.url.clone()).unwrap_or_default())))
+                            .absolute()
+                            .left(move || px(-at.get().0))
+                            .top(move || px(-at.get().1))
+                            .w(move || px(strip.with(|s| s.as_ref().map_or(0.0, |s| s.w))))
+                            .h(move || px(strip.with(|s| s.as_ref().map_or(0.0, |s| s.h))))
+                    },
+                ))
+                .child(view().absolute().inset_0().bg(tok(|t| t.card_fill)).transition_colors().group_hover(|s| s.bg(tok(|t| t.card_hover_fill)))),
+        );
+    }
+    card.child(
             // The sheen: a light diagonal highlight (glass themes).
             view()
                 .absolute()
