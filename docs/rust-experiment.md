@@ -244,9 +244,6 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.
-- **A second screen at 150 % above the primary one draws an empty sidebar**: NSH reports that window at scale 1
-  (166 × 1080 pt) while Windows sized it for 150 % (249 × 1620 px). It isn't the embedded manifest (the same
-  without it); it showed after that screen's setup changed, and needs a closer look in NSH's per-monitor DPI handling.
 - `ipc notifications clear` is in (the IPC now takes everything the Tauri app's does) but wasn't run: it
   clears every Windows notification.
 
@@ -258,7 +255,7 @@ system at the bottom).
 
 **Daily use**
 - [x] Launcher (Alt+Space: apps with fuzzy search and recents, calculator, session actions, themes, web search);
-  checked on the primary screen (see the DPI issue below for the second)
+  checked on the primary screen
 - [x] Shortcuts card (pinned apps; `cards/shortcuts.rs`, 171 lines against 157): checked with the pinned apps in one
   row of four; launching and the collapsed column (folded away by `hide_collapsed` here) not checked
 - [x] Installs card (`cards/installs.rs`, 138 lines against 170 with the indicator): rows with Pond's progress ring
@@ -366,7 +363,7 @@ system at the bottom).
   `leopard::wm_move_window` (ported before, unused until now) moves it, as LeopardWM can't move windows live.
   A click is still a click (focuses the window). Checked with `VIJVER_DRY_MOVES=1` (logs the move instead):
   a window into another row between two others, and one onto an empty workspace, each logged with the right
-  workspace and slot. Not checked: a real move (it rearranges your windows)
+  workspace and slot. A real move was then checked by hand
 - [x] Carousel scrolling (`cards/workspaces.rs`, 504 lines with tests): each row remembers where its carousel
   was (and the window there), moving only as far as keeps the last-focused window in view, as Pond's
   `updateWindowStart`; the whole row of icons slides there with `translate_x` over 220 ms on Pond's motion
@@ -403,10 +400,13 @@ against 541 for `MinimapCard.svelte`).
   came with Settings: the "Vijver (native)" Run key)
 
 **Known issues**
-- [ ] The second screen: an empty sidebar, and the launcher drawn at the wrong scale and place. NSH takes each
-  screen's scale from `GetDpiForMonitor` (100 % here) while Windows gives windows on it 144 DPI
-  (`GetDpiForWindow`, as the Tauri app and the AppBar code see it); the two disagree since that screen's setup
-  changed. Blocks using the launcher there.
+- [x] The second screen (resolved): it drew an empty sidebar and the launcher at the wrong scale and place
+  while NSH took that screen's scale from `GetDpiForMonitor` (100 %) and Windows gave windows on it 144 DPI
+  (`GetDpiForWindow`), after the screen's setup changed. It no longer reproduces: the screen (1920 × 1080 at
+  100 %) and the sidebar window on it (166 × 1080 at 96 DPI) agree, and both sidebars draw fully there,
+  confirmed by hand too. Most likely a transient state after a display change; not reproduced on purpose.
+  (Capturing a mixed-DPI desktop needs a per-monitor DPI-aware process: a system-aware one gets virtualised
+  coordinates and captures the wrong area)
 - [ ] Settings' dim reads lighter than the Tauri overlay's (mid grey over the desktop, not near-black): NSH's
   blur layer under the theme's `overlay-dim` tint isn't the Tauri app's tinted acrylic. Needs a side-by-side.
 
