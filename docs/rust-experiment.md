@@ -242,7 +242,7 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 
 ## Not done
 
-- Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
+- Widget installs/updates, permission consent and backends (API 3) for TSX widgets (the widget platform below).
 - Click-through was configured (`box-none`) but not tested with the real pointer.
 - `ipc notifications clear` is in (the IPC now takes everything the Tauri app's does) but wasn't run: it
   clears every Windows notification.
@@ -386,7 +386,17 @@ system at the bottom).
 
 The minimap now matches the Tauri one feature for feature (`cards/workspaces.rs`, 681 lines with tests,
 against 541 for `MinimapCard.svelte`).
-- [ ] Widget installs from a .zip, update checks, permissions consent, backends (API 3)
+- The widget platform (the Tauri app's five `plugin*` services, about 1,700 lines), in parts:
+  - [x] 1. The collapsed form: collapsed, a widget's card shows its manifest `icon` (a file in its own folder)
+    or its name's initial, with its badge under it (`host.post("badge", …)`, up to 4 characters, per instance;
+    64 tall with a badge, 48 without), and its own view hides once the card starts narrowing; widgets with
+    `"collapsed": "custom"` keep their view. Checked on a scratch config with the Counter: two clicks on "+",
+    then collapsed shows the icon and "2"; one without an icon shows "C"; expanding brings the views back
+  - [ ] 2. Permission consent: allow a widget's `fetch`, `exec` and backend in Settings (the Tauri app's
+    `widget-consent.json` and exact-permissions signature); grant `network.hosts` only after it
+  - [ ] 3. `exec` and backends (API 3) as host calls for TSX widgets
+  - [ ] 4. Installs from a .zip, removing to the Recycle Bin, update checks, in Settings
+  - [ ] 5. Text fields inside widgets taking the keyboard (the engine reporting focus)
 - [x] Keyboard input in the sidebar: `shell::sidebar_keyboard` (the Tauri app's) lets the sidebar take the
   focus while a field in it is edited, past Windows' foreground lock, and hands it back to the window that
   had it. The stopwatch label (the sidebar's only text field) uses it: Enter saves, leaving the field

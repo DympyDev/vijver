@@ -219,17 +219,32 @@ fn start(s: Start) -> Result<(), String> {
     let mut params = serde_json::Map::new();
     params.insert("settings".into(), s.settings);
     host.set_params(params);
-    let name = s.name.clone();
-    host.handle("badge", move |call| log::info!("widget {name}: badge {:?}", call.data()));
+    // The widget's badge (a count, a short status): shown on its collapsed card.
+    let key = s.key.clone();
+    host.handle("badge", move |call| {
+        let text = match call.data() {
+            Value::String(s) if !s.is_empty() => Some(s.chars().take(4).collect()),
+            Value::Number(n) => Some(n.to_string().chars().take(4).collect()),
+            _ => None,
+        };
+        set_badge(&key, text);
+    });
     let bundle = Bundle::source(s.code).with_capabilities_json(s.capabilities.as_deref())?;
     view.load(bundle.into());
     VIEWS.with(|v| v.borrow_mut().insert(s.key, view));
     Ok(())
 }
 
-fn place(key: &str, rect: (i32, i32, i32, i32), radius: i32) {
+fn place(key: &str, rect: (i32, i32, i32, i32), radius: i32, visible: bool) {
     VIEWS.with(|v| {
         if let Some(view) = v.borrow().get(key) {
+            if !visible {
+                // Collapsed: the card shows the widget's icon and badge instead.
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(view.hwnd(), windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
+                }
+                return;
+            }
             let (x, y, w, h) = rect;
             unsafe {
                 let _ = MoveWindow(view.hwnd(), x, y, w, h, true);
@@ -239,6 +254,47 @@ fn place(key: &str, rect: (i32, i32, i32, i32), radius: i32) {
             view.show();
         }
     });
+}
+
+// ---------- badges (any thread) ----------
+
+/// Every widget instance's badge (`name@sidebar` → text), published as
+/// `widget-badges` for the cards.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Badges(pub std::collections::BTreeMap<String, String>);
+
+static BADGES: std::sync::Mutex<Option<Badges>> = std::sync::Mutex::new(None);
+
+fn set_badge(key: &str, text: Option<String>) {
+    let snapshot = {
+        let mut guard = BADGES.lock().unwrap();
+        let badges = guard.get_or_insert_with(Badges::default);
+        match text {
+            Some(t) => badges.0.insert(key.to_string(), t),
+            None => badges.0.remove(key),
+        };
+        badges.clone()
+    };
+    crate::hub::publish(&crate::hub::AppHandle, "widget-badges", &snapshot);
+}
+
+/// The widget's icon file (`icon` in widget.json) as a `data:` URL, if it has one.
+fn icon_url(dir: &std::path::Path, manifest: &Value) -> Option<String> {
+    let file = manifest.get("icon").and_then(Value::as_str)?;
+    let path = dir.join(file);
+    // Only from inside the widget's own folder.
+    if !path.canonicalize().ok()?.starts_with(dir.canonicalize().ok()?) {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    let mime = match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        _ => return None,
+    };
+    use base64::Engine;
+    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
 fn set_theme_all(json: String) {
@@ -307,9 +363,22 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
         .map(|a| a.iter().filter_map(|s| Some((s.get("key")?.as_str()?.to_string(), s.get("default")?.clone()))).collect())
         .unwrap_or_default();
 
+    // Collapsed, Vijver shows the widget's icon and badge, unless the manifest asks to
+    // draw that itself (`"collapsed": "custom"`), as the Tauri app does.
+    let custom = widget.manifest.get("collapsed").and_then(Value::as_str) == Some("custom");
+    let title = widget.manifest.get("name").and_then(Value::as_str).unwrap_or(&name).to_string();
+    let icon = icon_url(&widget.dir, &widget.manifest);
+    let badges = crate::hub::subscribe::<Badges>("widget-badges");
+    let badge = {
+        let name = name.clone();
+        move || sidebar.get().and_then(|p| badges.get().and_then(|b| b.0.get(&format!("{name}@{p}")).cloned()))
+    };
+    // The widget's own view shows until the card starts narrowing (Pond fades it there).
+    let view_shown = move || custom || progress() < 0.25;
+
     let slot = element_ref();
     let started = Rc::new(std::cell::Cell::new(false));
-    let last: Rc<std::cell::Cell<(i32, i32, i32, i32)>> = Rc::new(std::cell::Cell::new((0, 0, 0, 0)));
+    let last: Rc<std::cell::Cell<((i32, i32, i32, i32), bool)>> = Rc::new(std::cell::Cell::new(((0, 0, 0, 0), false)));
     let key = Rc::new(RefCell::new(None::<String>));
     let win = nsh_core::element::desktop::current_window();
 
@@ -325,6 +394,7 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
             let settings = Value::Object(defaults.clone());
             let theme_tokens = theme_json(&theme());
             let radius = (theme().card_radius * scale).round() as i32;
+            let visible = untracked(view_shown);
             spawn(async move {
                 let Some(m) = slot.measure().await else { return };
                 let rect = (
@@ -333,10 +403,10 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
                     (m.frame.size.width.0 * scale).round() as i32,
                     (m.frame.size.height.0 * scale).round() as i32,
                 );
-                if rect == last.get() && started.get() {
+                if (rect, visible) == last.get() && started.get() {
                     return;
                 }
-                last.set(rect);
+                last.set((rect, visible));
                 let k = format!("{name}@{parent}");
                 *key.borrow_mut() = Some(k.clone());
                 let first = !started.replace(true);
@@ -346,7 +416,7 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
                             log::warn!("widget {name}: {e}");
                         }
                     }
-                    place(&k, rect, radius);
+                    place(&k, rect, radius, visible);
                 })
                 .await;
             });
@@ -355,6 +425,15 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
     let sync = Rc::new(sync);
     let tick = sync.clone();
     set_interval(Duration::from_millis(250), move || tick());
+    // Hide or show the view as soon as the collapse crosses over, not on the next tick.
+    {
+        let sync = sync.clone();
+        let shown = computed(view_shown);
+        effect(move || {
+            let _ = shown.get();
+            sync();
+        });
+    }
     let on_layout = sync.clone();
     cleanup({
         let key = key.clone();
@@ -367,8 +446,12 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
         }
     });
 
+    let badge = Rc::new(badge);
+    let (b1, b2, b3) = (badge.clone(), badge.clone(), badge.clone());
+    let collapsed_height = move || if custom || b1().is_none() { 48.0 } else { 64.0 };
+    let initial: String = title.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     card()
-        .h(move || px(lerp(height, 48.0, collapse_height(progress()))))
+        .h(move || px(lerp(height, collapsed_height(), collapse_height(progress()))))
         .child(
             view()
                 .element_ref(&slot)
@@ -378,6 +461,36 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
                 .right(px(1.0))
                 .bottom(px(1.0))
                 .on_layout(move |_: &Bounds<Points>| on_layout()),
+        )
+        .child(
+            // Collapsed: the icon (or the name's first letter) and the badge.
+            view()
+                .absolute()
+                .inset_0()
+                .pt(px(12.0))
+                .items_center()
+                .gap(px(4.0))
+                .pointer_events(PointerEvents::None)
+                .hide_if(move || custom || progress() < 0.56)
+                .child(match icon {
+                    Some(url) => image(url).w(px(24.0)).h(px(24.0)).object_fit(nsh_core::ResizeMode::Contain).into_element(),
+                    None => view()
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(move || px(12.0 * theme().control_roundness))
+                        .bg(tok(|t| t.card_control_selected))
+                        .child(label(initial).text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).text_color(tok(|t| t.card_text)))
+                        .into_element(),
+                })
+                .child(
+                    label(move || SharedString::from(b2().unwrap_or_default()))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tok(|t| t.card_text))
+                        .hide_if(move || b3().is_none()),
+                ),
         )
         .into_element()
 }
