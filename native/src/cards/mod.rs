@@ -12,6 +12,7 @@ mod placeholder;
 mod shortcuts;
 mod stopwatch;
 mod system;
+mod weather;
 mod workspaces;
 
 use nsh_core::prelude::*;
@@ -40,6 +41,7 @@ pub fn card_for(name: &str, cx: SidebarCx) -> AnyElement {
         "claude" => claude::claude_card().into_element(),
         "docker" => docker::docker_card().into_element(),
         "stopwatch" => stopwatch::stopwatch_card(cx).into_element(),
+        "weather" => weather::weather_card(cx).into_element(),
         "notifications" => notifications::notifications_card(cx).into_element(),
         other => crate::widgets::widget_card(other.to_string(), cx.hwnd),
     }

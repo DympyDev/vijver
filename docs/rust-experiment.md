@@ -242,7 +242,7 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 
 ## Not done
 
-- Weather card; minimap drag-and-drop.
+- Minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.
 - **A second screen at 150 % above the primary one draws an empty sidebar**: NSH reports that window at scale 1
@@ -320,7 +320,13 @@ system at the bottom).
   shares): idle, running, paused and collapsed, with the stretch in the log. Not checked: timer mode, Time's
   up (it beeps), editing the label in place (see the keyboard item below; set through IPC instead).
   Running both apps at once, each keeps its own copy of the state: time with one of them
-- [ ] Weather card; screenshot preview; brightness
+- [x] Weather card (`cards/weather.rs`, 313 lines with tests against 197 for `WeatherCard.svelte` plus 118 for
+  its conditions and icon; the Open-Meteo service copied whole): place, icon and temperature, the condition
+  and feels-like, the next four hours or days (weekdays in the Windows display language, as the calendar);
+  collapsed, icon and temperature; without a place, "Set your place" opens Settings' Sidebar page. The icons
+  are the Svelte port's shapes, built as an SVG per condition. Checked with a scratch config and a neutral
+  place (London, so no configured place was sent anywhere): no place, hours, days, collapsed
+- [ ] Screenshot preview; brightness
 - [ ] Glass cards over the blurred wallpaper (`card-backdrop: wallpaper`)
 - [ ] Minimap drag-and-drop between workspaces
 - [ ] Widget installs from a .zip, update checks, permissions consent, backends (API 3)
