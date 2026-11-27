@@ -321,7 +321,7 @@ system at the bottom).
   countdown, Time's up pulsing until dismissed; collapsed, a dot and the time, click to start or pause.
   Checked against a scratch `APPDATA` (it writes `stopwatch.json` and the work log, which the Tauri app
   shares): idle, running, paused and collapsed, with the stretch in the log. Not checked: timer mode, Time's
-  up (it beeps), editing the label in place (see the keyboard item below; set through IPC instead).
+  up (it beeps), editing the label in place (checked since, with the keyboard item below).
   Running both apps at once, each keeps its own copy of the state: time with one of them
 - [x] Weather card (`cards/weather.rs`, 313 lines with tests against 197 for `WeatherCard.svelte` plus 118 for
   its conditions and icon; the Open-Meteo service copied whole): place, icon and temperature, the condition
@@ -380,9 +380,15 @@ system at the bottom).
 The minimap now matches the Tauri one feature for feature (`cards/workspaces.rs`, 681 lines with tests,
 against 541 for `MinimapCard.svelte`).
 - [ ] Widget installs from a .zip, update checks, permissions consent, backends (API 3)
-- [ ] Keyboard input in the sidebar (text fields in cards): `shell::sidebar_keyboard` ports the Tauri app's
-  (the sidebar may take the focus while a field is open, then hands it back) and the stopwatch label uses it;
-  not checked yet
+- [x] Keyboard input in the sidebar: `shell::sidebar_keyboard` (the Tauri app's) lets the sidebar take the
+  focus while a field in it is edited, past Windows' foreground lock, and hands it back to the window that
+  had it. The stopwatch label (the sidebar's only text field) uses it: Enter saves, leaving the field
+  saves, Escape cancels (through the window's Escape shortcut: key events don't reach the input's own
+  listeners, and the input blurs itself on Escape first, so the blur's save waits a moment). Checked with
+  real clicks and keys on a scratch config: the sidebar takes the focus, typing lands, Enter saves and
+  Escape doesn't, and both times the focus returns to the window that had it. Fields inside third-party
+  widgets would need their engine to report focus (the widgets item). Small gap: the field doesn't select
+  its text on focus (`select_text_on_focus` has no effect here), so typing appends; Ctrl+A works
 - [ ] A log file, a release build that runs from anywhere (assets are compiled in already). (Autostart at sign-in
   came with Settings: the "Vijver (native)" Run key)
 

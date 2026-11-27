@@ -178,6 +178,13 @@ pub fn stopwatch_card(cx: SidebarCx) -> impl IntoElement {
             call(move || stopwatch::stopwatch_label(AppHandle, label));
         }
     };
+    // Escape while editing: leave the label as it was. (Key events don't reach the
+    // input's own listeners; the window's shortcut does.)
+    on_key_with("escape", KeyOptions { when: nsh_core::keymap::When::Always, ..Default::default() }, move |_| {
+        if editing.get_untracked() {
+            finish(false);
+        }
+    });
 
     // Done: the card pulses with the accent until dismissed.
     let pulse = signal(false);
@@ -246,7 +253,12 @@ pub fn stopwatch_card(cx: SidebarCx) -> impl IntoElement {
                     .text_color(tok(|t| t.card_text))
                     .on_change(move |v: &str| draft.set(v.to_string()))
                     .on_submit(move |_: &str| finish(true))
-                    .on_blur(move || finish(true)),
+                    // Leaving the field keeps the text (another window took the focus, as
+                    // in the Tauri app), a moment later: the input blurs itself on Escape
+                    // before Escape's shortcut runs, and that cancels instead.
+                    .on_blur(move || {
+                        set_timeout(Duration::from_millis(50), move || finish(true));
+                    }),
             )
         }));
 
