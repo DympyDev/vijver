@@ -1,0 +1,34 @@
+//! Sidebar cards. Each is a function of the services' signals and the theme;
+//! `progress` (ui.rs) drives the collapse. Names that aren't built in are
+//! third-party widgets (widgets.rs).
+
+mod clock;
+mod media;
+mod placeholder;
+mod system;
+mod workspaces;
+
+use nsh_core::prelude::*;
+
+/// What a sidebar knows about itself.
+#[derive(Clone, Copy)]
+pub struct SidebarCx {
+    /// LeopardWM's name for this sidebar's screen (`\.\DISPLAY1`), once known.
+    pub monitor: Signal<Option<String>>,
+    /// The sidebar's window, once attached (widgets are child windows of it).
+    pub hwnd: Signal<Option<isize>>,
+}
+
+pub fn card_for(name: &str, cx: SidebarCx) -> AnyElement {
+    match name {
+        "clock" => clock::clock().into_element(),
+        "workspaces" => workspaces::workspaces(cx).into_element(),
+        "media" => media::media().into_element(),
+        "system" => system::system().into_element(),
+        other => crate::widgets::widget_card(other.to_string(), cx.hwnd),
+    }
+}
+
+pub fn placeholder_card(name: String) -> AnyElement {
+    placeholder::placeholder(name).into_element()
+}

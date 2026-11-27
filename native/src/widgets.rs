@@ -1,0 +1,330 @@
+//! Third-party widgets, natively: a folder with `widget.json` and one TSX module.
+//!
+//! - **Compiled by Vijver**: `nsh_bundler::compile_module` turns `index.tsx` into the
+//!   module NSH runs (TypeScript removed, JSX compiled), in-process: no Node, no
+//!   build step for widget authors, and imports are checked against the UI sets
+//!   Vijver serves (`nsh`, `nsh/base`, `vijver/ui`).
+//! - **Sandboxed**: each widget runs in an NSH `AppView` of its own: its own QuickJS VM
+//!   with NSH's limits (heap, time per call, nodes), release hardening (no `eval`),
+//!   and only the capabilities its manifest declares (`network.hosts`, `openUrl`, …),
+//!   enforced natively. Its `Storage` is its own (per-widget app id and data folder).
+//! - **Themed**: Vijver's semantic tokens are the widget's theme (`token("card-text")`),
+//!   updated live when the theme changes; `vijver/ui` gives it the sidebar's controls.
+//! - **Placed**: the AppView is a child window of the sidebar, laid over the card's
+//!   slot and moved when the slot moves. NSH draws child views opaque, so the card
+//!   is drawn by the widget on an opaque mix of the card colour (see docs).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use nsh_core::element::description::SetDescription;
+use nsh_core::prelude::*;
+use nsh_platform_windows::{AppOptions, AppView, Bundle, Limits};
+use serde_json::{Value, json};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+use windows::Win32::UI::WindowsAndMessaging::MoveWindow;
+
+use crate::theme::Theme;
+use crate::ui::*;
+
+/// A widget found on disk, compiled.
+#[derive(Clone)]
+pub struct Widget {
+    pub name: String,
+    pub dir: PathBuf,
+    pub manifest: Value,
+    pub code: Result<String, String>,
+}
+
+fn search_dirs() -> Vec<PathBuf> {
+    // The user's native widgets, then the repo's examples (development).
+    vec![
+        crate::paths::config_dir().join("widgets-native"),
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/native-widgets"),
+    ]
+}
+
+/// The UI sets widgets may import: NSH's and `vijver/ui`.
+pub fn ui_sets() -> Vec<Registry> {
+    vec![nsh_base::registry(), crate::registry()]
+}
+
+pub fn find(name: &str) -> Option<Widget> {
+    let dir = search_dirs().into_iter().map(|d| d.join(name)).find(|d| d.join("widget.json").exists())?;
+    let manifest: Value = std::fs::read_to_string(dir.join("widget.json")).ok().and_then(|s| serde_json::from_str(&s).ok())?;
+    let entry = manifest.get("entry").and_then(Value::as_str).unwrap_or("index.tsx").to_string();
+    let code = std::fs::read_to_string(dir.join(&entry)).map_err(|e| e.to_string()).and_then(|src| {
+        let src = with_frame(&src)?;
+        let sets: Vec<SetDescription> = ui_sets().iter().map(SetDescription::from).collect();
+        let started = std::time::Instant::now();
+        let out = nsh_bundler::compile_module(&entry, &src, &sets);
+        log::info!("widget {name}: compiled {entry} in {:?}", started.elapsed());
+        out
+    });
+    Some(Widget { name: name.to_string(), dir, manifest, code })
+}
+
+/// A widget module exports its component (`export default function Counter()`);
+/// Vijver mounts it, in a frame it owns: the card's colour behind it (NSH clears
+/// child views to white or black), the full size of the card. Later the same frame
+/// can show errors, a loading state or the collapsed form.
+fn with_frame(src: &str) -> Result<String, String> {
+    const MARK: &str = "export default function ";
+    let name: String = src
+        .find(MARK)
+        .map(|at| src[at + MARK.len()..].chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$').collect())
+        .filter(|n: &String| !n.is_empty())
+        .ok_or("a widget exports its component: `export default function MyWidget() { … }`")?;
+    Ok(format!(
+        "{src}\n\n// Added by Vijver: the widget's frame.\n\
+         import {{ mount as __mount, View as __View, token as __token }} from \"nsh\";\n\
+         __mount(() => <__View style={{{{ flex: 1, backgroundColor: __token(\"card-fill\") }}}}><{name} /></__View>);\n"
+    ))
+}
+
+/// The widget's theme: Vijver's semantic tokens as NSH theme overrides, plus the
+/// shadcn names NSH's own components use, mapped onto them.
+pub fn theme_json(t: &Theme) -> String {
+    let hex = |c: Rgba| {
+        let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        format!("#{:02x}{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b), b(c.a))
+    };
+    // Child views are opaque: the card colour over a dark base stands in for glass.
+    let base = Rgba { r: 0.07, g: 0.07, b: 0.08, a: 1.0 };
+    let over = |c: Rgba| Rgba { r: base.r + (c.r - base.r) * c.a, g: base.g + (c.g - base.g) * c.a, b: base.b + (c.b - base.b) * c.a, a: 1.0 };
+    let card = over(t.card_fill);
+    let vars = json!({
+        "background": hex(card),
+        "foreground": hex(t.card_text),
+        "card": hex(card),
+        "card-foreground": hex(t.card_text),
+        "primary": hex(t.accent),
+        "primary-foreground": hex(t.on_accent),
+        "muted-foreground": hex(fade(t.card_text, 0.6)),
+        "border": hex(t.card_outline),
+        "radius": format!("{}px", t.card_radius),
+        "font-sans": t.font,
+        "font": t.font,
+        "font-display": t.font_display,
+        "font-clock": t.font_clock,
+        "text": hex(t.text),
+        "accent": hex(t.accent),
+        "on-accent": hex(t.on_accent),
+        "card-fill": hex(card),
+        "card-text": hex(t.card_text),
+        "card-outline": hex(t.card_outline),
+        "card-control": hex(t.card_control),
+        "card-control-hover": hex(t.card_control_hover),
+        "card-control-selected": hex(t.card_control_selected),
+        "card-radius": t.card_radius,
+        "control-roundness": t.control_roundness,
+        "status-good": hex(t.status_good),
+        "status-warning": hex(t.status_warning),
+        "status-caution": hex(t.status_caution),
+        "status-danger": hex(t.status_danger),
+        "status-special": hex(t.status_special),
+    });
+    json!({ "cssVars": { "theme": vars } }).to_string()
+}
+
+// ---------- the AppViews (main thread) ----------
+
+thread_local! {
+    /// Live widget views by instance (`name@sidebar hwnd`), on the UI thread.
+    static VIEWS: RefCell<HashMap<String, Rc<AppView>>> = RefCell::new(HashMap::new());
+}
+
+struct Start {
+    key: String,
+    parent: isize,
+    name: String,
+    code: String,
+    capabilities: Option<String>,
+    settings: Value,
+    theme: String,
+}
+
+fn start(s: Start) -> Result<(), String> {
+    let parent = HWND(s.parent as *mut _);
+    let data_dir = crate::paths::config_dir().join("widget-data").join(&s.name);
+    let view = AppView::new(
+        Some(parent),
+        AppOptions {
+            app_id: format!("dev.vijver.widget.{}", s.name),
+            data_dir: Some(data_dir),
+            // NSH's defaults for an embedded app: 256 MB heap, 2 s per call, 200k nodes.
+            limits: Limits::default(),
+            // The widget renders in this view, not in a window of its own
+            // (patches/nsh-windows-inline-root.patch).
+            inline_root: true,
+            ..Default::default()
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    view.set_theme_overrides(Some(&s.theme)).map_err(|e| format!("{e:?}"))?;
+    let host = view.host();
+    let mut params = serde_json::Map::new();
+    params.insert("settings".into(), s.settings);
+    host.set_params(params);
+    let name = s.name.clone();
+    host.handle("badge", move |call| log::info!("widget {name}: badge {:?}", call.data()));
+    let bundle = Bundle::source(s.code).with_capabilities_json(s.capabilities.as_deref())?;
+    view.load(bundle.into());
+    VIEWS.with(|v| v.borrow_mut().insert(s.key, view));
+    Ok(())
+}
+
+fn place(key: &str, rect: (i32, i32, i32, i32), radius: i32) {
+    VIEWS.with(|v| {
+        if let Some(view) = v.borrow().get(key) {
+            let (x, y, w, h) = rect;
+            unsafe {
+                let _ = MoveWindow(view.hwnd(), x, y, w, h, true);
+                let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius * 2, radius * 2);
+                SetWindowRgn(view.hwnd(), Some(rgn), true);
+            }
+            view.show();
+        }
+    });
+}
+
+fn set_theme_all(json: String) {
+    VIEWS.with(|v| {
+        for view in v.borrow().values() {
+            let _ = view.set_theme_overrides(Some(&json));
+        }
+    });
+}
+
+fn stop(key: String) {
+    if let Some(view) = VIEWS.with(|v| v.borrow_mut().remove(&key)) {
+        view.stop();
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(view.hwnd());
+        }
+    }
+}
+
+/// Keep every widget's theme in step with the shell's (call once, in the root).
+pub fn follow_theme() {
+    let first = std::cell::Cell::new(true);
+    effect(move || {
+        let json = theme_json(&theme());
+        if first.replace(false) {
+            return;
+        }
+        spawn(async move {
+            let _ = run_on_main_thread(move || set_theme_all(json)).await;
+        });
+    });
+}
+
+// ---------- the card (engine thread) ----------
+
+/// The card of widget `name`: Vijver draws the card and its outline; the widget's
+/// own view fills it.
+pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
+    let Some(widget) = find(&name) else {
+        return crate::cards::placeholder_card(name);
+    };
+    let code = match widget.code.clone() {
+        Ok(code) => code,
+        Err(e) => {
+            log::warn!("widget {name}: {e}");
+            return crate::cards::placeholder_card(format!("{name}: compile error"));
+        }
+    };
+    let height = widget.manifest.get("height").and_then(Value::as_f64).unwrap_or(84.0) as f32;
+    // What the manifest declares, plus the host calls every widget may make.
+    let capabilities = {
+        let mut caps = widget.manifest.get("capabilities").cloned().unwrap_or_else(|| json!({}));
+        if let Value::Object(map) = &mut caps {
+            map.insert("host".into(), json!(["badge"]));
+        }
+        Some(caps.to_string())
+    };
+    let defaults: serde_json::Map<String, Value> = widget
+        .manifest
+        .get("settings")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|s| Some((s.get("key")?.as_str()?.to_string(), s.get("default")?.clone()))).collect())
+        .unwrap_or_default();
+
+    let slot = element_ref();
+    let started = Rc::new(std::cell::Cell::new(false));
+    let last: Rc<std::cell::Cell<(i32, i32, i32, i32)>> = Rc::new(std::cell::Cell::new((0, 0, 0, 0)));
+    let key = Rc::new(RefCell::new(None::<String>));
+    let win = nsh_core::element::desktop::current_window();
+
+    // Place the view over the slot: on layout changes and, cheaply, on a timer
+    // (a card above it growing moves the slot without changing its own frame).
+    let sync = {
+        let (started, last, key, name, code) = (started.clone(), last.clone(), key.clone(), name.clone(), code.clone());
+        move || {
+            let Some(parent) = sidebar.get_untracked() else { return };
+            let scale = win.state().map(|s| s.scale_factor).unwrap_or(1.0);
+            let (started, last, key, name, code, capabilities) =
+                (started.clone(), last.clone(), key.clone(), name.clone(), code.clone(), capabilities.clone());
+            let settings = Value::Object(defaults.clone());
+            let theme_tokens = theme_json(&theme());
+            let radius = (theme().card_radius * scale).round() as i32;
+            spawn(async move {
+                let Some(m) = slot.measure().await else { return };
+                let rect = (
+                    (m.page.x.0 * scale).round() as i32,
+                    (m.page.y.0 * scale).round() as i32,
+                    (m.frame.size.width.0 * scale).round() as i32,
+                    (m.frame.size.height.0 * scale).round() as i32,
+                );
+                if rect == last.get() && started.get() {
+                    return;
+                }
+                last.set(rect);
+                let k = format!("{name}@{parent}");
+                *key.borrow_mut() = Some(k.clone());
+                let first = !started.replace(true);
+                let _ = run_on_main_thread(move || {
+                    if first {
+                        if let Err(e) = start(Start { key: k.clone(), parent, name: name.clone(), code, capabilities, settings, theme: theme_tokens }) {
+                            log::warn!("widget {name}: {e}");
+                        }
+                    }
+                    place(&k, rect, radius);
+                })
+                .await;
+            });
+        }
+    };
+    let sync = Rc::new(sync);
+    let tick = sync.clone();
+    set_interval(Duration::from_millis(250), move || tick());
+    let on_layout = sync.clone();
+    cleanup({
+        let key = key.clone();
+        move || {
+            if let Some(k) = key.borrow_mut().take() {
+                spawn(async move {
+                    let _ = run_on_main_thread(move || stop(k)).await;
+                });
+            }
+        }
+    });
+
+    card()
+        .h(move || px(lerp(height, 48.0, collapse_height(progress()))))
+        .child(
+            view()
+                .element_ref(&slot)
+                .absolute()
+                .left(px(1.0))
+                .top(px(1.0))
+                .right(px(1.0))
+                .bottom(px(1.0))
+                .on_layout(move |_: &Bounds<Points>| on_layout()),
+        )
+        .into_element()
+}

@@ -1,0 +1,22 @@
+//! The Tauri app's services (`src-tauri/src/services`), copied with their Tauri
+//! imports swapped for `crate::hub`. Each owns its state and publishes it; actions
+//! are plain functions the UI calls (on a background thread when they block).
+
+pub mod audio;
+pub mod icons;
+pub mod leopard;
+pub mod media;
+pub mod power;
+pub mod sysmon;
+pub mod win;
+pub mod wmi;
+
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::HSTRING;
+
+/// Open a URI such as `ms-settings:bluetooth` with its registered handler.
+pub fn open_uri(uri: &str) -> Result<(), String> {
+    let r = unsafe { ShellExecuteW(None, &HSTRING::from("open"), &HSTRING::from(uri), None, None, SW_SHOWNORMAL) };
+    if r.0 as isize > 32 { Ok(()) } else { Err(format!("couldn't open {uri}")) }
+}

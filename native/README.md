@@ -1,0 +1,38 @@
+# Vijver native (experiment)
+
+Vijver as one native Rust process on [NSH](https://nsh.dev) (Win32 + Direct2D + DirectWrite, no WebView2), on the
+`feature/rust-experiment` branch. The Tauri app in `src-tauri/` and `src/` is untouched and still the real one; this
+crate reads the same `%APPDATA%\vijver\config.toml` and themes, so both show the same setup.
+
+What it is, what works and what it measured: [docs/rust-experiment.md](../docs/rust-experiment.md).
+
+## Build and run
+
+Needs what the Tauri app needs (Rust MSVC toolchain, VS Build Tools) plus LLVM for QuickJS
+(`winget install LLVM.LLVM`).
+
+```powershell
+cd native
+pwsh scripts/nsh.ps1                                   # once: NSH at the pinned rev + patches/ in .nsh\
+$env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
+cargo run                                              # debug, logs in the terminal
+cargo build --release                                  # target\release\vijver-rs.exe
+```
+
+It runs next to the Tauri Vijver (each reserves its own AppBar strip). `VIJVER_START_COLLAPSED=1` starts collapsed.
+
+## Layout
+
+```
+src/main.rs        services start, NSH app with the shell's capabilities, `vijver/ui` registry
+src/app.rs         root: a sidebar window per display, card stacks from config.toml, bottom controls, collapse
+src/hub.rs         the service pattern: `state::publish` from any thread -> typed signals on the UI thread
+src/ui.rs          theme signal, card(), icons, fonts, Pond motion (collapse progress)
+src/theme.rs       theme JSON (format 2, same files) -> typed Theme
+src/cards/         clock, workspaces (LeopardWM), media, system monitor, placeholder
+src/services/      copied from src-tauri/src/services with only their Tauri imports swapped
+src/widgets.rs     third-party widgets: compile TSX in-process, run each in a sandboxed AppView
+src/widget_ui.rs   `vijver/ui`: Rust components widgets import from TSX
+patches/           NSH patches until upstream (Windows AppView `inline_root`)
+../examples/native-widgets/counter   the Counter widget in TSX
+```

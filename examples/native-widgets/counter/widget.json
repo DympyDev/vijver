@@ -1,0 +1,18 @@
+{
+  "id": "counter",
+  "name": "Counter",
+  "version": "2.0.0",
+  "author": "Vijver example",
+  "description": "A tally counter that remembers its count. The native (TSX) form of examples/widgets/counter.",
+  "api": "native-1",
+  "entry": "index.tsx",
+  "height": 84,
+  "settings": [
+    { "key": "label", "label": "Label", "kind": "text", "default": "Counter" },
+    { "key": "step", "label": "Step", "kind": "number", "default": 1, "min": 1, "max": 10, "step": 1 },
+    { "key": "link", "label": "Link", "note": "Opens when you click the label.", "kind": "text", "default": "" }
+  ],
+  "capabilities": {
+    "openUrl": { "schemes": ["https"] }
+  }
+}

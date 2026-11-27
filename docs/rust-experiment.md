@@ -1,0 +1,149 @@
+# Rust experiment: Vijver on NSH
+
+Branch `feature/rust-experiment`, started 2026-11-27. The question: what would a fully native Rust Vijver be like —
+faster and lighter than Tauri + WebView2, and would it change how third-party widgets work for the better? The
+prototype is in [`native/`](../native/README.md); the Tauri app is untouched.
+
+## The pick: NSH
+
+[NSH](https://nsh.dev) (Longbridge, Apache-2.0, v0.7.2, pre-1.0, very active) is a Rust UI framework with a real
+Windows backend: Win32 windows drawn with Direct2D, text with DirectWrite, Taffy layout, a signals-based reactive
+core. It was chosen over Slint, GPUI and iced because it covers both halves of the question:
+
+- **The shell**: its window model is close to a desktop shell's: `popup` / `overlay` kinds, `transparent`,
+  `level` (floating, above the taskbar), no taskbar button, `pointerEvents: "box-none"` (clicks pass through
+  everything that isn't a view — the sidebar's card-shaped window region, for free), Mica/Acrylic backdrops, a
+  per-view system backdrop blur, displays as a reactive list, tray, global shortcuts.
+- **Widgets**: it runs TSX in sandboxed QuickJS VMs with limits and capability grants enforced in Rust, and a Rust
+  app can expose its own components to that TSX with generated types. That is exactly "steer widgets into using our
+  solution".
+
+## What was built
+
+| | |
+|---|---|
+| Sidebar | One transparent, click-through, topmost AppBar per display (both screens), DPI-correct, card stacks from `config.toml` (`cards`, `bottom`, `hide_collapsed`), collapse with Pond's two-stage motion |
+| Theme | Same theme files and `config.toml` `theme`; semantic tokens become one typed `Theme` signal; live switching; bundled fonts (Onest, Advent Pro, Instrument Serif) |
+| Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, bottom controls (mute, collapse); the rest show "not ported" |
+| Services | leopard, media, power, audio, sysmon, icons, wmi, win: **copied from `src-tauri` with only their imports changed** |
+| Widgets | `examples/native-widgets/counter`: TSX compiled in-process and run sandboxed inside its card, themed, using Vijver's own Rust components |
+
+About 4,100 lines of Rust in `native/src`, of which ~1,700 are the copied services.
+
+## Findings
+
+### 1. The Rust half carries over almost for free
+
+The services publish through one function (`state::publish`). A 60-line `hub.rs` gives it the same signature,
+backed by a typed `tokio::watch` channel per state that the UI reads as a signal. Seven services compiled
+unchanged after `sed`-ing `use tauri::AppHandle` → `use crate::hub::AppHandle` and dropping `#[tauri::command]`;
+their actions become plain function calls instead of IPC. No JSON between the services and the UI any more.
+
+### 2. The UI is the real work, and it's pleasant
+
+Cards are Rust functions with GPUI/Tailwind-like builders bound to signals (`.w(move || px(card_width()))`,
+`.bg(tok(|t| t.card_fill))`). The Svelte cards translate nearly line for line; the clock card is about the same
+size in Rust as in Svelte. Things that took effort in the WebView are native here: the click-through gaps are one
+window attribute, the AppBar is the same Win32 code without fighting tao over window styles.
+
+Rough edges met (all solved or worked around in the prototype):
+- Layout properties don't transition natively (paint properties do); the collapse runs as a per-frame progress
+  signal, as the Svelte cards already did.
+- Reactive ownership: an app-wide signal created inside a row dies with that row; create it under
+  `Owner::detached()`.
+- NSH keeps its HWNDs private; the sidebars find theirs by a unique title (`win.rs`) for the AppBar.
+- Capabilities apply to the shell too: `windows.overlay` must be declared for click-through windows, and image files
+  need an `fs` grant (icons are compiled in as `data:` URLs instead).
+
+### 3. Widgets: this is where it changes the most
+
+A widget is a folder with `widget.json` and **one TSX module that exports its component**:
+
+```tsx
+import { host, signal, Storage, Text, token, View } from "nsh";
+import { StepButton } from "vijver/ui";            // Vijver's own Rust components
+
+export default function Counter() {
+  const count = signal(0);
+  Storage.getItem("count").then((v) => count.set(Number(v ?? 0)));
+  return (
+    <View style={{ flexDirection: "row", gap: 6, padding: 12 }}>
+      <Text style={{ fontSize: 32, color: token("card-text"), fontFamily: token("font-clock") }}>{String(count())}</Text>
+      <StepButton glyph="+" selected onPress={() => count.set(count() + 1)} />
+    </View>
+  );
+}
+```
+
+- **No toolchain for authors.** Vijver compiles the module itself with `nsh_bundler::compile_module` (oxc, in
+  process): 2–4 ms. Compile errors come back with a code frame. Imports are checked against the UI sets Vijver serves.
+- **Our solution by construction.** There is no DOM or CSS to escape to: a widget is built from NSH's views and
+  Vijver's `vijver/ui` components, styled with Vijver's tokens (`token("card-text")`, `status-good`, …), which Vijver
+  hands every widget as theme overrides and updates live. Theme changes restyle widgets with no work from authors.
+- **A real sandbox.** Each widget is an NSH `AppView`: its own QuickJS VM with limits (256 MB heap, 2 s per call,
+  200k nodes), release hardening (no `eval`), and only the capabilities its manifest declares (network hosts,
+  `openUrl`, host calls), enforced natively. This replaces the iframe sandbox and the consent plumbing of API 2
+  with NSH's own model. Storage is per widget (own app id and data folder).
+- **Vijver owns the frame.** Because the widget exports a component instead of mounting itself, Vijver mounts it in a
+  frame it controls (background now; error and loading states, the collapsed form later).
+
+Limits found:
+- NSH draws an embedded view (a child window) opaque, so a widget's card is the card colour over a dark base, not
+  glass. On North it's indistinguishable; on very transparent themes it would show.
+- Windows `AppView` had no way to render a JS app inside the view: `mount()` opened its own top-level window.
+  NSH's GPUI backend has `inline_root`; [`native/patches/nsh-windows-inline-root.patch`](../native/patches/nsh-windows-inline-root.patch)
+  adds the same to Windows (7 lines). This should go upstream.
+- Tailwind classes need NSH's full bundler (rolldown); single-module widgets style with `style={{}}` and `token()`.
+- A widget's child window follows its card slot through `measure()` on layout and a 250 ms timer; good enough for a
+  prototype, but the collapse animation would want a per-frame follow.
+
+### 4. Performance
+
+Release builds side by side on the same machine (two screens, North theme, 16 cores), measured over the same 60 s
+with the sidebar idle, each process tree summed (`Get-Process` of the app and every descendant):
+
+| | Tauri (`src-tauri`, release) | Native (`native`, release) |
+|---|---|---|
+| Processes | 16 (WebView2: browser, GPU, renderers…) | 3 (the app, `lwm subscribe`, its console host) |
+| Working set | 926 MB | 137 MB |
+| Private memory | 701 MB | 68 MB |
+| CPU, idle sidebar | 27.5 % of one core | 1.3 % of one core |
+| Executable | 8.3 MB (+ the system's WebView2) | 35.8 MB (all of NSH, QuickJS, oxc, resvg) |
+| Widget compile | — (HTML, served as is) | 2–4 ms per TSX widget |
+
+Not apples to apples: the Tauri app shows more cards (Claude Code, notifications, shortcuts, installs, its own
+always-alive popup, launcher, toast and OSD windows) and its system card draws SVG sparklines. Even so, the gap is an
+order of magnitude in memory: the native app's whole tree is smaller than one WebView2 renderer. The Tauri CPU figure
+looked high for an idle sidebar and is worth a look on main independently of this experiment. The native binary
+could shrink a lot (NSH features off, `opt-level = "s"`, no `nsh-bundler` in the shell if widgets were compiled at
+install time).
+
+## Not done
+
+- Popups (calendar, Wi-Fi, sound, Bluetooth, battery, notification center), launcher, toasts, OSDs, settings and the
+  theme editor; notifications, installs, shortcuts, Claude, Docker, stopwatch and weather cards; minimap drag-and-drop.
+- Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
+- Click-through was configured (`box-none`) but not tested with the real pointer.
+- IPC (`vijver ipc …`), single instance, autostart, the elevated update worker, Claude hooks.
+
+## Recommendation
+
+Worth continuing. The three things the experiment was for all came out positive: roughly 10× less memory and
+far less idle CPU; the Rust services move over nearly untouched; and the widget story gets *better*, not just
+different — authors write one TSX file against Vijver's own components and tokens, Vijver compiles and sandboxes
+it, and every theme applies.
+
+The costs are real but bounded:
+- **Porting the UI** is the bulk of the work: about 12k lines of Svelte, of which the popups, the launcher and the
+  settings/theme editor are the largest pieces. The cards ported here took roughly the same number of lines as
+  their Svelte versions.
+- **NSH is pre-1.0** and moves fast (commits daily). Pin a rev, as `native/Cargo.toml` does, and upstream the
+  `inline_root` patch so no fork is needed.
+- **Third-party HTML widgets** stop working; they'd need porting to TSX (the examples are small: Counter went from
+  102 lines of HTML to 43 of TSX).
+- **Glass behind widgets** needs either NSH support for see-through child views or widgets laid over the card in
+  their own transparent window.
+
+Suggested next steps, in order: popups (calendar first, it exercises a popup window with its own layout), the
+notifications card and toasts (the service is the biggest), settings, then the launcher; in parallel, TSX widget
+settings and backends (API 3's JSON-lines processes, reachable through `host.call`).
