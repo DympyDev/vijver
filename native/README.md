@@ -23,6 +23,7 @@ It runs next to the Tauri Vijver (each reserves its own AppBar strip). `VIJVER_S
 `VIJVER_OPEN_POPUP=calendar` (or `battery`, `audio`, `wifi`, `bluetooth`) opens that popup once the first sidebar is up;
 `VIJVER_LAUNCHER_PRIMARY=1` opens the launcher on the primary screen whichever screen has the focus.
 `VIJVER_DRY_MOVES=1` logs minimap drops instead of moving windows.
+`VIJVER_SCREENSHOTS_DIR=<folder>` watches that folder for new screenshots instead of the Screenshots one.
 `VIJVER_EXTRA_CARDS=docker` adds cards to the top stack in memory only (config.toml, which the Tauri app
 shares, isn't written; editing the Sidebar page in Settings meanwhile would save them).
 
@@ -71,6 +72,7 @@ src/settings/     the settings overlay (cards, session buttons, power modes, upd
                    editor.rs the theme editor, derive.rs the token metadata and derive rules
 src/toast.rs       the toast beside the collapsed sidebar (new notifications)
 src/osd.rs         volume / brightness / keyboard-layout feedback, inline or in a click-through window
+src/screenshot.rs  the newest screenshot above the bottom controls (Pond's preview)
 src/ipc.rs         `vijver-rs ipc …` from a second launch (NSH single instance)
 src/shell.rs       what the Tauri shell gave the services (open popup, focused sidebar), for any thread
 package/, app.manifest, build.rs   the sparse package and the embedded manifest that give identity

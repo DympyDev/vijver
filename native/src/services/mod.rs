@@ -18,6 +18,7 @@ pub mod media;
 pub mod notifications;
 pub mod power;
 pub mod procs;
+pub mod screenshots;
 pub mod radios;
 pub mod stopwatch;
 pub mod weather;

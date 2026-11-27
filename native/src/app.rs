@@ -153,6 +153,7 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
             view()
                 .pointer_events(PointerEvents::BoxNone)
                 .child(stack(|c| c.sidebar.bottom.clone()))
+                .child(crate::screenshot::preview(cx))
                 // Pond BrightnessFeedback: above the controls.
                 .child(card().hide_if(move || crate::osd::inline_on(cx.monitor.get().as_deref()) != Some("brightness")).child(crate::osd::brightness()))
                 .child(controls(cx)),

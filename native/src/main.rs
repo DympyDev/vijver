@@ -15,6 +15,7 @@ mod osd;
 mod paths;
 mod popup;
 mod popups;
+mod screenshot;
 mod services;
 mod settings;
 mod shell;
@@ -92,6 +93,7 @@ fn main() -> impl std::process::Termination {
         services::docker::init(&app);
         services::stopwatch::init(&app);
         services::weather::init(&app);
+        services::screenshots::init(&app);
         services::brightness::init(&app);
         services::keyboard::init(&app);
     }

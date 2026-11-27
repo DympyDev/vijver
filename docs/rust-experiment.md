@@ -329,7 +329,13 @@ system at the bottom).
   collapsed, icon and temperature; without a place, "Set your place" opens Settings' Sidebar page. The icons
   are the Svelte port's shapes, built as an SVG per condition. Checked with a scratch config and a neutral
   place (London, so no configured place was sent anywhere): no place, hours, days, collapsed
-- [ ] Screenshot preview; brightness
+- [x] Screenshot preview (`screenshot.rs`, 119 lines against 132 for `ScreenshotPreview.svelte`; the service
+  copied with `screenshot_copy` made blocking): a new image in the Screenshots folder shows above the bottom
+  controls on the screen that took it for 30 s, with "Copy'd" for its first 2 s; hover darkens it and shows
+  dismiss and copy; a click opens it (copies it, collapsed). Checked with a generated image in a scratch
+  folder (`VIJVER_SCREENSHOTS_DIR`): the thumbnail, "Copy'd", hover and dismiss. Not clicked: copy (it
+  replaces your clipboard) and open (it opens a viewer)
+- [ ] Brightness
 - [ ] Glass cards over the blurred wallpaper (`card-backdrop: wallpaper`)
 - [x] Minimap drag-and-drop between workspaces (`cards/workspaces.rs`, now 457 lines with tests; the expanded
   rows are absolute slots, as in the Svelte card): past 6 px the icon lifts and rides under the pointer, its
