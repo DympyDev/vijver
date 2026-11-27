@@ -21,7 +21,7 @@ use windows::Win32::UI::Shell::{
     SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
 };
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct App {
     pub id: String,
@@ -29,7 +29,7 @@ pub struct App {
     pub icon_key: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Default)]
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 pub struct Use {
     pub count: u32,
     /// Unix seconds.

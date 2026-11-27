@@ -20,13 +20,16 @@ cargo build --release                                  # target\release\vijver-r
 ```
 
 It runs next to the Tauri Vijver (each reserves its own AppBar strip). `VIJVER_START_COLLAPSED=1` starts collapsed;
-`VIJVER_OPEN_POPUP=calendar` (or `battery`, `audio`, `wifi`, `bluetooth`) opens that popup once the first sidebar is up.
+`VIJVER_OPEN_POPUP=calendar` (or `battery`, `audio`, `wifi`, `bluetooth`) opens that popup once the first sidebar is up;
+`VIJVER_LAUNCHER_PRIMARY=1` opens the launcher on the primary screen whichever screen has the focus.
 
 While it runs, a second launch controls it, as `vijver ipc` does the Tauri app:
 
 ```powershell
-.\target\debug\vijver-rs.exe ipc panel bluetooth   # calendar | battery | audio | wifi | bluetooth (toggles)
+.\target\debug\vijver-rs.exe ipc panel bluetooth   # calendar | battery | audio | wifi | bluetooth | notifications
 .\target\debug\vijver-rs.exe ipc sidebar toggle    # expand | collapse
+.\target\debug\vijver-rs.exe ipc launcher toggle   # show | hide
+.\target\debug\vijver-rs.exe ipc theme set north
 .\target\debug\vijver-rs.exe ipc volume increase   # decrease | muteOutput | muteInput
 .\target\debug\vijver-rs.exe ipc media playPause   # next | previous
 .\target\debug\vijver-rs.exe ipc app quit
@@ -51,6 +54,7 @@ src/ui.rs          theme signal, card(), icons, fonts, Pond motion (collapse pro
 src/theme.rs       theme JSON (format 2, same files) -> typed Theme
 src/popup.rs       the popup window beside a sidebar (state, placement, focus)
 src/popups/        popup contents: calendar, battery, audio (sound), wifi, bluetooth, notifications
+src/launcher/      the launcher (Alt+Space): window, items, search and calculator (with tests)
 src/ipc.rs         `vijver-rs ipc …` from a second launch (NSH single instance)
 src/shell.rs       what the Tauri shell gave the services (open popup, focused sidebar), for any thread
 package/, app.manifest, build.rs   the sparse package and the embedded manifest that give identity

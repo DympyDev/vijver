@@ -3768,6 +3768,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml",
+ "toml_edit 0.22.27",
  "windows",
  "windows-collections",
  "windows-core",

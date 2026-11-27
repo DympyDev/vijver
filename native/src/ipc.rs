@@ -5,6 +5,8 @@
 //!   vijver-rs ipc panel calendar|battery|audio|wifi|bluetooth|notifications   (toggle, on the focused screen)
 //!   vijver-rs ipc volume increase|decrease|muteOutput|muteInput
 //!   vijver-rs ipc media playPause|next|previous
+//!   vijver-rs ipc launcher toggle|show|hide
+//!   vijver-rs ipc theme set <id>
 //!   vijver-rs ipc app quit
 //!
 //! A second `vijver-rs` hands its command line to the running one through NSH's
@@ -107,7 +109,19 @@ fn dispatch(args: &[String]) {
         ["media", "playPause"] => blocking(media::media_play_pause),
         ["media", "next"] => blocking(media::media_next),
         ["media", "previous"] => blocking(media::media_previous),
+        ["launcher", "toggle"] => crate::launcher::toggle(),
+        ["launcher", "show"] => crate::launcher::show(),
+        ["launcher", "hide"] => crate::launcher::hide(true),
+        ["theme", "set", id] => {
+            let id = id.to_string();
+            blocking(move || crate::config::set_string(&crate::hub::AppHandle, "theme", &id));
+        }
         ["app", "quit"] => nsh_core::element::desktop::quit(),
         _ => log::warn!("ipc: unknown command: {}", a.join(" ")),
     }
+}
+
+/// The NSH display id of the sidebar on the screen named `device`, if one is up there.
+pub fn display_of(device: &str) -> Option<u64> {
+    SIDEBARS.with(|s| s.borrow().iter().find(|c| c.monitor.get_untracked().as_deref() == Some(device)).map(|c| c.display))
 }

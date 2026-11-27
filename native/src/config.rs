@@ -1,5 +1,5 @@
-//! `config.toml`, the same file the Tauri app uses (`%APPDATA%\vijver`), read and
-//! watched. The native experiment only reads it: Settings still edits it.
+//! `config.toml`, the same file the Tauri app uses (`%APPDATA%\vijver`), read,
+//! watched, and written (keeping comments) where the native app changes a setting.
 
 use crate::{hub, hub::AppHandle, paths};
 use notify::{RecursiveMode, Watcher};
@@ -167,4 +167,39 @@ pub fn init(app: &AppHandle) {
             }
         }
     });
+}
+
+/// Set one top-level string key (e.g. `theme`) without disturbing comments or layout.
+pub fn set_string(app: &AppHandle, key: &str, value: &str) -> Result<(), String> {
+    set_value(app, key, toml_edit::value(value))
+}
+
+/// Set a dotted key (`sidebar.cards`) in config.toml, keeping the user's comments and
+/// layout (as the Tauri app does), then publish it at once (the watcher's reload is then
+/// a no-op).
+pub fn set_value(app: &AppHandle, key: &str, value: toml_edit::Item) -> Result<(), String> {
+    let path = paths::config_file();
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+    let parts: Vec<&str> = key.split('.').collect();
+    let (last, tables) = parts.split_last().ok_or("empty key")?;
+    let mut table = doc.as_table_mut();
+    for t in tables {
+        if !table.contains_key(t) {
+            // Implicit, so a new [widgets.clock] doesn't also write an empty [widgets].
+            let mut new = toml_edit::Table::new();
+            new.set_implicit(true);
+            table.insert(t, toml_edit::Item::Table(new));
+        }
+        table = table[*t].as_table_mut().ok_or_else(|| format!("{t} is not a table"))?;
+    }
+    // Keep a trailing comment on the line if there was one.
+    let decor = table.get(last).and_then(|i| i.as_value()).map(|v| v.decor().clone());
+    table[*last] = value;
+    if let (Some(decor), Some(v)) = (decor, table[*last].as_value_mut()) {
+        *v.decor_mut() = decor;
+    }
+    std::fs::write(&path, doc.to_string()).map_err(|e| e.to_string())?;
+    hub::publish(app, "config", &load());
+    Ok(())
 }

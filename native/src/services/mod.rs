@@ -5,6 +5,7 @@
 pub mod apps;
 pub mod audio;
 pub mod bluetooth;
+pub mod clipboard;
 pub mod icons;
 pub mod leopard;
 pub mod media;

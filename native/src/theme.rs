@@ -242,3 +242,39 @@ fn gradient_colors(g: &str) -> Vec<Rgba> {
     }
     out
 }
+
+/// The themes to pick from: bundled ones in their order, then the user's by id; ids
+/// starting with `_` are building blocks and stay hidden. (id, label)
+pub fn available() -> Vec<(String, String)> {
+    let label_of = |id: &str, v: &Value| v.get("label").and_then(Value::as_str).unwrap_or(id).to_string();
+    let mut out: Vec<(String, String)> = BUNDLED
+        .iter()
+        .filter_map(|(id, s)| serde_json::from_str::<Value>(s).ok().map(|v| (id.to_string(), label_of(id, &v))))
+        .collect();
+    let mut user: Vec<(String, String)> = user_dir()
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            if path.extension()? != "json" {
+                return None;
+            }
+            let id = path.file_stem()?.to_str()?.to_string();
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+            Some((id.clone(), label_of(&id, &v)))
+        })
+        .collect();
+    user.sort();
+    for (id, label) in user {
+        // A user theme with a bundled id replaces the bundled one.
+        if let Some(slot) = out.iter_mut().find(|(b, _)| *b == id) {
+            slot.1 = label;
+        } else {
+            out.push((id, label));
+        }
+    }
+    out.retain(|(id, _)| !id.starts_with('_'));
+    out
+}

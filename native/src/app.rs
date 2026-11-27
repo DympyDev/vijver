@@ -33,6 +33,7 @@ pub fn App() -> impl IntoElement {
     let _ = progress;
     crate::widgets::follow_theme();
     crate::ipc::listen();
+    crate::launcher::follow_hotkey(config);
     let screens = move || {
         let all = displays();
         if cfg().sidebar.screens == "primary" { all.into_iter().filter(|d| d.primary).collect() } else { all }
@@ -40,6 +41,7 @@ pub fn App() -> impl IntoElement {
     view()
         .child(each(screens, |d: &Display| d.id, move |d, _| sidebar(d.get_untracked(), config)))
         .child(crate::popup::popups())
+        .child(crate::launcher::launcher_window())
 
 }
 

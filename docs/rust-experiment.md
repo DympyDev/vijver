@@ -220,9 +220,28 @@ looked high for an idle sidebar and is worth a look on main independently of thi
 could shrink a lot (NSH features off, `opt-level = "s"`, no `nsh-bundler` in the shell if widgets were compiled at
 install time).
 
+### 6. The launcher
+
+`launcher/` (678 + 311 lines against 706 across `Launcher.svelte`, `fuzzy.ts`, `calc.ts` and `shell/launcher.rs`):
+Start-menu apps with fuzzy matching and frecency (the same `launcher-history.json` as the Tauri app), the
+calculator (with the decimal comma), lock / sleep / restart / shut down / sign out with a second Enter for the
+destructive ones, toggle sidebar, open config, Windows Settings, a command per theme (bundled and the user's; it
+writes `theme` into config.toml with `toml_edit`, keeping comments), and web search. The search logic is Rust with
+unit tests (`cargo test search`). The hotkey is `[launcher] hotkey` through NSH's global shortcuts; with the Tauri
+app running it holds Alt+Space, so the native one opens with `vijver-rs ipc launcher toggle` for now.
+
+Compared with the WebView version: the window is made fresh each time it opens instead of kept warm and hidden (no
+visible delay); keys go through NSH's keymap (`When::Always`, so arrows and Enter work while the field has the focus);
+the selected row is kept in view with `scroll_to` from the fixed row heights.
+
+Checked on the primary screen (`VIJVER_LAUNCHER_PRIMARY=1`): recents with icons, typing, the calculator, Escape
+clearing then closing (focus back to the previous window), the theme search with a user theme, moving and scrolling
+the selection, the restart confirmation (one Enter only). Not checked: launching anything, Enter on the calculator
+(it would overwrite the clipboard), the hotkey itself.
+
 ## Not done
 
-- The launcher, toasts, OSDs, settings and the
+- Toasts, OSDs, settings and the
   theme editor; notifications, installs, shortcuts, Claude, Docker, stopwatch and weather cards; minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.
@@ -230,6 +249,38 @@ install time).
   (166 × 1080 pt) while Windows sized it for 150 % (249 × 1620 px). It isn't the embedded manifest (the same
   without it); it showed after that screen's setup changed, and needs a closer look in NSH's per-monitor DPI handling.
 - IPC beyond sidebar, panel, volume, media and quit; autostart, the elevated update worker, Claude hooks.
+
+## Road to replacing the Tauri app
+
+What the Tauri app does that the native one doesn't yet, in the order that matters for using it daily (the
+`config.toml` it was built against: clock, workspaces, shortcuts, media, notifications, installs, claude, counter;
+system at the bottom).
+
+**Daily use**
+- [x] Launcher (Alt+Space: apps with fuzzy search and recents, calculator, session actions, themes, web search);
+  checked on the primary screen (see the DPI issue below for the second)
+- [ ] Shortcuts card (pinned apps)
+- [ ] Installs card and app updates (winget, the elevated update worker, the updates badge)
+- [ ] Claude Code card (sessions and their state) and its hooks (`vijver.exe hook`)
+- [ ] Toasts beside the collapsed sidebar, and the volume / brightness / keyboard-layout indicators (OSDs)
+- [ ] Settings overlay: theme picker, sidebar cards and order, widget settings, system (autostart, session buttons), information
+- [ ] Third-party widgets you have installed: HTML ones (Counter) need porting to TSX, or a compatibility path
+  (NSH has WebView2 views, which could host the existing HTML widgets as they are)
+
+**Also in the Tauri app**
+- [ ] Theme editor; `theme set` / `config reload` IPC
+- [ ] Docker, Stopwatch (and its IPC) and Weather cards; screenshot preview; brightness
+- [ ] Glass cards over the blurred wallpaper (`card-backdrop: wallpaper`)
+- [ ] Minimap drag-and-drop between workspaces
+- [ ] Widget installs from a .zip, update checks, permissions consent, backends (API 3)
+- [ ] Keyboard input in the sidebar (text fields in cards)
+- [ ] Autostart at sign-in, a log file, a release build that runs from anywhere (assets are compiled in already)
+
+**Known issues**
+- [ ] The second screen: an empty sidebar, and the launcher drawn at the wrong scale and place. NSH takes each
+  screen's scale from `GetDpiForMonitor` (100 % here) while Windows gives windows on it 144 DPI
+  (`GetDpiForWindow`, as the Tauri app and the AppBar code see it); the two disagree since that screen's setup
+  changed. Blocks using the launcher there.
 
 ## Recommendation
 

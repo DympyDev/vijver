@@ -10,6 +10,7 @@ mod cards;
 mod config;
 mod hub;
 mod ipc;
+mod launcher;
 mod paths;
 mod popup;
 mod popups;
