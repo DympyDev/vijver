@@ -242,7 +242,7 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 
 ## Not done
 
-- Stopwatch and weather cards; minimap drag-and-drop.
+- Weather card; minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.
 - **A second screen at 150 % above the primary one draws an empty sidebar**: NSH reports that window at scale 1
@@ -312,11 +312,21 @@ system at the bottom).
   and a dot per container collapsed; `all` and `rows` from its widget settings. Checked against the real engine
   (23 stopped containers) through `VIJVER_EXTRA_CARDS=docker` and a scratch `APPDATA` with `all = true`:
   expanded, collapsed and the hover button. Not clicked: Start / Stop (they change containers)
-- [ ] Stopwatch (and its IPC) and Weather cards; screenshot preview; brightness
+- [x] Stopwatch card (`cards/stopwatch.rs`, 371 lines with tests against 314; the service copied whole, with
+  `ipc stopwatch toggle|reset|label <text>` and `ipc timer start [minutes]|cancel`): the label, elapsed time
+  (dimmed while paused), today's total opening the work log, reset and start / pause; timer mode with the
+  countdown, Time's up pulsing until dismissed; collapsed, a dot and the time, click to start or pause.
+  Checked against a scratch `APPDATA` (it writes `stopwatch.json` and the work log, which the Tauri app
+  shares): idle, running, paused and collapsed, with the stretch in the log. Not checked: timer mode, Time's
+  up (it beeps), editing the label in place (see the keyboard item below; set through IPC instead).
+  Running both apps at once, each keeps its own copy of the state: time with one of them
+- [ ] Weather card; screenshot preview; brightness
 - [ ] Glass cards over the blurred wallpaper (`card-backdrop: wallpaper`)
 - [ ] Minimap drag-and-drop between workspaces
 - [ ] Widget installs from a .zip, update checks, permissions consent, backends (API 3)
-- [ ] Keyboard input in the sidebar (text fields in cards)
+- [ ] Keyboard input in the sidebar (text fields in cards): `shell::sidebar_keyboard` ports the Tauri app's
+  (the sidebar may take the focus while a field is open, then hands it back) and the stopwatch label uses it;
+  not checked yet
 - [ ] Autostart at sign-in, a log file, a release build that runs from anywhere (assets are compiled in already)
 
 **Known issues**

@@ -65,3 +65,36 @@ pub mod osd {
         hub::publish(app, "feedback-request", &Request { kind, monitor: sidebar.label().to_string(), fullscreen, seq });
     }
 }
+
+/// The window that was in front before a sidebar took the focus for typing, per sidebar.
+static BEFORE_TYPING: std::sync::Mutex<Vec<(isize, isize)>> = std::sync::Mutex::new(Vec::new());
+
+/// Keyboard input in the sidebar (the Tauri app's `sidebar_keyboard`): while a text
+/// field in it is being edited (`on`), the sidebar `hwnd` may take the focus, so keys
+/// reach it; afterwards it goes back to never taking it and, if it still has it, hands
+/// it back to the window that had it before. Run on the UI thread.
+pub fn sidebar_keyboard(hwnd: isize, on: bool) {
+    let h = windows::Win32::Foundation::HWND(hwnd as *mut core::ffi::c_void);
+    if !crate::appbar::set_typing(h, on) {
+        return;
+    }
+    let mut before = BEFORE_TYPING.lock().unwrap();
+    if on {
+        let fg = crate::win::foreground();
+        if fg != hwnd {
+            before.retain(|(s, _)| *s != hwnd);
+            before.push((hwnd, fg));
+        }
+        // Past Windows' foreground lock (the sidebar never activates otherwise).
+        let ok = crate::services::win::foreground(hwnd);
+        log::info!("sidebar: keyboard on ({})", if ok { "has focus" } else { "Windows refused focus" });
+    } else {
+        let previous = before.iter().position(|(s, _)| *s == hwnd).map(|i| before.remove(i).1);
+        // Only if the sidebar still has the focus: clicking another window keeps that one.
+        let ours = crate::win::foreground() == hwnd;
+        if let (true, Some(prev)) = (ours, previous.filter(|p| *p != 0)) {
+            crate::services::win::foreground(prev);
+        }
+        log::info!("sidebar: keyboard off ({})", if ours { "focus handed back" } else { "another window has focus" });
+    }
+}

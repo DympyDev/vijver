@@ -19,6 +19,7 @@ pub mod notifications;
 pub mod power;
 pub mod procs;
 pub mod radios;
+pub mod stopwatch;
 pub mod sysinfo;
 pub mod sysmon;
 pub mod wifi;

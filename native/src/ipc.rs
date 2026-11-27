@@ -9,6 +9,8 @@
 //!   vijver-rs ipc theme set <id>
 //!   vijver-rs ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
 //!   vijver-rs ipc updates check|start
+//!   vijver-rs ipc stopwatch toggle|reset|label <text>
+//!   vijver-rs ipc timer start [minutes]|cancel
 //!   vijver-rs ipc feedback volume|brightness|keyboard   (flash the indicator with the current value)
 //!   vijver-rs ipc app quit
 //!
@@ -21,7 +23,8 @@ use std::cell::RefCell;
 use nsh_core::prelude::*;
 
 use crate::cards::SidebarCx;
-use crate::services::{audio, media};
+use crate::hub::AppHandle;
+use crate::services::{audio, media, stopwatch};
 
 pub const APP_ID: &str = "dev.vijver.native";
 
@@ -148,6 +151,18 @@ fn dispatch(args: &[String]) {
             };
             crate::shell::osd::show(&crate::hub::AppHandle, kind, 0);
         }
+        ["stopwatch", "toggle"] => blocking(|| Ok(stopwatch::stopwatch_toggle(AppHandle))),
+        ["stopwatch", "reset"] => blocking(|| Ok(stopwatch::stopwatch_reset(AppHandle))),
+        ["stopwatch", "label", words @ ..] => {
+            let label = words.join(" ");
+            blocking(move || Ok(stopwatch::stopwatch_label(AppHandle, label)));
+        }
+        ["timer", "start"] => blocking(|| Ok(stopwatch::timer_start(AppHandle, crate::config::widget_number(&AppHandle, "stopwatch", "minutes", 25.0)))),
+        ["timer", "start", minutes] => match minutes.parse::<f64>() {
+            Ok(m) => blocking(move || Ok(stopwatch::timer_start(AppHandle, m))),
+            Err(_) => log::warn!("ipc: not a number of minutes: {minutes}"),
+        },
+        ["timer", "cancel"] => blocking(|| Ok(stopwatch::timer_cancel(AppHandle))),
         ["app", "quit"] => nsh_core::element::desktop::quit(),
         _ => log::warn!("ipc: unknown command: {}", a.join(" ")),
     }
