@@ -29,7 +29,7 @@ core. It was chosen over Slint, GPUI and iced because it covers both halves of t
 | Settings | Pond's overlay: category cards, session buttons, power modes, updates badge; Appearance (themes, brightness), Sidebar (widgets, order, widget settings), System and Information pages; the theme editor (live preview, every semantic and per-element token, NSH's colour picker, save / copy / paste / delete) |
 | IPC | `vijver-rs ipc sidebar\|panel\|settings\|launcher\|volume\|media\|theme\|installs\|updates\|feedback\|app …` (the Tauri app's syntax) through NSH's single instance |
 | Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios, bluetooth, notifications, apps, clipboard, installs, claude, claude_hooks, procs, brightness, keyboard: **copied from `src-tauri` with only their imports changed** (Bluetooth's async commands became plain functions) |
-| Widgets | `examples/native-widgets/counter`: TSX compiled in-process and run sandboxed inside its card, themed, using Vijver's own Rust components |
+| Widgets | Third-party TSX widgets (from the installed widgets folder, or `examples/native-widgets`): compiled in-process and run sandboxed inside their card, themed, using Vijver's own Rust components; HTML-only widgets get a "needs a native version" card |
 
 About 4,100 lines of Rust in `native/src`, of which ~1,700 are the copied services.
 
@@ -291,8 +291,18 @@ system at the bottom).
   joined four-button row) or `ipc settings toggle|open [page]|close`. Checked: every page renders with live
   values, Escape back and close, the Settings button's selected state. Not clicked: anything that changes the
   system or config (session buttons, power modes, toggles, theme tiles)
-- [ ] Third-party widgets you have installed: HTML ones (Counter) need porting to TSX, or a compatibility path
-  (NSH has WebView2 views, which could host the existing HTML widgets as they are)
+- [x] Third-party widgets: TSX only, by choice (no WebView2 host: it would cost ~100 MB of browser processes
+  while an HTML widget shows, and the point is to move widgets to the native model). The native app now
+  loads widgets from the installed widgets folder (`%APPDATA%\vijver\widgets`, where the Tauri app installs
+  them), then `widgets-native` and the repo's examples. A folder runs natively when it has a TSX entry:
+  `native.entry`, a TSX `entry`, or an `index.tsx` beside the HTML one, so one folder can serve both apps.
+  Its capabilities are `native.capabilities` / `capabilities`, or else its Tauri `permissions` as far as they
+  need no consent (`open` → `openUrl`); `fetch`, `exec` and backends wait for the consent step. A widget with
+  only HTML gets a "Needs a native version" card (unless a native form of it exists further on, as the
+  Counter example does). Checked on a scratch config: an HTML-only copy of the Counter shows the card, the
+  same folder with the example's `index.tsx` added runs natively. The installed Counter got the example's
+  `index.tsx` beside its `index.html`: it now compiles from the installed folder (checked), and the Tauri
+  app keeps using the HTML
 
 **Also in the Tauri app**
 - [x] Theme editor (`settings/editor.rs` and `settings/derive.rs`, 1,211 lines against 1,112 for `ThemeEditor`,

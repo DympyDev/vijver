@@ -38,11 +38,17 @@ pub struct Widget {
     pub dir: PathBuf,
     pub manifest: Value,
     pub code: Result<String, String>,
+    /// Only an HTML form (the Tauri app's): the native app runs TSX widgets only, so
+    /// its card says it needs a native version.
+    pub html_only: bool,
 }
 
+/// Where widgets are, in order: the user's installed widgets (the folder the Tauri app
+/// installs into too), the earlier native-only folder, then the repo's examples
+/// (development).
 fn search_dirs() -> Vec<PathBuf> {
-    // The user's native widgets, then the repo's examples (development).
     vec![
+        crate::paths::widgets_dir(),
         crate::paths::config_dir().join("widgets-native"),
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/native-widgets"),
     ]
@@ -53,19 +59,62 @@ pub fn ui_sets() -> Vec<Registry> {
     vec![nsh_base::registry(), crate::registry()]
 }
 
-pub fn find(name: &str) -> Option<Widget> {
-    let dir = search_dirs().into_iter().map(|d| d.join(name)).find(|d| d.join("widget.json").exists())?;
-    let manifest: Value = std::fs::read_to_string(dir.join("widget.json")).ok().and_then(|s| serde_json::from_str(&s).ok())?;
-    let entry = manifest.get("entry").and_then(Value::as_str).unwrap_or("index.tsx").to_string();
-    let code = std::fs::read_to_string(dir.join(&entry)).map_err(|e| e.to_string()).and_then(|src| {
-        let src = with_frame(&src)?;
-        let sets: Vec<SetDescription> = ui_sets().iter().map(SetDescription::from).collect();
-        let started = std::time::Instant::now();
-        let out = nsh_bundler::compile_module(&entry, &src, &sets);
-        log::info!("widget {name}: compiled {entry} in {:?}", started.elapsed());
-        out
+/// The TSX module a widget folder runs natively, if it has one: `native.entry`, an
+/// `entry` that is TSX, or an `index.tsx` beside an HTML entry. A folder can so serve
+/// both apps: the Tauri app keeps its `index.html`.
+fn native_entry(dir: &std::path::Path, manifest: &Value) -> Option<String> {
+    let entry = manifest.pointer("/native/entry").and_then(Value::as_str).map(str::to_string).or_else(|| {
+        manifest
+            .get("entry")
+            .and_then(Value::as_str)
+            .filter(|e| e.ends_with(".tsx") || e.ends_with(".jsx"))
+            .map(str::to_string)
     });
-    Some(Widget { name: name.to_string(), dir, manifest, code })
+    let entry = entry.unwrap_or_else(|| "index.tsx".into());
+    dir.join(&entry).is_file().then_some(entry)
+}
+
+/// The NSH capabilities a widget gets: `native.capabilities` or `capabilities` when it
+/// declares them; otherwise its Tauri-style `permissions`, as far as they need no
+/// consent (`open`). `fetch`, `exec` and a backend need the consent step, which the
+/// native app doesn't have yet, so they aren't granted.
+fn declared_capabilities(name: &str, manifest: &Value) -> Value {
+    if let Some(caps) = manifest.pointer("/native/capabilities").or_else(|| manifest.get("capabilities")) {
+        return caps.clone();
+    }
+    let mut caps = serde_json::Map::new();
+    let permissions = manifest.get("permissions");
+    if permissions.and_then(|p| p.get("open")).and_then(Value::as_bool) == Some(true) {
+        caps.insert("openUrl".into(), json!({ "schemes": ["https", "http"] }));
+    }
+    let asks = |key: &str| permissions.and_then(|p| p.get(key)).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    if asks("fetch") || asks("exec") || manifest.get("backend").is_some() {
+        log::warn!("widget {name}: fetch, exec and backends need consent, which the native app doesn't ask for yet: not granted");
+    }
+    Value::Object(caps)
+}
+
+pub fn find(name: &str) -> Option<Widget> {
+    let mut html_only = None;
+    for dir in search_dirs().into_iter().map(|d| d.join(name)) {
+        let Some(manifest) = std::fs::read_to_string(dir.join("widget.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { continue };
+        let Some(entry) = native_entry(&dir, &manifest) else {
+            // An HTML widget: a native form further on (an example) still wins.
+            html_only.get_or_insert((dir, manifest));
+            continue;
+        };
+        let code = std::fs::read_to_string(dir.join(&entry)).map_err(|e| e.to_string()).and_then(|src| {
+            let src = with_frame(&src)?;
+            let sets: Vec<SetDescription> = ui_sets().iter().map(SetDescription::from).collect();
+            let started = std::time::Instant::now();
+            let out = nsh_bundler::compile_module(&entry, &src, &sets);
+            log::info!("widget {name}: compiled {} in {:?}", dir.join(&entry).display(), started.elapsed());
+            out
+        });
+        return Some(Widget { name: name.to_string(), dir, manifest, code, html_only: false });
+    }
+    let (dir, manifest) = html_only?;
+    Some(Widget { name: name.to_string(), dir, manifest, code: Err("an HTML widget: no native (TSX) version".into()), html_only: true })
 }
 
 /// A widget module exports its component (`export default function Counter()`);
@@ -231,6 +280,10 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
     let Some(widget) = find(&name) else {
         return crate::cards::placeholder_card(name);
     };
+    if widget.html_only {
+        let title = widget.manifest.get("name").and_then(Value::as_str).unwrap_or(&name).to_string();
+        return crate::cards::needs_native_card(title);
+    }
     let code = match widget.code.clone() {
         Ok(code) => code,
         Err(e) => {
@@ -241,7 +294,7 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
     let height = widget.manifest.get("height").and_then(Value::as_f64).unwrap_or(84.0) as f32;
     // What the manifest declares, plus the host calls every widget may make.
     let capabilities = {
-        let mut caps = widget.manifest.get("capabilities").cloned().unwrap_or_else(|| json!({}));
+        let mut caps = declared_capabilities(&name, &widget.manifest);
         if let Value::Object(map) = &mut caps {
             map.insert("host".into(), json!(["badge"]));
         }

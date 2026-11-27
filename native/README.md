@@ -80,7 +80,9 @@ package/, app.manifest, build.rs   the sparse package and the embedded manifest 
 src/cards/         clock, workspaces (LeopardWM), media, system monitor, notifications, shortcuts, installs, claude,
                    docker, stopwatch, weather, placeholder
 src/services/      copied from src-tauri/src/services with only their Tauri imports swapped
-src/widgets.rs     third-party widgets: compile TSX in-process, run each in a sandboxed AppView
+src/widgets.rs     third-party widgets: compile TSX in-process, run each in a sandboxed AppView (from
+                   %APPDATA%\vijver\widgets, widgets-native, then examples; a folder runs natively when
+                   it has an index.tsx, HTML-only ones get a "needs a native version" card)
 src/widget_ui.rs   `vijver/ui`: Rust components widgets import from TSX
 patches/           NSH patches until upstream (Windows AppView `inline_root`)
 ../examples/native-widgets/counter   the Counter widget in TSX

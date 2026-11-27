@@ -47,6 +47,11 @@ pub fn card_for(name: &str, cx: SidebarCx) -> AnyElement {
     }
 }
 
+/// A widget with only an HTML form: it needs a native (TSX) version.
+pub fn needs_native_card(title: String) -> AnyElement {
+    placeholder::needs_native(title).into_element()
+}
+
 pub fn placeholder_card(name: String) -> AnyElement {
     placeholder::placeholder(name).into_element()
 }
