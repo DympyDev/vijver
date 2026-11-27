@@ -27,7 +27,7 @@ core. It was chosen over Slint, GPUI and iced because it covers both halves of t
 | Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, Notifications (count, senders, inline preview), Shortcuts (pinned apps), Installs, Claude Code, bottom controls (mute, collapse); the rest show "not ported" |
 | Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom; the Wi-Fi panel (on/off toggle, networks, join with a password, connecting status, details with Disconnect / Forget), opened from Wi-Fi in the bottom controls, whose icon shows the connection state; the Bluetooth panel (paired devices, nearby and pairing, details, PIN confirmation), opened through IPC as Settings isn't ported; the notification center (the Action Center's notifications, header with Clear all, cards), from the notifications card, centred on it |
 | IPC | `vijver-rs ipc sidebar\|panel\|volume\|media\|app …` (the Tauri app's syntax) through NSH's single instance |
-| Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios, bluetooth, notifications, apps, clipboard, installs, claude, claude_hooks, procs: **copied from `src-tauri` with only their imports changed** (Bluetooth's async commands became plain functions) |
+| Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios, bluetooth, notifications, apps, clipboard, installs, claude, claude_hooks, procs, brightness, keyboard: **copied from `src-tauri` with only their imports changed** (Bluetooth's async commands became plain functions) |
 | Widgets | `examples/native-widgets/counter`: TSX compiled in-process and run sandboxed inside its card, themed, using Vijver's own Rust components |
 
 About 4,100 lines of Rust in `native/src`, of which ~1,700 are the copied services.
@@ -241,7 +241,7 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 
 ## Not done
 
-- OSDs, settings and the
+- Settings and the
   theme editor; notifications, installs, shortcuts, Claude, Docker, stopwatch and weather cards; minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.
@@ -273,7 +273,12 @@ system at the bottom).
 - [x] Toasts beside the collapsed sidebar (`toast.rs`, 93 lines against 123): a window that never takes the focus,
   sized to its card, reusing the center's card; checked with a test toast (placement, no focus taken, gone after
   8 s, none while expanded). Not checked: its hover, dismiss and click
-- [ ] The volume / brightness / keyboard-layout indicators (OSDs)
+- [x] The volume / brightness / keyboard-layout indicators (`osd.rs`, 250 lines against 275 with the indicator
+  components): inline in the expanded sidebar (slider in the controls, brightness above them, layouts after the top
+  stack) or a click-through window beside or under the collapsed one; the brightness and keyboard services copied,
+  the audio service back to the Tauri original's `shell::osd::show`. Checked with `ipc feedback <kind>` (new, shows
+  the current value without changing it): all three inline and in the window, at Pond's places, focus kept. Not
+  checked: real key presses (they change the volume, brightness or layout), the fullscreen case
 - [ ] Settings overlay: theme picker, sidebar cards and order, widget settings, system (autostart, session buttons), information
 - [ ] Third-party widgets you have installed: HTML ones (Counter) need porting to TSX, or a compatibility path
   (NSH has WebView2 views, which could host the existing HTML widgets as they are)

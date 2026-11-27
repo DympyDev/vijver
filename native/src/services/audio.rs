@@ -223,7 +223,7 @@ pub fn init(app: &AppHandle) {
             // The change event can arrive after the new level was already published (an
             // IPC step runs on this thread), so don't require a change in this round.
             if std::mem::take(&mut feedback) {
-                state::publish(&app, "osd", &("volume".to_string(), 0i32));
+                crate::shell::osd::show(&app, "volume", 0);
             }
             // Block for the next event; drain bursts (a volume drag fires dozens).
             let mut msgs = vec![match rx.recv() { Ok(m) => m, Err(_) => break }];

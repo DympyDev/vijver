@@ -11,6 +11,7 @@ mod config;
 mod hub;
 mod ipc;
 mod launcher;
+mod osd;
 mod paths;
 mod popup;
 mod popups;
@@ -87,6 +88,8 @@ fn main() -> impl std::process::Termination {
         services::notifications::init(&app);
         services::installs::init(&app);
         services::claude::init(&app);
+        services::brightness::init(&app);
+        services::keyboard::init(&app);
     }
     // The UI sets every widget engine serves: NSH's and Vijver's own `vijver/ui`.
     platform::set_ui_sets(widgets::ui_sets());

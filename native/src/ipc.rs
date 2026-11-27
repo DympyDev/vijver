@@ -9,6 +9,7 @@
 //!   vijver-rs ipc theme set <id>
 //!   vijver-rs ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
 //!   vijver-rs ipc updates check|start
+//!   vijver-rs ipc feedback volume|brightness|keyboard   (flash the indicator with the current value)
 //!   vijver-rs ipc app quit
 //!
 //! A second `vijver-rs` hands its command line to the running one through NSH's
@@ -129,6 +130,14 @@ fn dispatch(args: &[String]) {
             std::thread::spawn(|| crate::services::installs::updates_check(crate::hub::AppHandle));
         }
         ["updates", "start"] => blocking(|| crate::services::installs::updates_start(crate::hub::AppHandle)),
+        ["feedback", kind @ ("volume" | "brightness" | "keyboard")] => {
+            let kind: &'static str = match *kind {
+                "volume" => "volume",
+                "brightness" => "brightness",
+                _ => "keyboard",
+            };
+            crate::shell::osd::show(&crate::hub::AppHandle, kind, 0);
+        }
         ["app", "quit"] => nsh_core::element::desktop::quit(),
         _ => log::warn!("ipc: unknown command: {}", a.join(" ")),
     }

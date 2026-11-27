@@ -5,11 +5,13 @@
 pub mod apps;
 pub mod audio;
 pub mod bluetooth;
+pub mod brightness;
 pub mod claude;
 pub mod claude_hooks;
 pub mod clipboard;
 pub mod icons;
 pub mod installs;
+pub mod keyboard;
 pub mod leopard;
 pub mod media;
 pub mod notifications;

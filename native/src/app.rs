@@ -34,6 +34,7 @@ pub fn App() -> impl IntoElement {
     crate::widgets::follow_theme();
     crate::ipc::listen();
     crate::launcher::follow_hotkey(config);
+    crate::osd::follow(config);
     let screens = move || {
         let all = displays();
         if cfg().sidebar.screens == "primary" { all.into_iter().filter(|d| d.primary).collect() } else { all }
@@ -43,6 +44,7 @@ pub fn App() -> impl IntoElement {
         .child(crate::popup::popups())
         .child(crate::launcher::launcher_window())
         .child(crate::toast::toasts())
+        .child(crate::osd::osd_window())
 
 }
 
@@ -138,11 +140,19 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
         .pl(px(OUTER_MARGIN))
         .py(px(OUTER_MARGIN))
         .justify_between()
-        .child(stack(|c| c.sidebar.cards.clone()))
+        .child(
+            view()
+                .pointer_events(PointerEvents::BoxNone)
+                .child(stack(|c| c.sidebar.cards.clone()))
+                // Pond KeyboardFeedback: the layouts at the end of the top stack.
+                .child(card().hide_if(move || crate::osd::inline_on(cx.monitor.get().as_deref()) != Some("keyboard")).child(crate::osd::keyboard())),
+        )
         .child(
             view()
                 .pointer_events(PointerEvents::BoxNone)
                 .child(stack(|c| c.sidebar.bottom.clone()))
+                // Pond BrightnessFeedback: above the controls.
+                .child(card().hide_if(move || crate::osd::inline_on(cx.monitor.get().as_deref()) != Some("brightness")).child(crate::osd::brightness()))
                 .child(controls(cx)),
         )
 }
@@ -178,14 +188,17 @@ fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
             .on_press(move || crate::popup::toggle(name, cx))
             .child(image(move || SharedString::from(icon_path(glyph()))).w(px(size)).h(px(size)).tint_color(tok(|t| t.card_text)))
     };
+    // Pond: a volume change reveals the slider above the buttons (expanded only).
+    let volume_feedback = move || crate::osd::inline_on(cx.monitor.get().as_deref()) == Some("volume");
     card()
-        .h(move || px(lerp(48.0, 128.0, collapse_height(progress()))))
+        .h(move || px(lerp(48.0, 128.0, collapse_height(progress())) + if volume_feedback() { 32.0 } else { 0.0 }))
         .p(px(8.0))
         .flex_row()
         .flex_wrap()
         .items_center()
         .justify_between()
         .gap(px(8.0))
+        .child(view().w(px(140.0)).h(px(24.0)).pl(px(4.0)).hide_if(move || !volume_feedback()).child(crate::osd::volume(132.0)))
         .child(panel_button("wifi", Box::new(network_icon), 16.0))
         .child(panel_button("audio", Box::new(move || if muted() { "volume-mute" } else { "sound" }), 18.0))
         .child(

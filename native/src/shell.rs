@@ -39,3 +39,29 @@ pub fn focused_sidebar(_app: &AppHandle) -> Option<(Sidebar, bool)> {
     let device = crate::win::monitor_device(windows::Win32::Foundation::HWND(fg as *mut _));
     Some((Sidebar { device: device.clone() }, crate::appbar::is_fullscreen_on(&device)))
 }
+
+pub mod osd {
+    use crate::hub::{self, AppHandle};
+
+    /// A request to flash a feedback indicator, for the UI thread (`osd.rs`).
+    #[derive(Clone, PartialEq, Debug)]
+    pub struct Request {
+        /// "volume" | "brightness" | "keyboard".
+        pub kind: &'static str,
+        /// The screen with the focused window (its device name).
+        pub monitor: String,
+        /// A fullscreen app covers that screen.
+        pub fullscreen: bool,
+        /// Counts up, so the same kind twice is two requests.
+        pub seq: u64,
+    }
+
+    /// What the Tauri app's `shell::osd::show` did for the services (any thread): the
+    /// UI decides where it shows (inline in an expanded sidebar, or the OSD window).
+    pub fn show(app: &AppHandle, kind: &'static str, _layouts: usize) {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let Some((sidebar, fullscreen)) = super::focused_sidebar(app) else { return };
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        hub::publish(app, "feedback-request", &Request { kind, monitor: sidebar.label().to_string(), fullscreen, seq });
+    }
+}
