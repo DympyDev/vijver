@@ -22,6 +22,7 @@ cargo build --release                                  # target\release\vijver-r
 It runs next to the Tauri Vijver (each reserves its own AppBar strip). `VIJVER_START_COLLAPSED=1` starts collapsed;
 `VIJVER_OPEN_POPUP=calendar` (or `battery`, `audio`, `wifi`, `bluetooth`) opens that popup once the first sidebar is up;
 `VIJVER_LAUNCHER_PRIMARY=1` opens the launcher on the primary screen whichever screen has the focus.
+`VIJVER_DRY_MOVES=1` logs minimap drops instead of moving windows.
 `VIJVER_EXTRA_CARDS=docker` adds cards to the top stack in memory only (config.toml, which the Tauri app
 shares, isn't written; editing the Sidebar page in Settings meanwhile would save them).
 

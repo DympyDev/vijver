@@ -1,8 +1,13 @@
 //! Pond's minimap/Map.qml for LeopardWM: one row per workspace in use on this
 //! sidebar's screen, each with up to three window icons (the carousel keeps the
 //! last-focused window in view); collapsed, numbered rows. Clicks focus the
-//! workspace or the window. (Drag-and-drop between workspaces isn't ported yet.)
-
+//! workspace or the window.
+//!
+//! Window icons drag to another slot or workspace (Pond's minimap/DragSession.qml, the
+//! Svelte port's MinimapCard): past 6 px the icon lifts and follows the pointer, the
+//! rows make room where it would land and a circle marks the spot; on release Vijver
+//! asks LeopardWM to move it there (`leopard::wm_move_window`), as LeopardWM can't move
+//! windows live while dragging. `VIJVER_DRY_MOVES=1` logs moves instead (testing).
 
 use super::SidebarCx;
 use crate::hub;
@@ -10,15 +15,19 @@ use crate::services::leopard;
 use crate::services::leopard::{WindowView, WorkspaceView, WorkspacesState};
 use crate::ui::*;
 use nsh_core::prelude::*;
+use nsh_core::{TouchEvent, TouchPhase};
 
 const CONTROL: f32 = 40.0;
 const GAP: f32 = 8.0;
+const PITCH: f32 = CONTROL + GAP;
 const ROW_GAP: f32 = 10.0;
+const ROW_PITCH: f32 = CONTROL + ROW_GAP;
 const PAD: f32 = 10.0;
 const COLUMNS: usize = 3;
 const C_CONTROL: f32 = 32.0;
 const C_PITCH: f32 = 40.0;
-
+/// How far the pointer moves before a press becomes a drag.
+const DRAG_START: f32 = 6.0;
 
 #[derive(Clone, PartialEq)]
 struct Row {
@@ -37,12 +46,16 @@ fn rows(state: &WorkspacesState, monitor: Option<&str>) -> Vec<Row> {
         .collect()
 }
 
-/// The three windows the carousel shows: starting so the last-focused one is visible.
-fn visible(ws: &WorkspaceView) -> Vec<WindowView> {
-    let tiled: Vec<_> = ws.windows.iter().filter(|w| !w.floating).cloned().collect();
+/// The workspace's tiled windows in column order (the slots a drag moves between).
+fn tiled(ws: &WorkspaceView) -> Vec<WindowView> {
+    ws.windows.iter().filter(|w| !w.floating).cloned().collect()
+}
+
+/// The carousel's first slot: as far left as keeps the last-focused window in view.
+fn start(ws: &WorkspaceView) -> usize {
+    let tiled = tiled(ws);
     let active = ws.active_window.and_then(|a| tiled.iter().position(|w| w.hwnd == a)).unwrap_or(0);
-    let start = active.saturating_sub(COLUMNS - 1).min(tiled.len().saturating_sub(COLUMNS));
-    tiled.into_iter().skip(start).take(COLUMNS).collect()
+    active.saturating_sub(COLUMNS - 1).min(tiled.len().saturating_sub(COLUMNS))
 }
 
 fn focus_workspace(index: usize) {
@@ -61,95 +74,384 @@ fn focus_window(hwnd: isize) {
     });
 }
 
-fn window_icon(w: WindowView, focused: impl Fn() -> bool + 'static) -> impl IntoElement {
-    let key = w.icon_key.clone();
-    let hwnd = w.hwnd;
+/// A window's round icon tile (no handlers: the slot around it takes the pointer).
+fn icon_tile(key: String, ring: impl Fn() -> bool + 'static, fill: impl Fn() -> Rgba + 'static) -> View {
     view()
         .w(px(CONTROL))
         .h(px(CONTROL))
         .items_center()
         .justify_center()
         .rounded(move || px(CONTROL / 2.0 * theme().control_roundness.max(0.2)))
-        .bg(tok(|t| t.card_control))
+        .bg(fill)
         .border_2()
-        .border_color(move || if focused() { theme().accent } else { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } })
+        .border_color(move || if ring() { theme().accent } else { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } })
         .transition_colors()
-        .hover(|s| s.bg(tok(|t| t.card_control_hover)))
-        .on_press(move || focus_window(hwnd))
         .child({
             let k2 = key.clone();
-            when(move || app_icon(&k2).is_some(), move || image(SharedString::from(app_icon(&key).unwrap_or_default())).w(px(24.0)).h(px(24.0)))
+            // The image ignores the pointer, so a press reports where it is in the tile.
+            when(move || app_icon(&k2).is_some(), move || image(SharedString::from(app_icon(&key).unwrap_or_default())).w(px(24.0)).h(px(24.0)).pointer_events(PointerEvents::None))
         })
 }
 
-fn row_view(row: ReadSignal<Row>, state: ReadSignal<Option<WorkspacesState>>) -> impl IntoElement {
-    let focused_window = move || state.get().and_then(|s| s.focused_window);
+// ---------- drag and drop ----------
+
+/// A press on a window icon that may become a drag.
+#[derive(Clone, Copy, PartialEq)]
+struct Press {
+    hwnd: isize,
+    row: usize,
+    slot: usize,
+    /// Where it went down, on the page and in the card.
+    page: (f32, f32),
+    at: (f32, f32),
+}
+
+#[derive(Clone, PartialEq)]
+struct Drag {
+    hwnd: isize,
+    icon_key: String,
+    from_row: usize,
+    from_slot: usize,
+    /// The pointer, in the card; the lifted icon rides centred under it.
+    x: f32,
+    y: f32,
+    /// (row, slot) it would land in.
+    dest: Option<(usize, usize)>,
+    /// Dropped: snapped into its slot while LeopardWM catches up.
+    settling: bool,
+}
+
+/// Where a slot's icon sits in the card.
+fn slot_origin(row_pos: usize, ws: &WorkspaceView, slot: usize) -> (f32, f32) {
+    (PAD + (slot as f32 - start(ws) as f32) * PITCH, PAD + row_pos as f32 * ROW_PITCH)
+}
+
+/// The (row, slot) under (x, y) in the card, if any (Pond's slot math).
+fn destination(rows: &[Row], hwnd: isize, x: f32, y: f32) -> Option<(usize, usize)> {
+    let r = ((y - PAD + ROW_GAP / 2.0) / ROW_PITCH).floor();
+    if r < 0.0 || r as usize >= rows.len() || x < -10.0 || x > CARD_EXPANDED + 10.0 {
+        return None;
+    }
+    let row = &rows[r as usize];
+    let others = tiled(&row.ws).iter().filter(|w| w.hwnd != hwnd).count();
+    let slot = ((x - PAD + start(&row.ws) as f32 * PITCH + GAP / 2.0) / PITCH).floor().max(0.0) as usize;
+    Some((r as usize, slot.min(others)))
+}
+
+/// Where window `i` of row `r` shows while dragging: the dragged one leaves a hole that
+/// closes up, and the destination row opens a gap at the drop slot.
+fn shown(drag: Option<&Drag>, r: usize, i: usize) -> usize {
+    let Some(d) = drag else { return i };
+    let compact = if r == d.from_row && i > d.from_slot { i - 1 } else { i };
+    compact + usize::from(d.dest.is_some_and(|(dr, ds)| dr == r && compact >= ds))
+}
+
+fn move_window(hwnd: isize, workspace: usize, slot: usize, drag: Signal<Option<Drag>>) {
+    if std::env::var_os("VIJVER_DRY_MOVES").is_some() {
+        log::info!("minimap (dry run): move window {hwnd} to workspace {} slot {slot}", workspace + 1);
+        set_timeout(std::time::Duration::from_millis(300), move || drag.set(None));
+        return;
+    }
+    spawn(async move {
+        let result = background(async move { leopard::wm_move_window(hwnd, workspace, slot).await }).await;
+        match result {
+            Ok(Err(e)) => log::warn!("minimap: {e}"),
+            Err(e) => log::warn!("minimap: {e}"),
+            Ok(Ok(())) => {}
+        }
+        drag.set(None);
+    });
+}
+
+// ---------- expanded ----------
+
+fn slot_view(
+    w: ReadSignal<WindowView>,
+    i: ReadSignal<usize>,
+    row: Memo<Row>,
+    row_pos: Memo<usize>,
+    list: Memo<Vec<Row>>,
+    drag: Signal<Option<Drag>>,
+    press: Signal<Option<Press>>,
+    focused_window: impl Fn() -> Option<isize> + Copy + 'static,
+) -> View {
+    let hwnd = move || w.get().hwnd;
+    let lifted = move || drag.with(|d| d.as_ref().is_some_and(|d| d.hwnd == hwnd()));
+    let left = move || drag.with(|d| (shown(d.as_ref(), row_pos.get(), i.get()) as f32 - start(&row.get().ws) as f32) * PITCH);
+    view()
+        .absolute()
+        .top(px(0.0))
+        .left(move || px(left()))
+        .w(px(CONTROL))
+        .h(px(CONTROL))
+        .opacity(move || if lifted() { 0.0f32 } else { 1.0 })
+        .hover(|s| s.opacity(0.9))
+        .on_touch(move |e: &TouchEvent| {
+            let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };
+            match e.phase {
+                TouchPhase::Start => {
+                    if progress() > 0.0 || drag.get_untracked().is_some() {
+                        return;
+                    }
+                    let (sx, sy) = slot_origin(row_pos.get_untracked(), &row.get_untracked().ws, i.get_untracked());
+                    press.set(Some(Press {
+                        hwnd: w.get_untracked().hwnd,
+                        row: row_pos.get_untracked(),
+                        slot: i.get_untracked(),
+                        page: (p.page.x.0, p.page.y.0),
+                        at: (sx + p.location.x.0, sy + p.location.y.0),
+                    }));
+                }
+                TouchPhase::Move => {
+                    let Some(pr) = press.get_untracked() else { return };
+                    let (x, y) = (pr.at.0 + p.page.x.0 - pr.page.0, pr.at.1 + p.page.y.0 - pr.page.1);
+                    let current = drag.get_untracked();
+                    if current.as_ref().is_some_and(|d| d.settling) {
+                        return;
+                    }
+                    if current.is_none() && (x - pr.at.0).hypot(y - pr.at.1) < DRAG_START {
+                        return;
+                    }
+                    let rows = list.get_untracked();
+                    let dest = destination(&rows, pr.hwnd, x, y);
+                    drag.set(Some(Drag {
+                        hwnd: pr.hwnd,
+                        icon_key: w.get_untracked().icon_key,
+                        from_row: pr.row,
+                        from_slot: pr.slot,
+                        x,
+                        y,
+                        dest,
+                        settling: false,
+                    }));
+                }
+                TouchPhase::End | TouchPhase::Cancel => {
+                    let pr = press.get_untracked();
+                    press.set(None);
+                    let Some(d) = drag.get_untracked() else {
+                        // A click: focus the window.
+                        if let (Some(pr), TouchPhase::End) = (pr, e.phase) {
+                            focus_window(pr.hwnd);
+                        }
+                        return;
+                    };
+                    if d.settling {
+                        return;
+                    }
+                    let rows = list.get_untracked();
+                    match d.dest.filter(|(r, s)| !(*r == d.from_row && *s == d.from_slot) && e.phase == TouchPhase::End) {
+                        None => drag.set(None),
+                        Some((r, s)) => {
+                            let ws = rows[r].ws.clone();
+                            let (sx, sy) = slot_origin(r, &ws, s);
+                            drag.set(Some(Drag { x: sx + CONTROL / 2.0, y: sy + CONTROL / 2.0, settling: true, ..d.clone() }));
+                            move_window(d.hwnd, ws.index, s, drag);
+                        }
+                    }
+                }
+            }
+        })
+        .child(icon_tile(w.get_untracked().icon_key, move || focused_window() == Some(hwnd()), tok(|t| t.card_control)).hover(|s| s.bg(tok(|t| t.card_control_hover))))
+}
+
+fn expanded_row(
+    row: Memo<Row>,
+    row_pos: Memo<usize>,
+    list: Memo<Vec<Row>>,
+    drag: Signal<Option<Drag>>,
+    press: Signal<Option<Press>>,
+    focused_window: impl Fn() -> Option<isize> + Copy + 'static,
+) -> View {
     let index = move || row.get().ws.index;
-    let expanded = view()
-        .flex_row()
-        .gap(px(GAP))
-        .hide_if(move || progress() >= 0.56)
-        .opacity(move || 1.0 - ramp(collapse_width(progress()), 0.0, 0.4))
-        .child(each(
-            move || visible(&row.get().ws),
-            |w: &WindowView| w.hwnd,
-            move |w, _| {
-                let hwnd = w.get_untracked().hwnd;
-                window_icon(w.get_untracked(), move || focused_window() == Some(hwnd))
-            },
-        ))
+    let lit = move || row.get().active || drag.with(|d| d.as_ref().is_some_and(|d| d.dest.is_some_and(|(r, _)| r == row_pos.get())));
+    view()
+        .absolute()
+        .left(px(0.0))
+        .right(px(0.0))
+        .top(move || px(PAD + row_pos.get() as f32 * ROW_PITCH))
+        .h(px(CONTROL))
+        // The active workspace (or where a drag would land): a soft band under the row.
         .child(
-            // An empty workspace: a quiet tile that switches to it.
             view()
-                .w(px(CONTROL))
-                .h(px(CONTROL))
-                .rounded(move || px(CONTROL / 2.0 * theme().control_roundness.max(0.2)))
-                .border_1()
-                .border_color(tok(|t| fade(t.card_text, 0.15)))
-                .hide_if(move || !row.get().ws.windows.is_empty())
+                .absolute()
+                .left(px(5.0))
+                .right(px(5.0))
+                .top(px(-5.0))
+                .h(px(50.0))
+                .rounded(px(10.0))
+                .bg(move || fade(theme().card_text, if lit() { 0.05 } else { 0.0 }))
+                .transition_colors()
                 .on_press(move || focus_workspace(index())),
-        );
-    let collapsed = view()
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(PAD))
+                .top(px(0.0))
+                .w(px(COLUMNS as f32 * PITCH - GAP))
+                .h(px(CONTROL))
+                .overflow_hidden()
+                .pointer_events(PointerEvents::BoxNone)
+                .child(each(
+                    move || tiled(&row.get().ws),
+                    |w: &WindowView| w.hwnd,
+                    move |w, i| slot_view(w, i, row, row_pos, list, drag, press, focused_window),
+                ))
+                .child(
+                    // An empty workspace: a quiet tile that switches to it.
+                    view()
+                        .absolute()
+                        .left(px(0.0))
+                        .w(px(CONTROL))
+                        .h(px(CONTROL))
+                        .rounded(move || px(CONTROL / 2.0 * theme().control_roundness.max(0.2)))
+                        .border_1()
+                        .border_color(tok(|t| fade(t.card_text, 0.15)))
+                        .hide_if(move || !tiled(&row.get().ws).is_empty() || drag.with(|d| d.as_ref().is_some_and(|d| d.dest.is_some_and(|(r, _)| r == row_pos.get()))))
+                        .on_press(move || focus_workspace(index())),
+                ),
+        )
+}
+
+// ---------- collapsed ----------
+
+fn collapsed_row(row: ReadSignal<Row>) -> impl IntoElement {
+    let index = move || row.get().ws.index;
+    view()
         .w(px(C_CONTROL))
         .h(px(C_CONTROL))
         .items_center()
         .justify_center()
         .rounded(move || px(C_CONTROL / 2.0 * theme().control_roundness.max(0.2)))
         .bg(move || if row.get().active { theme().card_control_selected } else { theme().card_control })
-        .hide_if(move || progress() < 0.56)
         .on_press(move || focus_workspace(index()))
-        .child(label(move || SharedString::from(row.get().ws.index.to_string())).text_size(px(13.0)).tabular_nums());
-
-    view()
-        .flex_row()
-        .items_center()
-        .rounded(px(10.0))
-        .child(expanded)
-        .child(collapsed)
-        .on_press(move || focus_workspace(index()))
+        .child(label(move || SharedString::from(row.get().ws.index.to_string())).text_size(px(13.0)).tabular_nums())
 }
 
 pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
     let state = hub::subscribe::<WorkspacesState>("workspaces");
     let available = move || state.get().is_some_and(|s| s.available);
-    let list = move || state.get().map(|s| rows(&s, cx.monitor.get().as_deref())).unwrap_or_default();
+    let list = computed(move || state.get().map(|s| rows(&s, cx.monitor.get().as_deref())).unwrap_or_default());
+    let focused_window = move || state.get().and_then(|s| s.focused_window);
     let hp = move || collapse_height(progress());
+    let collapsed = move || progress() >= 0.56;
     let height = move || {
-        let n = list().len().max(1) as f32;
+        let n = list.get().len().max(1) as f32;
         let expanded = PAD * 2.0 + n * CONTROL + (n - 1.0) * ROW_GAP;
-        let collapsed = 8.0 + n * C_PITCH;
-        lerp(expanded, collapsed, hp())
+        let folded = 8.0 + n * C_PITCH;
+        lerp(expanded, folded, hp())
+    };
+    let drag = signal(None::<Drag>);
+    let press = signal(None::<Press>);
+    // A drag ends if the sidebar starts collapsing.
+    effect(move || {
+        if progress() > 0.0 && drag.with_untracked(|d| d.as_ref().is_some_and(|d| !d.settling)) {
+            drag.set(None);
+            press.set(None);
+        }
+    });
+    let drop_at = move || {
+        drag.with(|d| {
+            let d = d.as_ref().filter(|d| !d.settling)?;
+            let (r, s) = d.dest?;
+            let rows = list.get();
+            Some(slot_origin(r, &rows.get(r)?.ws, s))
+        })
     };
 
     card()
         .h(move || px(if available() { height() } else { 58.0 }))
-        .p(move || px(lerp(PAD, 8.0, collapse_width(progress()))))
-        .gap(move || px(lerp(ROW_GAP, C_PITCH - C_CONTROL, hp())))
-        .child(each(list, |r: &Row| r.ws.index, move |r, _| row_view(r, state)))
+        // Expanded: absolute rows, so a drag can move icons between them.
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .hide_if(move || collapsed() || !available())
+                .opacity(move || 1.0 - ramp(collapse_width(progress()), 0.0, 0.4))
+                .child(each(
+                    move || list.get().into_iter().enumerate().map(|(i, r)| (i, r)).collect::<Vec<_>>(),
+                    |(_, r): &(usize, Row)| r.ws.index,
+                    move |item, _| {
+                        let row = computed(move || item.get().1);
+                        let pos = computed(move || item.get().0);
+                        expanded_row(row, pos, list, drag, press, focused_window)
+                    },
+                ))
+                // Pond: a tinted circle (glass) or a dashed one (solid) where it'll land.
+                .child(
+                    view()
+                        .absolute()
+                        .left(move || px(drop_at().map(|p| p.0).unwrap_or(0.0)))
+                        .top(move || px(drop_at().map(|p| p.1).unwrap_or(0.0)))
+                        .w(px(CONTROL))
+                        .h(px(CONTROL))
+                        .rounded(move || px(CONTROL / 2.0 * theme().control_roundness.max(0.2)))
+                        .bg(move || if theme().glass { fade(theme().card_text, 0.2) } else { Rgba { a: 0.0, ..theme().card_text } })
+                        .border_1()
+                        .border_dashed()
+                        .border_color(tok(|t| fade(t.card_text, 0.2)))
+                        .pointer_events(PointerEvents::None)
+                        .hide_if(move || drop_at().is_none()),
+                )
+                // The lifted icon, under the pointer.
+                .child(when(
+                    move || drag.with(|d| d.is_some()),
+                    move || {
+                        let d = move || drag.get();
+                        let key = d().map(|d| d.icon_key).unwrap_or_default();
+                        view()
+                            .absolute()
+                            .left(move || px(d().map(|d| d.x).unwrap_or(0.0) - CONTROL / 2.0))
+                            .top(move || px(d().map(|d| d.y).unwrap_or(0.0) - CONTROL / 2.0))
+                            .pointer_events(PointerEvents::None)
+                            .child(
+                                icon_tile(key, || false, move || mix(theme().card_text, if theme().light { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } } else { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } }, 0.67))
+                                    .shadow_lg(),
+                            )
+                    },
+                )),
+        )
+        // Collapsed: numbered rows.
+        .child(
+            view()
+                .p(px(8.0))
+                .gap(px(C_PITCH - C_CONTROL))
+                .hide_if(move || !collapsed() || !available())
+                .child(each(move || list.get(), |r: &Row| r.ws.index, |r, _| collapsed_row(r))),
+        )
         .child(
             label("LeopardWM isn't running")
+                .p(px(PAD))
                 .text_size(px(12.0))
                 .text_color(tok(|t| fade(t.card_text, 0.55)))
                 .hide_if(move || available() || progress() >= 0.56),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn win(hwnd: isize) -> WindowView {
+        WindowView { hwnd, title: String::new(), app: String::new(), icon_key: String::new(), floating: false }
+    }
+
+    #[test]
+    fn opens_a_gap_where_it_lands() {
+        let d = Drag { hwnd: 1, icon_key: String::new(), from_row: 0, from_slot: 0, x: 0.0, y: 0.0, dest: Some((1, 1)), settling: false };
+        // Row 0 closes the hole left by slot 0.
+        assert_eq!(shown(Some(&d), 0, 1), 0);
+        // Row 1 shifts slots from 1 on to make room.
+        assert_eq!((shown(Some(&d), 1, 0), shown(Some(&d), 1, 1)), (0, 2));
+    }
+
+    #[test]
+    fn finds_the_slot_under_the_pointer() {
+        let ws = |index, n: isize| WorkspaceView { index, name: None, windows: (0..n).map(|h| win(index as isize * 10 + h)).collect(), active_window: None };
+        let rows = vec![Row { ws: ws(0, 2), active: true }, Row { ws: ws(1, 1), active: false }];
+        // Over row 2's second slot (past its one window: clamped to the end).
+        assert_eq!(destination(&rows, 0, PAD + PITCH * 2.0, PAD + ROW_PITCH + 20.0), Some((1, 1)));
+        assert_eq!(destination(&rows, 0, PAD + 5.0, PAD + 5.0), Some((0, 0)));
+        assert_eq!(destination(&rows, 0, PAD, PAD + 5.0 * ROW_PITCH), None);
+    }
 }

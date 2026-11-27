@@ -242,7 +242,6 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 
 ## Not done
 
-- Minimap drag-and-drop.
 - Widget settings UI, widget installs/updates, backends (API 3) for TSX widgets, a collapsed form for widgets.
 - Click-through was configured (`box-none`) but not tested with the real pointer.
 - **A second screen at 150 % above the primary one draws an empty sidebar**: NSH reports that window at scale 1
@@ -328,7 +327,14 @@ system at the bottom).
   place (London, so no configured place was sent anywhere): no place, hours, days, collapsed
 - [ ] Screenshot preview; brightness
 - [ ] Glass cards over the blurred wallpaper (`card-backdrop: wallpaper`)
-- [ ] Minimap drag-and-drop between workspaces
+- [x] Minimap drag-and-drop between workspaces (`cards/workspaces.rs`, now 457 lines with tests; the expanded
+  rows are absolute slots, as in the Svelte card): past 6 px the icon lifts and rides under the pointer, its
+  row closes the hole, the row under it opens a gap and lights up, a circle marks the spot; on release
+  `leopard::wm_move_window` (ported before, unused until now) moves it, as LeopardWM can't move windows live.
+  A click is still a click (focuses the window). Checked with `VIJVER_DRY_MOVES=1` (logs the move instead):
+  a window into another row between two others, and one onto an empty workspace, each logged with the right
+  workspace and slot. Not checked: a real move (it rearranges your windows)
+- [ ] Carousel scrolling: the minimap shows three icons per row and doesn't animate the carousel
 - [ ] Widget installs from a .zip, update checks, permissions consent, backends (API 3)
 - [ ] Keyboard input in the sidebar (text fields in cards): `shell::sidebar_keyboard` ports the Tauri app's
   (the sidebar may take the focus while a field is open, then hands it back) and the stopwatch label uses it;
