@@ -96,6 +96,7 @@ fn main() -> impl std::process::Termination {
         services::weather::init(&app);
         services::screenshots::init(&app);
         services::wallpaper::init(&app);
+        widgets::publish_consents();
         services::brightness::init(&app);
         services::keyboard::init(&app);
     }

@@ -15,6 +15,7 @@ use crate::config::Config;
 use crate::hub::{self, AppHandle};
 use crate::services::apps::{self, App};
 use crate::ui::*;
+use serde_json::Value;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Place {
@@ -267,6 +268,81 @@ fn field_for(widget: String, setting: Setting, config: ReadSignal<Option<Config>
 
 // ---------- the page ----------
 
+// ---------- permission consent ----------
+
+/// A third-party widget's consent, live (`widget-consents`, shared with the Tauri app).
+fn consent_state(name: String, manifest: Value) -> impl Fn() -> crate::widgets::Consent + Copy + 'static {
+    let consents = hub::subscribe::<crate::widgets::Consents>("widget-consents");
+    let state = computed(move || crate::widgets::consent_of(&name, &manifest, &consents.get().unwrap_or_default()));
+    move || state.get()
+}
+
+/// "Needs permission" by the widget's name while it waits for your OK.
+fn pending_tag(name: String, third_party: bool) -> View {
+    let manifest = if third_party { crate::widgets::manifest_of(&name) } else { None };
+    let Some(manifest) = manifest else { return view() };
+    let state = consent_state(name, manifest);
+    view()
+        .px(px(6.0))
+        .h(px(18.0))
+        .justify_center()
+        .rounded(px(9.0))
+        .bg(tok(|t| fade(t.status_warning, 0.2)))
+        .hide_if(move || state() != crate::widgets::Consent::Pending)
+        .child(ui("Needs permission", 11.0).font_weight(FontWeight::MEDIUM).text_color(tok(|t| t.status_warning)))
+}
+
+/// What the widget asks for that needs your OK, and Allow / Withdraw (the Tauri app's
+/// wording). Consent covers exactly this list: if the widget asks for more later, it
+/// waits for your OK again.
+fn consent_block(name: String, manifest: Value) -> View {
+    use crate::widgets::{Asks, Consent};
+    let asks = Asks::of(&manifest);
+    if asks.is_empty() {
+        return view();
+    }
+    let id = crate::widgets::widget_id(&name, &manifest);
+    let state = consent_state(name, manifest);
+    let granted = move || state() == Consent::Granted;
+    let mut lines = view().flex_1().gap(px(3.0)).child(
+        ui(move || SharedString::from(if granted() { "Allowed" } else { "This widget asks to" }), 13.0).font_weight(FontWeight::MEDIUM),
+    );
+    let note = |text: String| ui(text, 12.0).line_height(px(17.0)).opacity(0.7);
+    if !asks.fetch.is_empty() {
+        lines = lines.child(note(format!("connect to {}", asks.fetch.join(", "))));
+    }
+    if !asks.exec.is_empty() {
+        lines = lines.child(note(format!("run {}, with any arguments, as you", asks.exec.join(", "))));
+    }
+    if let Some(cmd) = &asks.backend {
+        lines = lines.child(note(format!("keep running {cmd} in the background while it's shown, as you")));
+    }
+    if !asks.exec.is_empty() || asks.backend.is_some() {
+        lines = lines.child(ui("Programs and backends don't run in the native app yet.", 12.0).opacity(0.5));
+    }
+    let signature = asks.signature();
+    let set = move |allow: bool| {
+        let (id, signature) = (id.clone(), signature.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = crate::widgets::set_consent(&id, allow.then_some(signature)) {
+                log::warn!("widget consent: {e}");
+            }
+        });
+    };
+    let set = std::rc::Rc::new(set);
+    let (allow, withdraw) = (set.clone(), set);
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .p(px(12.0))
+        .rounded(px(12.0))
+        .bg(move || if granted() { fade(theme().panel_text, 0.06) } else { fade(theme().status_warning, 0.12) })
+        .child(lines)
+        .child(pill("Allow", true, move || allow(true)).hide_if(granted))
+        .child(pill("Withdraw", false, move || withdraw(false)).hide_if(move || !granted()))
+}
+
 pub fn sidebar_page() -> View {
     let config = hub::subscribe::<Config>("config");
     let c = move || config.get().unwrap_or_default();
@@ -371,7 +447,8 @@ pub fn sidebar_page() -> View {
                     .child(ui("Third-party", 11.0).opacity(0.45).hide_if({
                         let third = info.third_party;
                         move || !third
-                    })),
+                    }))
+                    .child(pending_tag(name.clone(), info.third_party)),
             )
             .child(arrow("↑", -1))
             .child(arrow("↓", 1))
@@ -401,6 +478,11 @@ pub fn sidebar_page() -> View {
                     .child(view().flex_1().gap(px(2.0)).child(ui("When collapsed", 14.0)).child(ui("Hide folds it away while the sidebar is collapsed.", 12.0).opacity(0.5)))
                     .child(choice(vec![("show".into(), "Show".into()), ("hide".into(), "Hide".into())], move || if folds() { "hide".into() } else { "show".into() }, set_fold)),
             );
+        if info.third_party {
+            if let Some(manifest) = crate::widgets::manifest_of(&name) {
+                body = body.child(consent_block(name.clone(), manifest));
+            }
+        }
         for setting in info.settings.clone() {
             body = body.child(field_for(name.clone(), setting, config));
         }

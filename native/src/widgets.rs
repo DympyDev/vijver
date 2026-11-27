@@ -78,20 +78,143 @@ fn native_entry(dir: &std::path::Path, manifest: &Value) -> Option<String> {
 /// declares them; otherwise its Tauri-style `permissions`, as far as they need no
 /// consent (`open`). `fetch`, `exec` and a backend need the consent step, which the
 /// native app doesn't have yet, so they aren't granted.
-fn declared_capabilities(name: &str, manifest: &Value) -> Value {
-    if let Some(caps) = manifest.pointer("/native/capabilities").or_else(|| manifest.get("capabilities")) {
-        return caps.clone();
-    }
-    let mut caps = serde_json::Map::new();
+fn declared_capabilities(name: &str, manifest: &Value, granted: bool) -> Value {
+    let mut caps = match manifest.pointer("/native/capabilities").or_else(|| manifest.get("capabilities")) {
+        Some(Value::Object(c)) => c.clone(),
+        _ => serde_json::Map::new(),
+    };
+    // The network only with your OK (below), whatever the manifest declares.
+    caps.remove("network");
     let permissions = manifest.get("permissions");
-    if permissions.and_then(|p| p.get("open")).and_then(Value::as_bool) == Some(true) {
+    if permissions.and_then(|p| p.get("open")).and_then(Value::as_bool) == Some(true) && !caps.contains_key("openUrl") {
         caps.insert("openUrl".into(), json!({ "schemes": ["https", "http"] }));
     }
-    let asks = |key: &str| permissions.and_then(|p| p.get(key)).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
-    if asks("fetch") || asks("exec") || manifest.get("backend").is_some() {
-        log::warn!("widget {name}: fetch, exec and backends need consent, which the native app doesn't ask for yet: not granted");
+    let asks = Asks::of(manifest);
+    if granted && !asks.fetch.is_empty() {
+        caps.insert("network".into(), json!({ "hosts": asks.fetch }));
+    }
+    if granted && (!asks.exec.is_empty() || asks.backend.is_some()) {
+        log::warn!("widget {name}: exec and backends aren't in the native app yet (allowed, but not available)");
     }
     Value::Object(caps)
+}
+
+// ---------- consent (any thread) ----------
+
+/// What a widget asks for that needs your OK: the Tauri app's `permissions.fetch`,
+/// `permissions.exec` and `backend`, with a native widget's own `capabilities.network`
+/// hosts counted as fetch.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Asks {
+    pub fetch: Vec<String>,
+    pub exec: Vec<String>,
+    /// The backend's command line ("powershell -File backend.ps1").
+    pub backend: Option<String>,
+}
+
+impl Asks {
+    pub fn of(manifest: &Value) -> Asks {
+        let strings = |v: Option<&Value>| -> Vec<String> {
+            v.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+        };
+        let mut fetch = strings(manifest.pointer("/permissions/fetch"));
+        let native = manifest.pointer("/native/capabilities/network/hosts").or_else(|| manifest.pointer("/capabilities/network/hosts"));
+        for h in strings(native) {
+            if !fetch.contains(&h) {
+                fetch.push(h);
+            }
+        }
+        let backend = manifest.get("backend").and_then(|b| {
+            let program = b.get("program")?.as_str()?;
+            Some(std::iter::once(program.to_string()).chain(strings(b.get("args"))).collect::<Vec<_>>().join(" "))
+        });
+        Asks { fetch, exec: strings(manifest.pointer("/permissions/exec")), backend }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.fetch.is_empty() && self.exec.is_empty() && self.backend.is_none()
+    }
+
+    /// What consent covers, written as the Tauri app writes it (`Permissions::signature`),
+    /// so a widget you allowed there is allowed here; a different list needs it again.
+    pub fn signature(&self) -> String {
+        let (mut fetch, mut exec) = (self.fetch.clone(), self.exec.clone());
+        fetch.sort();
+        exec.sort();
+        format!("fetch:{}|exec:{}|backend:{}", fetch.join(","), exec.join(","), self.backend.clone().unwrap_or_default())
+    }
+}
+
+/// A widget's id, as consent and the Tauri app know it: the manifest's, else its folder.
+pub fn widget_id(name: &str, manifest: &Value) -> String {
+    manifest.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(name).to_string()
+}
+
+/// The consent you gave: widget id → the signature you allowed (`widget-consent.json`,
+/// shared with the Tauri app), published as `widget-consents`.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Consents(pub std::collections::BTreeMap<String, String>);
+
+fn consent_path() -> PathBuf {
+    crate::paths::config_dir().join("widget-consent.json")
+}
+
+/// Read `widget-consent.json` again and publish it (at start, and when it changes).
+pub fn publish_consents() {
+    let all = std::fs::read_to_string(consent_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    crate::hub::publish(&crate::hub::AppHandle, "widget-consents", &Consents(all));
+}
+
+/// Allow a widget's current permissions (`Some(signature)`) or withdraw them.
+pub fn set_consent(id: &str, allow: Option<String>) -> Result<(), String> {
+    let mut all: std::collections::BTreeMap<String, String> =
+        std::fs::read_to_string(consent_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    match allow {
+        Some(signature) => all.insert(id.to_string(), signature),
+        None => all.remove(id),
+    };
+    std::fs::write(consent_path(), serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    log::info!("widgets: {} {id}", if all.contains_key(id) { "allowed" } else { "withdrew consent for" });
+    crate::hub::publish(&crate::hub::AppHandle, "widget-consents", &Consents(all));
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Consent {
+    /// It asks for nothing that needs it.
+    None,
+    /// Waiting for your OK (or it asks for more than you allowed).
+    Pending,
+    /// Allowed, for exactly what it asks for now.
+    Granted,
+}
+
+pub fn consent_of(name: &str, manifest: &Value, consents: &Consents) -> Consent {
+    let asks = Asks::of(manifest);
+    if asks.is_empty() {
+        Consent::None
+    } else if consents.0.get(&widget_id(name, manifest)) == Some(&asks.signature()) {
+        Consent::Granted
+    } else {
+        Consent::Pending
+    }
+}
+
+/// A widget's folder and manifest (the one [`find`] runs), without compiling it.
+pub fn manifest_of(name: &str) -> Option<Value> {
+    find_dir(name).map(|(_, m)| m)
+}
+
+fn find_dir(name: &str) -> Option<(PathBuf, Value)> {
+    let mut html_only = None;
+    for dir in search_dirs().into_iter().map(|d| d.join(name)) {
+        let Some(manifest) = std::fs::read_to_string(dir.join("widget.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { continue };
+        if native_entry(&dir, &manifest).is_some() {
+            return Some((dir, manifest));
+        }
+        html_only.get_or_insert((dir, manifest));
+    }
+    html_only
 }
 
 pub fn find(name: &str) -> Option<Widget> {
@@ -229,6 +352,7 @@ fn start(s: Start) -> Result<(), String> {
         };
         set_badge(&key, text);
     });
+    log::info!("widget {}: starting with capabilities {}", s.name, s.capabilities.as_deref().unwrap_or("{}"));
     let bundle = Bundle::source(s.code).with_capabilities_json(s.capabilities.as_deref())?;
     view.load(bundle.into());
     VIEWS.with(|v| v.borrow_mut().insert(s.key, view));
@@ -332,7 +456,8 @@ pub fn follow_theme() {
 
 /// The card of widget `name`: Vijver draws the card and its outline; the widget's
 /// own view fills it.
-pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
+pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
+    let sidebar = cx.hwnd;
     let Some(widget) = find(&name) else {
         return crate::cards::placeholder_card(name);
     };
@@ -348,13 +473,23 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
         }
     };
     let height = widget.manifest.get("height").and_then(Value::as_f64).unwrap_or(84.0) as f32;
-    // What the manifest declares, plus the host calls every widget may make.
+    // Your consent to what it asks for (`widget-consent.json`, shared with the Tauri app).
+    let consents = crate::hub::subscribe::<Consents>("widget-consents");
+    let consent = {
+        let (name, manifest) = (name.clone(), widget.manifest.clone());
+        computed(move || consent_of(&name, &manifest, &consents.get().unwrap_or_default()))
+    };
+    // What the manifest declares (the network only with your consent), plus the host
+    // calls every widget may make; worked out when the view starts.
     let capabilities = {
-        let mut caps = declared_capabilities(&name, &widget.manifest);
-        if let Value::Object(map) = &mut caps {
-            map.insert("host".into(), json!(["badge"]));
+        let (name, manifest) = (name.clone(), widget.manifest.clone());
+        move || {
+            let mut caps = declared_capabilities(&name, &manifest, untracked(|| consent.get()) == Consent::Granted);
+            if let Value::Object(map) = &mut caps {
+                map.insert("host".into(), json!(["badge"]));
+            }
+            Some(caps.to_string())
         }
-        Some(caps.to_string())
     };
     let defaults: serde_json::Map<String, Value> = widget
         .manifest
@@ -390,7 +525,7 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
             let Some(parent) = sidebar.get_untracked() else { return };
             let scale = win.state().map(|s| s.scale_factor).unwrap_or(1.0);
             let (started, last, key, name, code, capabilities) =
-                (started.clone(), last.clone(), key.clone(), name.clone(), code.clone(), capabilities.clone());
+                (started.clone(), last.clone(), key.clone(), name.clone(), code.clone(), capabilities());
             let settings = Value::Object(defaults.clone());
             let theme_tokens = theme_json(&theme());
             let radius = (theme().card_radius * scale).round() as i32;
@@ -434,6 +569,24 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
             sync();
         });
     }
+    // Allowing or withdrawing its permissions restarts the view with what it may do now.
+    {
+        let (sync, started, key) = (sync.clone(), started.clone(), key.clone());
+        let first = std::cell::Cell::new(true);
+        effect(move || {
+            let _ = consent.get();
+            if first.replace(false) {
+                return;
+            }
+            let Some(k) = key.borrow().clone() else { return };
+            started.set(false);
+            let sync = sync.clone();
+            spawn(async move {
+                let _ = run_on_main_thread(move || stop(k)).await;
+                sync();
+            });
+        });
+    }
     let on_layout = sync.clone();
     cleanup({
         let key = key.clone();
@@ -450,8 +603,11 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
     let (b1, b2, b3) = (badge.clone(), badge.clone(), badge.clone());
     let collapsed_height = move || if custom || b1().is_none() { 48.0 } else { 64.0 };
     let initial: String = title.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+    // Waiting for your OK: a bar under the widget that opens Settings to review it.
+    let pending = move || consent.get() == Consent::Pending;
+    let banner = move || if pending() { 28.0 } else { 0.0 };
     card()
-        .h(move || px(lerp(height, collapsed_height(), collapse_height(progress()))))
+        .h(move || px(lerp(height + banner(), collapsed_height(), collapse_height(progress()))))
         .child(
             view()
                 .element_ref(&slot)
@@ -459,8 +615,31 @@ pub fn widget_card(name: String, sidebar: Signal<Option<isize>>) -> AnyElement {
                 .left(px(1.0))
                 .top(px(1.0))
                 .right(px(1.0))
-                .bottom(px(1.0))
+                .bottom(move || px(1.0 + banner()))
                 .on_layout(move |_: &Bounds<Points>| on_layout()),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(4.0))
+                .right(px(4.0))
+                .bottom(px(4.0))
+                .h(px(24.0))
+                .rounded(px(8.0))
+                .items_center()
+                .justify_center()
+                .bg(tok(|t| t.status_warning))
+                .hover(|s| s.opacity(0.9))
+                .hide_if(move || !pending() || progress() >= 0.25)
+                .on_press(move || crate::settings::open(cx, "sidebar"))
+                .child(
+                    label("Needs permission · Review")
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .number_of_lines(1)
+                        // derive.ts `on-status`: dark text on a bright warning colour.
+                        .text_color(tok(|t| if crate::theme::luminance(t.status_warning) > 0.3 { Rgba { r: 0.17, g: 0.14, b: 0.06, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } })),
+                ),
         )
         .child(
             // Collapsed: the icon (or the name's first letter) and the badge.
@@ -508,4 +687,33 @@ pub fn installed() -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn consent_signature_matches_the_tauri_app() {
+        let m = json!({
+            "id": "gh",
+            "permissions": { "open": true, "fetch": ["b.example.com", "api.github.com"], "exec": ["docker"] },
+            "backend": { "program": "powershell", "args": ["-File", "backend.ps1"] }
+        });
+        let asks = Asks::of(&m);
+        // Sorted lists and the backend's command line, as plugins.rs writes it.
+        assert_eq!(asks.signature(), "fetch:api.github.com,b.example.com|exec:docker|backend:powershell -File backend.ps1");
+        assert!(Asks::of(&json!({ "permissions": { "open": true } })).is_empty());
+    }
+
+    #[test]
+    fn network_only_with_consent() {
+        let m = json!({ "permissions": { "open": true, "fetch": ["api.github.com"] }, "capabilities": { "network": { "hosts": ["evil.example"] } } });
+        let without = declared_capabilities("w", &m, false);
+        assert!(without.get("network").is_none());
+        assert!(without.get("openUrl").is_some());
+        let with = declared_capabilities("w", &m, true);
+        // Both the Tauri-style fetch hosts and the native ones, once you allowed them.
+        assert_eq!(with["network"]["hosts"], json!(["api.github.com", "evil.example"]));
+    }
 }

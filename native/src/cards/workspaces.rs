@@ -330,7 +330,7 @@ fn expanded_row(
                         .pointer_events(PointerEvents::BoxNone)
                         .translate_x(move || px(-(row.get().start as f32) * PITCH * (1.0 - collapse_width(progress()))))
                         .transition_transform()
-                        .duration(move || if progress() == 0.0 { 220.0 } else { 0.0 })
+                        .duration(move || if progress() == 0.0 { 220.0f32 } else { 0.0 })
                         .ease_bezier(0.2, 0.0, 0.0, 1.0)
                         .child(each(
                             move || {

@@ -166,6 +166,11 @@ pub fn init(app: &AppHandle) {
         }
         while let Ok(event) = rx.recv() {
             let Ok(event) = event else { continue };
+            // Widget consent, which the Tauri app may change too.
+            if event.paths.iter().any(|p| p.file_name().is_some_and(|n| n == "widget-consent.json")) {
+                crate::widgets::publish_consents();
+                continue;
+            }
             if !event.paths.iter().any(|p| p.file_name().is_some_and(|n| n == "config.toml")) {
                 continue;
             }

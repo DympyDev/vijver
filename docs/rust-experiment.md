@@ -242,7 +242,7 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 
 ## Not done
 
-- Widget installs/updates, permission consent and backends (API 3) for TSX widgets (the widget platform below).
+- Widget installs/updates and backends (API 3) for TSX widgets (the widget platform below).
 - Click-through was configured (`box-none`) but not tested with the real pointer.
 - `ipc notifications clear` is in (the IPC now takes everything the Tauri app's does) but wasn't run: it
   clears every Windows notification.
@@ -294,7 +294,7 @@ system at the bottom).
   them), then `widgets-native` and the repo's examples. A folder runs natively when it has a TSX entry:
   `native.entry`, a TSX `entry`, or an `index.tsx` beside the HTML one, so one folder can serve both apps.
   Its capabilities are `native.capabilities` / `capabilities`, or else its Tauri `permissions` as far as they
-  need no consent (`open` → `openUrl`); `fetch`, `exec` and backends wait for the consent step. A widget with
+  need no consent (`open` → `openUrl`); `fetch` (the network) after your consent (platform part 2). A widget with
   only HTML gets a "Needs a native version" card (unless a native form of it exists further on, as the
   Counter example does). Checked on a scratch config: an HTML-only copy of the Counter shows the card, the
   same folder with the example's `index.tsx` added runs natively. The installed Counter got the example's
@@ -392,8 +392,16 @@ against 541 for `MinimapCard.svelte`).
     64 tall with a badge, 48 without), and its own view hides once the card starts narrowing; widgets with
     `"collapsed": "custom"` keep their view. Checked on a scratch config with the Counter: two clicks on "+",
     then collapsed shows the icon and "2"; one without an icon shows "C"; expanding brings the views back
-  - [ ] 2. Permission consent: allow a widget's `fetch`, `exec` and backend in Settings (the Tauri app's
-    `widget-consent.json` and exact-permissions signature); grant `network.hosts` only after it
+  - [x] 2. Permission consent: what a widget asks for that needs your OK (`permissions.fetch`, `exec`, a
+    `backend`, and a native widget's own `capabilities.network`) shows in Settings → Sidebar under the widget,
+    in the Tauri app's words, with Allow or Withdraw, and a "Needs permission" tag on its row; the card gets
+    a "Needs permission · Review" bar that opens that page. Consent is the Tauri app's `widget-consent.json`
+    and signature (exactly this list; asking for more waits again), watched, so allowing in either app
+    counts in both. `network.hosts` is granted only once allowed (native `capabilities.network` included,
+    which was granted without asking before), and the widget's view restarts with the new grants. Checked on
+    a scratch config with a widget asking for api.github.com: the bar, Settings opening on the page, Allow
+    (file in the Tauri format, the widget restarted with the host), Withdraw (back without), and a write to
+    the file from outside (picked up live); the signature and the gating have tests
   - [ ] 3. `exec` and backends (API 3) as host calls for TSX widgets
   - [ ] 4. Installs from a .zip, removing to the Recycle Bin, update checks, in Settings
   - [ ] 5. Text fields inside widgets taking the keyboard (the engine reporting focus)

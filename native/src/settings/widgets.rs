@@ -211,8 +211,9 @@ fn sanitize(raw: &[Value]) -> Vec<Setting> {
 
 /// A third-party (native, TSX) widget by folder name, from its manifest.
 fn third_party(name: &str) -> Option<Info> {
-    let w = crate::widgets::find(name)?;
-    let m = &w.manifest;
+    // The manifest only: no need to compile the widget for its settings.
+    let manifest = crate::widgets::manifest_of(name)?;
+    let m = &manifest;
     Some(Info {
         name: name.into(),
         title: m.get("name").and_then(Value::as_str).unwrap_or(name).into(),

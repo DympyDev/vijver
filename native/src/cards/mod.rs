@@ -43,7 +43,7 @@ pub fn card_for(name: &str, cx: SidebarCx) -> AnyElement {
         "stopwatch" => stopwatch::stopwatch_card(cx).into_element(),
         "weather" => weather::weather_card(cx).into_element(),
         "notifications" => notifications::notifications_card(cx).into_element(),
-        other => crate::widgets::widget_card(other.to_string(), cx.hwnd),
+        other => crate::widgets::widget_card(other.to_string(), cx),
     }
 }
 
