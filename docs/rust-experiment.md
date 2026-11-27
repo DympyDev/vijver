@@ -24,7 +24,7 @@ core. It was chosen over Slint, GPUI and iced because it covers both halves of t
 |---|---|
 | Sidebar | One transparent, click-through, topmost AppBar per display (both screens), DPI-correct, card stacks from `config.toml` (`cards`, `bottom`, `hide_collapsed`), collapse with Pond's two-stage motion |
 | Theme | Same theme files and `config.toml` `theme`; semantic tokens become one typed `Theme` signal; live switching; bundled fonts (Onest, Advent Pro, Instrument Serif) |
-| Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, Notifications (count, senders, inline preview), bottom controls (mute, collapse); the rest show "not ported" |
+| Cards | Clock (with battery bar), Workspaces minimap (live LeopardWM, app icons, focus), Media, System monitor, Notifications (count, senders, inline preview), Shortcuts (pinned apps), bottom controls (mute, collapse); the rest show "not ported" |
 | Popups | One popup beside the sidebar that asked (an NSH `popup` window: takes the focus, closes on Escape or blur, gives the focus back, sizes to its content); the calendar (6-week grid, PageUp / PageDown / Home, names in the Windows display language), opened from the clock; the battery panel (level, charge state, rate and time estimate, charge bar, Eco / Balanced / Performance), opened from the clock's battery strip; the sound panel (Output / Input tabs, Pond's volume slider, the device list), opened from Sound in the bottom controls and anchored to the bottom; the Wi-Fi panel (on/off toggle, networks, join with a password, connecting status, details with Disconnect / Forget), opened from Wi-Fi in the bottom controls, whose icon shows the connection state; the Bluetooth panel (paired devices, nearby and pairing, details, PIN confirmation), opened through IPC as Settings isn't ported; the notification center (the Action Center's notifications, header with Clear all, cards), from the notifications card, centred on it |
 | IPC | `vijver-rs ipc sidebar\|panel\|volume\|media\|app …` (the Tauri app's syntax) through NSH's single instance |
 | Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios, bluetooth, notifications, apps: **copied from `src-tauri` with only their imports changed** (Bluetooth's async commands became plain functions) |
@@ -259,7 +259,8 @@ system at the bottom).
 **Daily use**
 - [x] Launcher (Alt+Space: apps with fuzzy search and recents, calculator, session actions, themes, web search);
   checked on the primary screen (see the DPI issue below for the second)
-- [ ] Shortcuts card (pinned apps)
+- [x] Shortcuts card (pinned apps; `cards/shortcuts.rs`, 171 lines against 157): checked with the pinned apps in one
+  row of four; launching and the collapsed column (folded away by `hide_collapsed` here) not checked
 - [ ] Installs card and app updates (winget, the elevated update worker, the updates badge)
 - [ ] Claude Code card (sessions and their state) and its hooks (`vijver.exe hook`)
 - [ ] Toasts beside the collapsed sidebar, and the volume / brightness / keyboard-layout indicators (OSDs)

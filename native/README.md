@@ -58,7 +58,7 @@ src/launcher/      the launcher (Alt+Space): window, items, search and calculato
 src/ipc.rs         `vijver-rs ipc …` from a second launch (NSH single instance)
 src/shell.rs       what the Tauri shell gave the services (open popup, focused sidebar), for any thread
 package/, app.manifest, build.rs   the sparse package and the embedded manifest that give identity
-src/cards/         clock, workspaces (LeopardWM), media, system monitor, notifications, placeholder
+src/cards/         clock, workspaces (LeopardWM), media, system monitor, notifications, shortcuts, placeholder
 src/services/      copied from src-tauri/src/services with only their Tauri imports swapped
 src/widgets.rs     third-party widgets: compile TSX in-process, run each in a sandboxed AppView
 src/widget_ui.rs   `vijver/ui`: Rust components widgets import from TSX
