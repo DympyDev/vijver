@@ -133,8 +133,43 @@ fn load_tokens(id: &str) -> (bool, Tokens, String) {
     (glass.unwrap_or(true), tokens, label)
 }
 
+/// The value that makes a colour token follow Windows' accent colour.
+pub const WINDOWS: &str = "windows";
+/// The value that lets `on-accent` pick black or white, whichever reads better.
+pub const AUTO: &str = "auto";
+
+/// The panel's colour as the shell takes it: a gradient's first stop, else the fill.
+fn panel_color(t: &Tokens) -> Option<Rgba> {
+    let s = |k: &str| t.get(k).and_then(Value::as_str);
+    s("panel-gradient").filter(|g| *g != "none").and_then(first_gradient_color).or_else(|| s("panel-fill").and_then(parse_color))
+}
+
+/// `t` with its keywords turned into colours: a colour token set to `"windows"` takes
+/// Windows' accent in the shade Windows 11 uses on this theme's surfaces (dark ones get
+/// a lighter shade), and `on-accent: "auto"` black or white on the accent.
+pub fn resolve_keywords(t: &Tokens) -> Tokens {
+    let uses = |word: &str| t.values().any(|v| v.as_str() == Some(word));
+    if !uses(WINDOWS) && !uses(AUTO) {
+        return t.clone();
+    }
+    let light = panel_color(t).is_some_and(|c| luminance(c) > 0.4);
+    let palette = crate::hub::get::<crate::services::appmode::AccentPalette>("windows-accent").unwrap_or_else(crate::services::appmode::AccentPalette::default_blue);
+    let accent = palette.for_surface(light).to_string();
+    let mut out: Tokens = t.iter().map(|(k, v)| (k.clone(), if v.as_str() == Some(WINDOWS) { Value::String(accent.clone()) } else { v.clone() })).collect();
+    if out.get("on-accent").and_then(Value::as_str) == Some(AUTO) {
+        let on = out.get("accent").and_then(Value::as_str).and_then(parse_color).map(|a| {
+            let l = luminance(a);
+            // Contrast with black against with white (WCAG).
+            if (l + 0.05) / 0.05 >= 1.05 / (l + 0.05) { "#000000" } else { "#FFFFFF" }
+        });
+        out.insert("on-accent".into(), Value::String(on.unwrap_or("#FFFFFF").into()));
+    }
+    out
+}
+
 fn from_tokens(id: &str, label: String, glass: bool, t: &Tokens) -> Theme {
-    let s = |k: &str| t.get(k).map(|v| match v { Value::String(s) => s.clone(), other => other.to_string() });
+    let t = &resolve_keywords(t);
+    let s =|k: &str| t.get(k).map(|v| match v { Value::String(s) => s.clone(), other => other.to_string() });
     let c = |k: &str| s(k).and_then(|v| parse_color(&v)).unwrap_or(WHITE);
     let n = |k: &str, d: f32| t.get(k).and_then(|v| v.as_f64().or_else(|| v.as_str()?.parse().ok())).map(|v| v as f32).unwrap_or(d);
     let font = |k: &str, d: &str| s(k).map(|f| first_family(&f)).unwrap_or_else(|| d.to_string());
@@ -480,4 +515,28 @@ pub fn open_folder() -> Result<(), String> {
     let dir = user_dir().ok_or("no %APPDATA%")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     crate::services::open_uri(&dir.to_string_lossy())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tokens(pairs: &[(&str, &str)]) -> Tokens {
+        pairs.iter().map(|(k, v)| (k.to_string(), Value::String(v.to_string()))).collect()
+    }
+
+    #[test]
+    fn windows_accent_takes_the_shade_for_the_surface() {
+        // No published palette in tests: Windows 11's default blue.
+        let light = resolve_keywords(&tokens(&[("panel-fill", "#F3F3F3"), ("accent", "windows"), ("control-fill", "windows"), ("on-accent", "auto")]));
+        assert_eq!(light["accent"], Value::from("#0067C0"));
+        assert_eq!(light["control-fill"], Value::from("#0067C0"));
+        assert_eq!(light["on-accent"], Value::from("#FFFFFF"));
+        let dark = resolve_keywords(&tokens(&[("panel-fill", "#202020"), ("accent", "windows"), ("on-accent", "auto")]));
+        assert_eq!(dark["accent"], Value::from("#4CC2FF"));
+        assert_eq!(dark["on-accent"], Value::from("#000000"));
+        // Nothing to resolve: as given.
+        let plain = tokens(&[("accent", "#FF0000"), ("text", "auto")]);
+        assert_eq!(resolve_keywords(&plain), plain);
+    }
 }

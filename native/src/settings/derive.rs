@@ -129,7 +129,7 @@ const fn number(token: &'static str, label: &'static str, min: f64, max: f64, st
 pub const SEMANTIC: &[Group] = &[
     Group {
         name: "Base",
-        note: "Text and accent used everywhere.",
+        note: "Text and accent used everywhere. A colour set to \"windows\" follows the Windows accent colour (in the shade Windows uses on light or dark surfaces); Text on accent set to \"auto\" picks black or white.",
         tokens: &[color_token("text", "Text"), color_token("accent", "Accent"), color_token("on-accent", "Text on accent"), color_token("outline", "Outline")],
     },
     Group {

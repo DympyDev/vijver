@@ -24,12 +24,22 @@ pub fn App() -> impl IntoElement {
     let theme = install_theme(&active());
     // VIJVER_START_COLLAPSED=1 overrides config.toml (testing the collapsed layout).
     let progress = install_progress(!cfg().sidebar.expanded || std::env::var_os("VIJVER_START_COLLAPSED").is_some());
-    // Theme follows config.toml (and the editor saving it) and Windows' app mode live.
+    // Theme follows config.toml (and the editor saving it) and Windows' app mode live,
+    // and is loaded again when Windows' accent changes (for tokens set to "windows";
+    // `set` skips the update when nothing changed).
+    let accent = hub::subscribe::<crate::services::appmode::AccentPalette>("windows-accent");
+    let last_accent = std::cell::RefCell::new(accent.get_untracked());
     effect(move || {
         let id = active();
-        if theme.get_untracked().id != id {
+        let now = accent.get();
+        let accent_changed = *last_accent.borrow() != now;
+        if theme.get_untracked().id != id || accent_changed {
+            *last_accent.borrow_mut() = now;
             log::info!("theme: {id}");
-            theme.set(crate::theme::load(&id));
+            let next = crate::theme::load(&id);
+            if theme.get_untracked() != next {
+                theme.set(next);
+            }
         }
     });
     let _ = progress;

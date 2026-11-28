@@ -77,8 +77,13 @@ impl Ed {
             t.extend(draft.with(|d| d.tokens.clone()));
             t
         });
-        let full_memo = computed(move || derive::derive(&effective_memo.get()));
-        let start = effective_memo.get_untracked();
+        // Keywords ("windows", "auto") as colours; again when Windows' accent changes.
+        let accent = crate::hub::subscribe::<crate::services::appmode::AccentPalette>("windows-accent");
+        let full_memo = computed(move || {
+            accent.with(|_| ());
+            derive::derive(&theme::resolve_keywords(&effective_memo.get()))
+        });
+        let start = theme::resolve_keywords(&effective_memo.get_untracked());
         let opaque = |k: &str| derive::parse(&derive::text(start.get(k))).map(|c| derive::format(derive::C { a: 1.0, ..c })).unwrap_or_default();
         Ed {
             undo: signal(Vec::new()),
@@ -1040,14 +1045,21 @@ fn token_row(ed: Ed, token: &'static str, label: String, kind: Option<Kind>, gro
     }
     if !matches!(kind, Kind::Choice(_) | Kind::Font) {
         let width = if matches!(kind, Kind::Gradient) { 276.0 } else { 170.0 };
-        let field = value_field(shown_text, width, move |t| match kind {
+        // A keyword ("windows", "auto") shows as itself; the swatch shows its colour.
+        let keyword = move |t: &str| t == theme::WINDOWS || (t == theme::AUTO && token == "on-accent");
+        let field_text = move || {
+            let raw = ed.effective_memo.with(|t| derive::text(t.get(token)));
+            if keyword(raw.as_str()) { raw } else { shown_text() }
+        };
+        let field = value_field(field_text, width, move |t| match kind {
             Kind::Number { min, max, .. } => {
                 if let Ok(n) = t.parse::<f64>() {
                     let n = n.clamp(min, max);
                     ed.set(token, if n.fract() == 0.0 { Value::from(n as i64) } else { Value::from(n) });
                 }
             }
-            Kind::Color if derive::parse(&t).is_none() => {}
+            Kind::Color if derive::parse(&t).is_none() && !keyword(t.trim()) => {}
+            Kind::Color if keyword(t.trim()) => ed.set(token, Value::String(t.trim().to_string())),
             _ => ed.set(token, Value::String(t)),
         });
         let field = if unit {

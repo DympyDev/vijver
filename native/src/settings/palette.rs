@@ -174,6 +174,7 @@ mod tests {
         for (id, json) in crate::theme::BUNDLED {
             let mut t = base.clone();
             t.extend(tokens(json));
+            let t = crate::theme::resolve_keywords(&t);
             let low: Vec<_> = low_contrast(&t).iter().map(|(p, r)| format!("{} {r:.2}", p.label)).collect();
             assert!(low.is_empty(), "{id}: {low:?}");
         }
@@ -205,6 +206,7 @@ mod tests {
         for (id, json) in crate::theme::BUNDLED {
             let mut t = base.clone();
             t.extend(tokens(json));
+            let t = crate::theme::resolve_keywords(&t);
             let theme = crate::theme::from_draft(id, id, true, &t);
             assert_eq!(theme.light, id == "light", "{id}");
         }
