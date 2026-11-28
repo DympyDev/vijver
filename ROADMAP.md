@@ -6,12 +6,11 @@ Status markers: **next** (being worked on or up next), **planned**, **idea** (wo
 
 ## Done so far
 
-The shell: sidebar on every screen (or the main one) with clock/calendar/battery, LeopardWM minimap with window drag-and-drop, media, notifications (card, center, toasts), installs and updates via winget, screenshot preview, Wi-Fi/Sound/Bluetooth panels, volume/brightness/keyboard feedback, launcher, settings overlay, config file with live reload, IPC, a log file. Themes: format 2 with semantic tokens, font and shape tokens, glass and solid, light themes, five bundled themes (Unthemed as the default and base, Light and Dark close to Windows 11, Sepia, Grayscale; Pond's glass themes moved to `examples/themes`), following Windows light/dark with a theme per mode, the Windows accent colour as a theme colour (`"windows"`, used by Light and Dark), 34 per-element tokens for styling single parts, a suggested wallpaper per theme (an image or a rendered gradient), a theme editor with font suggestions, undo/redo, a contrast warning and a palette filled in from seed colours; glass cards blur the windows behind them, or Pond's blurred wallpaper. Widgets: shortcuts, stopwatch and timer, system monitor, weather, Docker, Claude Code (with hooks for exact states), per-widget settings, top and bottom stacks; third-party widgets in TSX with permissions, programs and backends, installs from a .zip, removal and update checks. Details per part: [docs/rust-experiment.md](docs/rust-experiment.md).
+The shell: sidebar on every screen (or the main one) with clock/calendar/battery, LeopardWM minimap with window drag-and-drop, media, notifications (card, center, toasts), installs and updates via winget, screenshot preview, Wi-Fi/Sound/Bluetooth panels, volume/brightness/keyboard feedback, launcher, settings overlay, config file with live reload, IPC, a log file. Themes: format 2 with semantic tokens, font and shape tokens, glass and solid, light themes, five bundled themes (Unthemed as the default and base, Light and Dark close to Windows 11, Sepia, Grayscale; Pond's glass themes moved to `examples/themes`), following Windows light/dark with a theme per mode, the Windows accent colour as a theme colour (`"windows"`, used by Light and Dark), 34 per-element tokens for styling single parts, a suggested wallpaper per theme (an image or a rendered gradient), a theme editor with font suggestions, undo/redo, a contrast warning and a palette filled in from seed colours; glass cards blur the windows behind them, or Pond's blurred wallpaper. Widgets: shortcuts, stopwatch and timer, system monitor, weather, Docker, Claude Code (with hooks for exact states), per-widget settings, top and bottom stacks; third-party widgets in TSX with permissions, programs and backends, installs from a .zip, removal and update checks, live reload of a widget (its card and backend) when its files change. Launcher: removing an item from Recent, hiding apps (still found under Hidden). Details per part: [docs/rust-experiment.md](docs/rust-experiment.md).
 
 ## Next
 
 - **next**: Hands-on checks still open: Bluetooth pairing with a real device, a successful widget update download, `ipc notifications clear`, the toast's hover/dismiss/click, Enter on the launcher's calculator, a widget backend's crash back-off.
-- **planned**: Restart a widget's backend when the widget's files change (the Tauri app did).
 
 ## Identity
 
@@ -37,8 +36,6 @@ The shell: sidebar on every screen (or the main one) with clock/calendar/battery
 
 ## Launcher
 
-- **planned**: Remove an app from the recent list (an app opened by mistake stays near the top for a while).
-- **planned**: Hide apps from the launcher (default apps nobody uses, say). A search that matches hidden apps lists them in a Hidden section below the results, collapsed by default.
 - **planned**: File search (Windows Search index or Everything).
 - **planned**: Action panel per result (open, open folder, run as admin, uninstall…).
 - **idea**: Extensions.

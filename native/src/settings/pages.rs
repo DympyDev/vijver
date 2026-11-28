@@ -332,6 +332,46 @@ pub fn apply_autostart(on: bool) {
     }
 }
 
+/// `[launcher] hidden`: the apps hidden with Ctrl+H in the launcher, each with Show.
+fn hidden_apps(c: impl Fn() -> Config + Copy + 'static, open: Signal<Option<&'static str>>) -> View {
+    let hidden = move || c().launcher.hidden;
+    let expanded = move || open.get() == Some("hidden");
+    let summary = move || match hidden().len() {
+        0 => "None".to_string(),
+        1 => "1 app".to_string(),
+        n => format!("{n} apps"),
+    };
+    let unhide = move |id: String| {
+        let mut list = hidden();
+        list.retain(|h| *h != id);
+        set_config("launcher.hidden", toml_edit::value(list.into_iter().collect::<toml_edit::Array>()));
+    };
+    accordion(
+        nav_row("Hidden apps", move || SharedString::from(summary()), false, expanded, move || open.update(|o| *o = if *o == Some("hidden") { None } else { Some("hidden") })),
+        expanded,
+        Some(
+            view()
+                .gap(px(8.0))
+                .child(each(
+                    hidden,
+                    |id: &String| id.clone(),
+                    move |id, _| {
+                        let id = id.get_untracked();
+                        let name = crate::services::apps::name_by_id(&id).unwrap_or_else(|| id.clone());
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(ui(name, 14.0).flex_1().number_of_lines(1).opacity(0.8))
+                            .child(pill("Show", false, move || unhide(id.clone())))
+                    },
+                ))
+                .child(ui("Hide an app with Ctrl+H in the launcher. A search still finds it, folded away under Hidden.", 12.0).opacity(0.6))
+                .into_element(),
+        ),
+    )
+}
+
 pub fn system(navigate: impl Fn(&'static str) + Copy + 'static) -> View {
     let config = hub::subscribe::<Config>("config");
     let notifications = hub::subscribe::<NotificationsState>("notifications");
@@ -397,6 +437,7 @@ pub fn system(navigate: impl Fn(&'static str) + Copy + 'static) -> View {
             "launcher.search_url",
             |v| v.contains("{query}"),
         ))
+        .child(hidden_apps(c, open))
         .child(toggle_row("Notification toasts", |c| c.notifications.toasts, "notifications.toasts"))
         .child(row(nav_row("Notification access", move || SharedString::from(access()), true, || false, move || navigate("ms-settings:privacy-notifications"))))
         .child(toggle_row("Volume and brightness indicators", |c| c.feedback.enabled, "feedback.enabled"))

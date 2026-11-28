@@ -7,9 +7,10 @@
 //!   no shell, no window, at most 30 s, output capped; only after you allowed it.
 //! - A `"backend": { "program", "args" }` runs while the widget is in the sidebar and
 //!   allowed, in its folder, without a window, in a job object that ends it with
-//!   Vijver; it restarts after a crash (1, 2, 4 … 30 s) and gives up after 5 quick
-//!   crashes in a row. JSON lines, as in the Tauri app (docs/widget-api.md), so the
-//!   same backend serves both: `{"type":"state","data":…}` reaches the widget as
+//!   Vijver; it restarts when the widget's files change (`widget_watch`) and after a
+//!   crash (1, 2, 4 … 30 s), and gives up after 5 quick crashes in a row. JSON
+//!   lines, as in the Tauri app (docs/widget-api.md), so the same backend serves
+//!   both: `{"type":"state","data":…}` reaches the widget as
 //!   `host.on("backend", …)`; `await host.call("backend.call", { method, params })`
 //!   sends `{"type":"request",…}` and resolves with its `reply`; settings go to it at
 //!   start and on every change.
@@ -141,7 +142,8 @@ struct Proc {
     child: Child,
     stdin: Arc<Mutex<ChildStdin>>,
     pending: Pending,
-    /// The command line it was started with: a different one restarts it.
+    /// The command line it was started with and its files' generation: a different one
+    /// restarts it.
     key: String,
     started: Instant,
     /// The settings last sent, to send changes only.
@@ -315,7 +317,8 @@ fn stop(name: &str, mut p: Proc) {
 fn reconcile(sup: &mut Supervisor) {
     let config = crate::config::current(&AppHandle);
     let consents = state::get::<Consents>("widget-consents").unwrap_or_default();
-    // Shown, allowed widgets with a backend: (folder, manifest, command line).
+    // Shown, allowed widgets with a backend: (folder, manifest, command line and the
+    // generation of its files, so an edit restarts it).
     let wanted: HashMap<String, (PathBuf, Value, String)> = config
         .sidebar
         .cards
@@ -325,7 +328,10 @@ fn reconcile(sup: &mut Supervisor) {
             let (dir, manifest) = crate::widgets::locate(name)?;
             let (program, args) = backend_of(&manifest)?;
             (crate::widgets::consent_of(name, &manifest, &consents) == Consent::Granted)
-                .then(|| (name.clone(), (dir, manifest, std::iter::once(program).chain(args).collect::<Vec<_>>().join(" "))))
+                .then(|| {
+                    let command = std::iter::once(program).chain(args).collect::<Vec<_>>().join(" ");
+                    (name.clone(), (dir, manifest, format!("{command} · files {}", super::widget_watch::generation(name))))
+                })
         })
         .collect();
 

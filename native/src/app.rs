@@ -138,15 +138,21 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
 
     let cfg = move || config.get().unwrap_or_default();
     let shown = move |name: &str| !(progress() >= 0.56 && cfg().sidebar.hide_collapsed.iter().any(|h| h == name));
-    // A widget installed, updated or removed: its cards are built again.
+    // A widget installed, updated or removed, or its files edited: its cards are built
+    // again.
     let widgets_revision = hub::subscribe::<u64>("widgets-revision");
+    let widget_files = hub::subscribe::<crate::services::widget_watch::WidgetFiles>("widget-files");
     let stack = move |names: fn(&Config) -> Vec<String>| {
         view().pointer_events(PointerEvents::BoxNone).mt(px(-CARD_GAP)).child(each(
             move || {
                 let revision = widgets_revision.get().unwrap_or(0);
-                names(&cfg()).into_iter().map(|n| (n, revision)).collect::<Vec<_>>()
+                let files = widget_files.get().unwrap_or_default();
+                names(&cfg()).into_iter().map(|n| {
+                    let generation = files.of(&n);
+                    (n, revision, generation)
+                }).collect::<Vec<_>>()
             },
-            |(n, revision): &(String, u64)| format!("{n}#{revision}"),
+            |(n, revision, generation): &(String, u64, u64)| format!("{n}#{revision}.{generation}"),
             move |name, _| {
                 let n = name.get_untracked().0;
                 let hide = n.clone();

@@ -96,6 +96,8 @@ Both need your OK first (below).
 | from the backend | `{"type":"reply","id":1,"result":…}` or `{…,"error":"…"}` | resolves or rejects that call |
 | from the backend | `{"type":"log","message":"…"}` | a line in Vijver's log |
 
+**Live reload.** Saving a file in the widget's folder builds its card again and restarts its backend, so you see a change at once (a backend that had given up gets a fresh start). Changes under a dot folder, `data`, `cache`, `logs`, `node_modules` or `__pycache__`, and `.log`, `.tmp` and editor swap files, don't count: keep what your backend writes for itself there.
+
 ## Permissions
 
 What a widget asks for that needs your OK (`permissions.fetch`, `permissions.exec`, a `backend`, `capabilities.network`) shows under it in Settings with **Allow** and **Withdraw**, and its card shows a "Needs permission · Review" bar until you decide. Nothing in that list works before you allow it. Consent covers exactly that list: an update asking for more waits for your OK again. Consents live in `%APPDATA%\vijver\widget-consent.json`.

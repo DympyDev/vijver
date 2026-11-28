@@ -16,7 +16,7 @@ Vijver started as a port of [Butterfly Pond](https://github.com/bflycomputer/pon
 - third-party widgets in TSX, sandboxed ([docs/widget-api.md](docs/widget-api.md))
 - Wi-Fi, Sound and Bluetooth panels; volume, brightness and keyboard-layout indicators
 
-**Launcher** (Alt+Space): Start-menu apps with fuzzy search and recents, calculator, lock/sleep/restart/shut down, themes, web search.
+**Launcher** (Alt+Space): Start-menu apps with fuzzy search and recents, calculator, lock/sleep/restart/shut down, themes, web search. Ctrl+Del removes the selected recent, Ctrl+H hides an app (a search still finds it under Hidden; unhide it there or in Settings → System).
 
 **Settings** (the sidebar's settings button): theme picker and editor ([docs/themes.md](docs/themes.md)), sidebar widgets, their order and settings, brightness, Vijver's options, system information, session buttons, app updates.
 
@@ -54,7 +54,7 @@ Everything lives in `%APPDATA%\vijver` and applies as soon as you save. The Sett
 
 | File | What |
 |---|---|
-| `config.toml` | theme, sidebar widgets and order, per-widget settings ([docs/widgets.md](docs/widgets.md)), launcher hotkey and web-search URL, notification toasts, feedback indicators, autostart (created with comments on first run) |
+| `config.toml` | theme, sidebar widgets and order, per-widget settings ([docs/widgets.md](docs/widgets.md)), launcher hotkey, web-search URL and hidden apps, notification toasts, feedback indicators, autostart (created with comments on first run) |
 | `themes\*.json` | your own themes, e.g. `{ "format": 2, "label": "Mine", "extends": "sepia", "tokens": { "accent": "#FFB86C" } }` ([docs/themes.md](docs/themes.md)) |
 | `widgets\<folder>\` | third-party widgets ([docs/widget-api.md](docs/widget-api.md)); `widget-consent.json` holds what you allowed them, `widget-data\` their storage |
 | `launcher-history.json` | launch counts used to rank the launcher (safe to delete) |

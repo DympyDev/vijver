@@ -163,6 +163,8 @@ enum Kind {
     Command,
     Calculator,
     WebSearch,
+    /// The folded Hidden section: Enter shows the hidden apps that match.
+    More,
 }
 
 impl Kind {
@@ -172,6 +174,7 @@ impl Kind {
             Kind::Command => "Command",
             Kind::Calculator => "Calculator",
             Kind::WebSearch => "Web search",
+            Kind::More => "Hidden",
         }
     }
     fn verb(&self) -> &'static str {
@@ -180,6 +183,7 @@ impl Kind {
             Kind::Calculator => "Copy result",
             Kind::WebSearch => "Search",
             Kind::Command => "Run",
+            Kind::More => "Show",
         }
     }
 }
@@ -194,6 +198,7 @@ enum Action {
     Theme(String),
     Copy(String),
     Web(String),
+    ShowHidden,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -276,21 +281,33 @@ fn usage<'a>(history: &'a std::collections::HashMap<String, Use>, item: &Item) -
     history.get(item.id.strip_prefix("app:").unwrap_or(&item.id))
 }
 
-fn sections(query: &str, apps: &[App], commands: &[Item], history: &std::collections::HashMap<String, Use>, search_url: &str) -> Vec<(&'static str, Vec<Item>)> {
-    let app_items: Vec<Item> = apps
-        .iter()
-        .map(|a| Item {
-            id: format!("app:{}", a.id),
-            title: a.name.clone(),
-            subtitle: None,
-            kind: Kind::Application,
-            icon_key: Some(a.icon_key.clone()),
-            glyph: None,
-            keywords: "",
-            confirm: None,
-            action: Action::App(a.id.clone()),
-        })
-        .collect();
+/// What the sections are built from besides the query.
+struct Sources<'a> {
+    apps: &'a [App],
+    commands: &'a [Item],
+    history: &'a std::collections::HashMap<String, Use>,
+    search_url: &'a str,
+    /// `[launcher] hidden`: app ids.
+    hidden: &'a [String],
+    /// The Hidden section unfolded.
+    show_hidden: bool,
+}
+
+fn sections(query: &str, src: &Sources) -> Vec<(&'static str, Vec<Item>)> {
+    let Sources { apps, commands, history, search_url, hidden, show_hidden } = *src;
+    let (hidden_apps, apps): (Vec<&App>, Vec<&App>) = apps.iter().partition(|a| hidden.contains(&a.id));
+    let app_item = |a: &App| Item {
+        id: format!("app:{}", a.id),
+        title: a.name.clone(),
+        subtitle: None,
+        kind: Kind::Application,
+        icon_key: Some(a.icon_key.clone()),
+        glyph: None,
+        keywords: "",
+        confirm: None,
+        action: Action::App(a.id.clone()),
+    };
+    let app_items: Vec<Item> = apps.into_iter().map(app_item).collect();
     let all: Vec<Item> = app_items.iter().chain(commands).cloned().collect();
     let q = query.trim();
     if q.is_empty() {
@@ -320,17 +337,43 @@ fn sections(query: &str, apps: &[App], commands: &[Item], history: &std::collect
             }],
         ));
     }
-    let mut results: Vec<(f32, Item)> = all
-        .into_iter()
-        .filter_map(|item| {
-            let s = score_all(q, &[&item.title, item.keywords]);
-            (s >= 0.0).then(|| (s + boost(usage(history, &item)), item))
-        })
-        .collect();
-    results.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let results: Vec<Item> = results.into_iter().take(50).map(|(_, i)| i).collect();
+    let ranked = |items: Vec<Item>| -> Vec<Item> {
+        let mut scored: Vec<(f32, Item)> = items
+            .into_iter()
+            .filter_map(|item| {
+                let s = score_all(q, &[&item.title, item.keywords]);
+                (s >= 0.0).then(|| (s + boost(usage(history, &item)), item))
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+        scored.into_iter().take(50).map(|(_, i)| i).collect()
+    };
+    let results = ranked(all);
     if !results.is_empty() {
         out.push(("Results", results));
+    }
+    // Below the results, folded until asked for.
+    let matched_hidden = ranked(hidden_apps.into_iter().map(app_item).collect());
+    if !matched_hidden.is_empty() {
+        let n = matched_hidden.len();
+        out.push((
+            "Hidden",
+            if show_hidden {
+                matched_hidden
+            } else {
+                vec![Item {
+                    id: "hidden".into(),
+                    title: if n == 1 { "1 hidden app matches".into() } else { format!("{n} hidden apps match") },
+                    subtitle: None,
+                    kind: Kind::More,
+                    icon_key: None,
+                    glyph: Some("chevron-down"),
+                    keywords: "",
+                    confirm: None,
+                    action: Action::ShowHidden,
+                }]
+            },
+        ));
     }
     let encoded: String = q
         .bytes()
@@ -351,6 +394,18 @@ fn sections(query: &str, apps: &[App], commands: &[Item], history: &std::collect
         }],
     ));
     out
+}
+
+/// Hide an app from the launcher, or show it again (`[launcher] hidden`).
+fn set_hidden(app_id: String, hide: bool) {
+    blocking(move || {
+        let mut list = crate::config::current(&AppHandle).launcher.hidden;
+        list.retain(|id| *id != app_id);
+        if hide {
+            list.push(app_id);
+        }
+        crate::config::set_value(&AppHandle, "launcher.hidden", toml_edit::value(list.into_iter().collect::<toml_edit::Array>()))
+    });
 }
 
 fn blocking(f: impl FnOnce() -> Result<(), String> + Send + 'static) {
@@ -400,6 +455,8 @@ fn run(item: &Item) {
             hide(false);
             blocking(move || apps::open_url(url));
         }
+        // Unfolded by the launcher itself (it owns the state).
+        Action::ShowHidden => {}
     }
 }
 
@@ -435,9 +492,15 @@ fn launcher() -> impl IntoElement {
         }
     });
 
+    let show_hidden = signal(false);
+    let field = element_ref();
     let all_sections = move || {
-        let search_url = config.get().map(|c| c.launcher.search_url).unwrap_or_else(|| "https://www.google.com/search?q={query}".into());
-        sections(&query.get(), &apps_list.get(), &commands(&theme().id), &history.get(), &search_url)
+        let launcher = config.get().map(|c| c.launcher).unwrap_or_default();
+        let (apps, commands, history) = (apps_list.get(), commands(&theme().id), history.get());
+        sections(
+            &query.get(),
+            &Sources { apps: &apps, commands: &commands, history: &history, search_url: &launcher.search_url, hidden: &launcher.hidden, show_hidden: show_hidden.get() },
+        )
     };
     let rows = move || {
         let mut out = Vec::new();
@@ -451,11 +514,29 @@ fn launcher() -> impl IntoElement {
         }
         out
     };
-    let flat = move || all_sections().into_iter().flat_map(|(_, items)| items).collect::<Vec<_>>();
-    let current = move || {
+    // Items with their section, in list order.
+    let flat = move || all_sections().into_iter().flat_map(|(title, items)| items.into_iter().map(move |i| (title, i))).collect::<Vec<_>>();
+    let current_in = move || {
         let f = flat();
         let i = selected.get().min(f.len().saturating_sub(1));
         f.get(i).cloned()
+    };
+    let current = move || current_in().map(|(_, i)| i);
+    // The selected row's extra actions, for the footer and their shortcuts.
+    let forgettable = move || current_in().is_some_and(|(section, _)| section == "Recent");
+    let hideable = move || current_in().and_then(|(section, i)| match i.action {
+        Action::App(id) => Some((id, section != "Hidden")),
+        _ => None,
+    });
+    let forget = move || {
+        let Some((_, item)) = current_in().filter(|(s, _)| *s == "Recent") else { return };
+        apps::launcher_forget(item.id.strip_prefix("app:").unwrap_or(&item.id));
+        history.set(apps::launcher_history());
+    };
+    let toggle_hidden = move || {
+        if let Some((id, hide)) = hideable() {
+            set_hidden(id, hide);
+        }
     };
     // A new query selects the first result again.
     effect(move || {
@@ -497,6 +578,11 @@ fn launcher() -> impl IntoElement {
     };
     let activate = move || {
         let Some(item) = current() else { return };
+        if item.action == Action::ShowHidden {
+            // The first hidden app takes the folded row's place, selected.
+            show_hidden.set(true);
+            return;
+        }
         if let Some(_) = item.confirm {
             if confirming.get_untracked().as_deref() != Some(item.id.as_str()) {
                 confirming.set(Some(item.id.clone()));
@@ -515,6 +601,10 @@ fn launcher() -> impl IntoElement {
     on_key_with("pagedown", always(), move |_| step(8));
     on_key_with("pageup", always(), move |_| step(-8));
     on_key_with("enter", KeyOptions { when: When::Always, ..Default::default() }, move |_| activate());
+    // Recent shows only with an empty query, so the field loses nothing to Ctrl+Delete
+    // here; elsewhere the key goes on to it.
+    on_key_with("ctrl+delete", KeyOptions { when: When::Always, pass_through: true, ..Default::default() }, move |_| forget());
+    on_key_with("ctrl+h", KeyOptions { when: When::Always, ..Default::default() }, move |_| toggle_hidden());
     on_key_with("escape", KeyOptions { when: When::Always, ..Default::default() }, move |_| {
         if query.get_untracked().is_empty() { hide(true) } else { query.set(String::new()) }
     });
@@ -614,6 +704,7 @@ fn launcher() -> impl IntoElement {
                 .child(icon("search", 18.0, tok(|t| t.text)).absolute().left(px(20.0)).top(px(19.0)).opacity(0.5))
                 .child(
                     input()
+                        .element_ref(&field)
                         .absolute()
                         .left(px(0.0))
                         .top(px(0.0))
@@ -677,6 +768,14 @@ fn launcher() -> impl IntoElement {
                         .opacity(0.6),
                 )
                 .child(view().flex_1())
+                .child(hint(|| "Remove from recent".into(), "Ctrl+Del", move || !forgettable(), move || {
+                    forget();
+                    field.focus();
+                }))
+                .child(hint(move || if hideable().is_some_and(|(_, hide)| !hide) { "Unhide".into() } else { "Hide".into() }, "Ctrl+H", move || hideable().is_none(), move || {
+                    toggle_hidden();
+                    field.focus();
+                }))
                 .child(
                     text(move || {
                         let Some(item) = current() else { return SharedString::from("") };
@@ -693,4 +792,54 @@ fn launcher() -> impl IntoElement {
                     .opacity(0.8),
                 ),
         )
+}
+
+/// A footer action for the selected row: its name and shortcut, pressable.
+fn hint(label: impl Fn() -> String + 'static, keys: &'static str, hidden: impl Fn() -> bool + 'static, on_press: impl Fn() + 'static) -> View {
+    let small = |t: Text, size: f32| t.font_family(move || SharedString::from(theme().font)).text_size(px(size)).text_color(tok(|t| t.text));
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .h(px(26.0))
+        .px(px(8.0))
+        .mr(px(8.0))
+        .rounded(px(6.0))
+        .bg(move || Rgba { a: 0.0, ..theme().text })
+        .hover(|s| s.bg(move || fade(theme().text, 0.08)))
+        // The search field keeps the keyboard.
+        .focusable(false)
+        .on_press(on_press)
+        .hide_if(hidden)
+        .child(small(text(move || SharedString::from(label())), 12.0).font_weight(FontWeight::MEDIUM).opacity(0.8))
+        .child(small(text(keys), 11.0).opacity(0.45))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn titles(s: &[(&'static str, Vec<Item>)]) -> Vec<(&'static str, Vec<String>)> {
+        s.iter().map(|(t, items)| (*t, items.iter().map(|i| i.title.clone()).collect())).collect()
+    }
+
+    #[test]
+    fn hidden_apps_fold_away() {
+        let app = |id: &str, name: &str| App { id: id.into(), name: name.into(), icon_key: String::new() };
+        let apps = [app("paint", "Paint"), app("photos", "Photos"), app("tips", "Tips")];
+        let mut history = std::collections::HashMap::new();
+        history.insert("tips".to_string(), Use { count: 3, last: 0 });
+        let hidden = ["tips".to_string(), "photos".to_string()];
+        let src = |show_hidden| Sources { apps: &apps, commands: &[], history: &history, search_url: "{query}", hidden: &hidden, show_hidden };
+
+        // Not in Recent or Applications.
+        assert_eq!(titles(&sections("", &src(false))), vec![("Applications", vec!["Paint".to_string()])]);
+        // A search lists them folded under Hidden, below the results.
+        let found = titles(&sections("p", &src(false)));
+        assert_eq!(found[0], ("Results", vec!["Paint".to_string()]));
+        assert_eq!(found[1], ("Hidden", vec!["2 hidden apps match".to_string()]));
+        assert_eq!(titles(&sections("pho", &src(false)))[0], ("Hidden", vec!["1 hidden app matches".to_string()]));
+        assert_eq!(titles(&sections("pho", &src(true)))[0], ("Hidden", vec!["Photos".to_string()]));
+        assert!(titles(&sections("paint", &src(false))).iter().all(|(t, _)| *t != "Hidden"));
+    }
 }

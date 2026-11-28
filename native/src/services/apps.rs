@@ -158,6 +158,22 @@ fn record(id: &str) {
     }
 }
 
+/// Forget an item's launches (Remove from recent): it leaves Recent and loses its
+/// frecency boost in search.
+pub fn launcher_forget(id: &str) {
+    let mut h = launcher_history();
+    if h.remove(id).is_some() {
+        if let Ok(json) = serde_json::to_string(&h) {
+            let _ = std::fs::write(history_path(), json);
+        }
+    }
+}
+
+/// Display name of an indexed Start-menu app by its id, if indexed.
+pub fn name_by_id(id: &str) -> Option<String> {
+    LATEST.lock().unwrap().iter().find(|a| a.id == id).map(|a| a.name.clone())
+}
+
 // ---------- actions ----------
 
 pub fn launcher_launch(id: String) -> Result<(), String> {

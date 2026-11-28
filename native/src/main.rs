@@ -106,6 +106,7 @@ fn main() -> impl std::process::Termination {
         services::screenshots::init(&app);
         services::wallpaper::init(&app);
         widgets::publish_consents();
+        services::widget_watch::init(&app, widgets::search_dirs());
         services::widget_backend::init(&app);
         services::widget_install::init(&app);
         services::brightness::init(&app);

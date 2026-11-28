@@ -109,6 +109,9 @@ pub struct LauncherConfig {
     pub hotkey: String,
     /// Web search fallback; `{query}` is replaced with the URL-encoded query.
     pub search_url: String,
+    /// Apps left out of the launcher (their ids, as in launcher-history.json). A search
+    /// that matches them lists them under Hidden, folded away.
+    pub hidden: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -173,7 +176,7 @@ impl Default for SidebarConfig {
 
 impl Default for LauncherConfig {
     fn default() -> Self {
-        Self { hotkey: "Alt+Space".into(), search_url: "https://www.google.com/search?q={query}".into() }
+        Self { hotkey: "Alt+Space".into(), search_url: "https://www.google.com/search?q={query}".into(), hidden: Vec::new() }
     }
 }
 
