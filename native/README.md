@@ -86,6 +86,6 @@ src/widgets.rs     third-party widgets: compile TSX in-process, run each in a sa
                    %APPDATA%\vijver\widgets, widgets-native, then examples; a folder runs natively when
                    it has an index.tsx, HTML-only ones get a "needs a native version" card)
 src/widget_ui.rs   `vijver/ui`: Rust components widgets import from TSX
-patches/           NSH patches until upstream (Windows AppView `inline_root`)
+patches/           NSH patches until upstream (Windows AppView `inline_root`, `on_keyboard_focus`)
 ../examples/native-widgets/counter   the Counter widget in TSX
 ```

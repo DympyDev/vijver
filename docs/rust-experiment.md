@@ -95,7 +95,9 @@ Limits found:
   glass. On North it's indistinguishable; on very transparent themes it would show.
 - Windows `AppView` had no way to render a JS app inside the view: `mount()` opened its own top-level window.
   NSH's GPUI backend has `inline_root`; [`native/patches/nsh-windows-inline-root.patch`](../native/patches/nsh-windows-inline-root.patch)
-  adds the same to Windows (7 lines). This should go upstream.
+  adds the same to Windows (7 lines). This should go upstream, with
+  [`nsh-windows-widget-focus.patch`](../native/patches/nsh-windows-widget-focus.patch) (a view telling its host
+  that a field has the keyboard, for fields in widgets).
 - Tailwind classes need NSH's full bundler (rolldown); single-module widgets style with `style={{}}` and `token()`.
 - A widget's child window follows its card slot through `measure()` on layout and a 250 ms timer; good enough for a
   prototype, but the collapse animation would want a per-frame follow.
@@ -242,7 +244,6 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 
 ## Not done
 
-- Text fields inside third-party widgets (the widget platform's part 5, below).
 - A successful widget update download (only a failed check was tried).
 - Click-through was configured (`box-none`) but not tested with the real pointer.
 - `ipc notifications clear` is in (the IPC now takes everything the Tauri app's does) but wasn't run: it
@@ -429,7 +430,17 @@ against 541 for `MinimapCard.svelte`).
     the check (its 404 shown under the widget), Remove (folder in the Recycle Bin, row gone, message). Not
     checked: a successful update download (needs an https host); unpacking, the manifest checks and version
     order have tests
-  - [ ] 5. Text fields inside widgets taking the keyboard (the engine reporting focus)
+  - [x] 5. Text fields inside widgets take the keyboard, as in the Tauri app: a plain `Input` from
+    `nsh/base` is enough. NSH's Windows `AppView` had no way to tell its host that a field has the keyboard;
+    [`native/patches/nsh-windows-widget-focus.patch`](../native/patches/nsh-windows-widget-focus.patch)
+    adds `AppView::on_keyboard_focus` (about 50 lines): true once a field is focused while the view's window has
+    the keyboard focus, false when it blurs or the window loses it. On true the sidebar takes the keyboard
+    (`shell::sidebar_keyboard`) and gives it to the widget's window, on false it hands the focus back;
+    taking the foreground moves the focus to the sidebar and back to the widget, so the requests settle
+    for 10 ms first (`widgets.rs`). Checked with real clicks and keys on a scratch config with a "Quick
+    note" widget: clicking the field takes the focus, typing lands, Enter submits (a one-line `Input` blurs
+    on submit) and Escape both give the focus back to the window that had it, switching to another app
+    turns the keyboard off without taking the focus back, and clicking the field again takes it again
 - [x] Keyboard input in the sidebar: `shell::sidebar_keyboard` (the Tauri app's) lets the sidebar take the
   focus while a field in it is edited, past Windows' foreground lock, and hands it back to the window that
   had it. The stopwatch label (the sidebar's only text field) uses it: Enter saves, leaving the field
@@ -437,7 +448,7 @@ against 541 for `MinimapCard.svelte`).
   listeners, and the input blurs itself on Escape first, so the blur's save waits a moment). Checked with
   real clicks and keys on a scratch config: the sidebar takes the focus, typing lands, Enter saves and
   Escape doesn't, and both times the focus returns to the window that had it. Fields inside third-party
-  widgets would need their engine to report focus (the widgets item). Small gap: the field doesn't select
+  widgets use it too (the widget platform's part 5). Small gap: the field doesn't select
   its text on focus (`select_text_on_focus` has no effect here), so typing appends; Ctrl+A works
 - [ ] A log file, a release build that runs from anywhere (assets are compiled in already). (Autostart at sign-in
   came with Settings: the "Vijver (native)" Run key)
@@ -465,7 +476,7 @@ The costs are real but bounded:
   settings/theme editor are the largest pieces. The cards ported here took roughly the same number of lines as
   their Svelte versions.
 - **NSH is pre-1.0** and moves fast (commits daily). Pin a rev, as `native/Cargo.toml` does, and upstream the
-  `inline_root` patch so no fork is needed.
+  `inline_root` and keyboard-focus patches so no fork is needed.
 - **Third-party HTML widgets** stop working; they'd need porting to TSX (the examples are small: Counter went from
   102 lines of HTML to 43 of TSX).
 - **Glass behind widgets** needs either NSH support for see-through child views or widgets laid over the card in

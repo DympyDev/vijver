@@ -390,10 +390,65 @@ fn start(s: Start) -> Result<(), String> {
         let _ = channel.send(event, data);
     })));
     log::info!("widget {}: starting with capabilities {}", s.name, s.capabilities.as_deref().unwrap_or("{}"));
+    // A text field in the widget: the sidebar takes the keyboard while it's edited.
+    let (sidebar, own) = (s.parent, view.hwnd().0 as isize);
+    view.on_keyboard_focus(move |has| keyboard_wanted(sidebar, own, has));
     let bundle = Bundle::source(s.code).with_capabilities_json(s.capabilities.as_deref())?;
     view.load(bundle.into());
     VIEWS.with(|v| v.borrow_mut().insert(s.key, view));
     Ok(())
+}
+
+// ---------- the keyboard for fields in widgets (main thread) ----------
+
+/// A widget view: (its sidebar's window, its own window).
+type Field = (isize, isize);
+
+thread_local! {
+    /// The widget view whose field wants the keyboard, and the one that has it.
+    static KEYBOARD: std::cell::Cell<(Option<Field>, Option<Field>)> = const { std::cell::Cell::new((None, None)) };
+    static KEYBOARD_TIMER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A view's field took or lost the keyboard (NSH's `on_keyboard_focus`). Acted on a
+/// moment later, once: taking the foreground moves the focus to the sidebar and back
+/// to the view, which this hears too.
+fn keyboard_wanted(sidebar: isize, own: isize, has: bool) {
+    KEYBOARD.with(|k| {
+        let (want, have) = k.get();
+        let want = if has { Some((sidebar, own)) } else if want.is_some_and(|w| w.1 == own) { None } else { want };
+        k.set((want, have));
+    });
+    if KEYBOARD_TIMER.with(|t| t.get()) == 0 {
+        // SAFETY: a thread timer with a plain callback, killed when it fires.
+        let id = unsafe { windows::Win32::UI::WindowsAndMessaging::SetTimer(None, 0, 10, Some(keyboard_tick)) };
+        KEYBOARD_TIMER.with(|t| t.set(id));
+    }
+}
+
+unsafe extern "system" fn keyboard_tick(_: HWND, _: u32, id: usize, _: u32) {
+    // SAFETY: the timer this thread set.
+    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::KillTimer(None, id) };
+    KEYBOARD_TIMER.with(|t| t.set(0));
+    let (want, have) = KEYBOARD.with(|k| k.get());
+    if want == have {
+        return;
+    }
+    // Recorded first: what follows moves the focus, and this hears it.
+    KEYBOARD.with(|k| k.set((want, want)));
+    if let Some((sidebar, _)) = have
+        && want.map(|w| w.0) != Some(sidebar)
+    {
+        crate::shell::sidebar_keyboard(sidebar, false);
+    }
+    if let Some((sidebar, own)) = want {
+        if have.map(|h| h.0) != Some(sidebar) {
+            crate::shell::sidebar_keyboard(sidebar, true);
+        }
+        // The sidebar's activation gave the keyboard focus to its own window.
+        // SAFETY: a plain call on a window of this thread.
+        let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(HWND(own as *mut _))) };
+    }
 }
 
 /// Every live widget view's host channel: (instance key, widget name, channel).

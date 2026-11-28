@@ -1,0 +1,117 @@
+diff --git a/crates/nsh-platform-windows/src/app.rs b/crates/nsh-platform-windows/src/app.rs
+index 2636728..0b3af1e 100644
+--- a/crates/nsh-platform-windows/src/app.rs
++++ b/crates/nsh-platform-windows/src/app.rs
+@@ -431,6 +431,18 @@ impl AppView {
+         self.options.borrow().host.clone()
+     }
+ 
++    /// `f` hears, on this thread, whether a text field of the view has the
++    /// keyboard: true once a field is focused while the view's window has
++    /// the keyboard focus, false when it blurs or the window loses it. A
++    /// host whose window doesn't activate by itself (a panel, a sidebar)
++    /// takes the foreground on true, then gives the view's window the
++    /// keyboard focus again (`SetFocus`), and gives it back on false. `f`
++    /// may move the focus: it hears the changes that causes too. Replaces
++    /// the previous listener.
++    pub fn on_keyboard_focus(&self, f: impl Fn(bool) + 'static) {
++        crate::text_input::on_keyboard(&self.surface, Box::new(f));
++    }
++
+     /// The VM limits ([`AppOptions::limits`]) of the apps loaded from now
+     /// on: the JS heap, the stack, the time budgets of loading and of every
+     /// other call into JS, and the quotas (nodes, ops). The running app
+diff --git a/crates/nsh-platform-windows/src/text_input.rs b/crates/nsh-platform-windows/src/text_input.rs
+index f0dc288..2d6d563 100644
+--- a/crates/nsh-platform-windows/src/text_input.rs
++++ b/crates/nsh-platform-windows/src/text_input.rs
+@@ -132,7 +132,7 @@ use windows::{
+                     NI_COMPOSITIONSTR, NOTIFY_IME_INDEX,
+                 },
+                 KeyboardAndMouse::{
+-                    GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, SetKeyboardState, VK_BACK,
++                    GetFocus, GetKeyboardState, MAPVK_VK_TO_VSC, MapVirtualKeyW, SetKeyboardState, VK_BACK,
+                     VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_INSERT, VK_LEFT,
+                     VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_UP,
+                 },
+@@ -1429,6 +1429,41 @@ struct Focus {
+ thread_local! {
+     /// The focus of each surface of this thread, by surface key.
+     static FOCUS: RefCell<FxHashMap<u64, Focus>> = RefCell::default();
++    /// Who hears whether a surface's field has the keyboard
++    /// ([`crate::AppView::on_keyboard_focus`]), by surface key.
++    static KEYBOARD: RefCell<FxHashMap<u64, Rc<KeyboardListener>>> = RefCell::default();
++}
++
++struct KeyboardListener {
++    f: Box<dyn Fn(bool)>,
++    /// What it last heard.
++    has: Cell<bool>,
++}
++
++/// `f` hears whether a field of `surface` has the keyboard: a field is
++/// focused and the window showing it has the system's keyboard focus.
++pub(crate) fn on_keyboard(surface: &Surface, f: Box<dyn Fn(bool)>) {
++    let listener = Rc::new(KeyboardListener { f, has: Cell::new(false) });
++    KEYBOARD.with(|k| k.borrow_mut().insert(surface.key(), listener));
++}
++
++/// Tells the surface's listener when whether a field has the keyboard
++/// changed. `window_focused`: the window's focus as it changes (during
++/// `WM_KILLFOCUS` the system still reports the old one); otherwise read.
++fn report_keyboard(surface: &Surface, window_focused: Option<bool>) {
++    let Some(listener) = KEYBOARD.with(|k| k.borrow().get(&surface.key()).cloned()) else {
++        return;
++    };
++    let has = focused(surface).is_some_and(|view| {
++        window_focused.unwrap_or_else(|| {
++            // SAFETY: a plain query of this thread's focus.
++            unsafe { GetFocus() == crate::app_window::hwnd_showing(surface, &view) }
++        })
++    });
++    // Called outside every borrow: the listener may move the focus again.
++    if listener.has.replace(has) != has {
++        (listener.f)(has);
++    }
+ }
+ 
+ /// The input of a view: a function, so that the view's state is not
+@@ -1534,6 +1569,7 @@ fn drop_quietly(surface: &Surface, field: &NshView) {
+     });
+     update_ime(surface);
+     blink::update();
++    report_keyboard(surface, None);
+ }
+ 
+ /// The surface stopped (its views are detached): its focused field goes
+@@ -1551,12 +1587,14 @@ pub(crate) fn stopped(surface: &Surface) {
+     // Dropped outside the borrow: the field's editor drops with it.
+     drop(view);
+     blink::update();
++    report_keyboard(surface, None);
+ }
+ 
+ /// The surface's window was destroyed: forgets its focus entirely.
+ pub(crate) fn destroyed(surface: &Surface) {
+     stopped(surface);
+     FOCUS.with(|f| f.borrow_mut().remove(&surface.key()));
++    KEYBOARD.with(|k| k.borrow_mut().remove(&surface.key()));
+ }
+ 
+ fn window_active(surface: &Surface) -> bool {
+@@ -1616,6 +1654,7 @@ fn set_focus(surface: &Rc<Surface>, view: Option<&NshView>) {
+     }
+     update_ime(surface);
+     blink::update();
++    report_keyboard(surface, None);
+ }
+ 
+ // --- The IME -----------------------------------------------------------------
+@@ -2201,6 +2240,7 @@ pub(crate) fn window_focus(surface: &Rc<Surface>, focused_window: bool) {
+         update_ime(surface);
+     }
+     blink::update();
++    report_keyboard(surface, Some(focused_window));
+ }
+ 
+ /// `lparam` of a mouse message at the window's client pixel `(x, y)`.
