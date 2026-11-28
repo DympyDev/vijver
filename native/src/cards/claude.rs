@@ -40,8 +40,20 @@ fn pulses(state: &str) -> bool {
     matches!(state, "working" | "tool" | "approval")
 }
 
-/// A session's state dot; it pulses (Pond's 1.4 s) while something is going on.
-fn dot(session: impl Fn() -> Session + 'static, blink: Signal<bool>) -> View {
+/// Pond's 1.4 s pulse, drawn in steps: an opacity transition makes the sidebar draw at
+/// the display's full rate (120 frames a second here) for as long as a session works,
+/// a quarter of a core and more; 12 steps a cycle look the same on an 8 px dot.
+const PULSE_STEPS: u32 = 12;
+const PULSE: Duration = Duration::from_millis(1400);
+
+/// The dot's opacity at `step` of the pulse: 1 → 0.35 → 1.
+fn pulse_opacity(step: u32) -> f32 {
+    let x = step as f32 / PULSE_STEPS as f32;
+    1.0 - 0.65 * (1.0 - (2.0 * x - 1.0).abs())
+}
+
+/// A session's state dot; it pulses while something is going on.
+fn dot(session: impl Fn() -> Session + 'static, step: Signal<u32>) -> View {
     let s = std::rc::Rc::new(session);
     let s2 = s.clone();
     view()
@@ -50,9 +62,7 @@ fn dot(session: impl Fn() -> Session + 'static, blink: Signal<bool>) -> View {
         .flex_shrink_0()
         .rounded(move || px(4.0 * theme().control_roundness))
         .bg(move || color_of(&s().state, &theme()))
-        .opacity(move || if pulses(&s2().state) && blink.get() { 0.35f32 } else { 1.0 })
-        .transition_opacity()
-        .duration(700.0)
+        .opacity(move || if pulses(&s2().state) { pulse_opacity(step.get()) } else { 1.0 })
 }
 
 pub fn claude_card() -> impl IntoElement {
@@ -63,8 +73,15 @@ pub fn claude_card() -> impl IntoElement {
     };
     let sessions = move || state.get().map(|c| c.sessions).unwrap_or_default().into_iter().filter(|s| show_idle() || s.state != "idle").collect::<Vec<_>>();
     let attention = move || sessions().iter().filter(|s| waiting(&s.state)).count();
-    let blink = signal(false);
-    set_interval(Duration::from_millis(700), move || blink.update(|b| *b = !*b));
+    // The pulse moves only while a session pulses, so an idle card draws nothing.
+    let step = signal(0u32);
+    set_interval(PULSE / PULSE_STEPS, move || {
+        if untracked(|| sessions().iter().any(|s| pulses(&s.state))) {
+            step.update(|s| *s = (*s + 1) % PULSE_STEPS);
+        } else if step.get_untracked() != 0 {
+            step.set(0);
+        }
+    });
     let error = signal(String::new());
     let clear_at = signal(0u32);
 
@@ -120,7 +137,7 @@ pub fn claude_card() -> impl IntoElement {
             .transition_colors()
             .hover(|st| st.bg(tok(|t| fade(t.card_text, 0.05))))
             .on_press(move || open(get().id))
-            .child(dot(get, blink))
+            .child(dot(get, step))
             .child(
                 view()
                     .flex_1()
@@ -203,7 +220,7 @@ pub fn claude_card() -> impl IntoElement {
                 .justify_center()
                 .hover(|st| st.bg(tok(|t| fade(t.card_text, 0.05))))
                 .on_press(move || open(s.get().id))
-                .child(dot(move || s.get(), blink))
+                .child(dot(move || s.get(), step))
         }));
 
     card()
@@ -218,4 +235,17 @@ pub fn claude_card() -> impl IntoElement {
         )
         .child(expanded)
         .child(compact)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pulse_dims_to_its_middle_and_back() {
+        assert_eq!(pulse_opacity(0), 1.0);
+        assert!((pulse_opacity(PULSE_STEPS / 2) - 0.35).abs() < 1e-6);
+        assert!((pulse_opacity(PULSE_STEPS / 4) - pulse_opacity(PULSE_STEPS * 3 / 4)).abs() < 1e-6);
+        assert!((1..PULSE_STEPS).all(|s| (0.35..1.0).contains(&pulse_opacity(s))));
+    }
 }

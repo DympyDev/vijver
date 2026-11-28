@@ -146,6 +146,14 @@ pub fn card_unclipped() -> View {
         .transition_colors()
         .hover(|s| s.bg(tok(|t| t.card_hover_fill)))
         .group();
+    // Glass: the system's blur of whatever is behind the sidebar, under the card's own
+    // box and corners (NSH's host backdrop brush; it keeps drawing although the sidebar
+    // never takes the focus). The Tauri app can't blur the windows behind, so there
+    // `card-backdrop: "none"` shows them sharp; `"wallpaper"` (below) is Pond's look.
+    card = card.windows_backdrop(move || {
+        let t = theme();
+        (t.glass && !t.card_backdrop).then(nsh_core::WindowsBackdrop::default)
+    });
     if let Some(crate::backdrop::Backdrop(strip)) = use_context::<crate::backdrop::Backdrop>() {
         // Glass over the wallpaper: the sidebar's strip, placed so the part behind this
         // card shows (CSS's `background-attachment: fixed`), under the card's tint.

@@ -111,8 +111,8 @@ The calendar is two files: `popup.rs` (state, placement, the window, ~150 lines)
   `sizeToContent`.
 - **Real acrylic under the panel's own corners.** `windows_backdrop` draws the system blur under one view's rounded
   box in a transparent window, instead of DWM acrylic over a whole window with DWM's 0 / 4 / 8 px corners. The same
-  call may fix the roadmap's "glass cards can't blur the windows behind the sidebar" (not tried yet: the docs say
-  the host backdrop brush follows the window, and the sidebar is never focused).
+  call fixes the roadmap's "glass cards can't blur the windows behind the sidebar": tried on the cards, the host
+  backdrop brush keeps drawing although the sidebar is never focused (see the glass cards item below).
 - **Focus by window kind.** `popup` windows take the focus, close on Escape and blur; Vijver only remembers the
   previous foreground window and gives it back when the popup closes by Escape or a second click on the clock.
 - **Placement from the real AppBar rect.** NSH reports window moves once they settle, so the popup reads the
@@ -269,7 +269,11 @@ system at the bottom).
 - [x] Claude Code card (`cards/claude.rs`, 221 lines against 237) and `vijver-rs hook`: checked with the real
   sessions (titles, states, "waiting" count, pulsing dots, collapsed dots); it reads the state files the hooks the
   Tauri app installed keep writing. Not checked: opening a session (a click). Settings' Claude Code widget
-  settings install the hooks, point them at `vijver-rs` or remove them (not clicked: it edits Claude's settings)
+  settings install the hooks, point them at `vijver-rs` or remove them (not clicked: it edits Claude's settings).
+  Fixed since: the pulsing dot was an endless opacity transition, so the sidebar drew at the display's full
+  120 frames a second for as long as a session worked (release build: 12 s of CPU per 20 s, 0.3 s without the
+  card). The pulse now moves in 12 steps per 1.4 s cycle, only while a session pulses: 8–9 frames a second
+  and 1.2 s of CPU per 20 s with a session working (`pulse_opacity` has a test)
 - [x] Toasts beside the collapsed sidebar (`toast.rs`, 93 lines against 123): a window that never takes the focus,
   sized to its card, reusing the center's card; checked with a test toast (placement, no focus taken, gone after
   8 s, none while expanded). Not checked: its hover, dismiss and click
@@ -353,6 +357,15 @@ system at the bottom).
   Settings: the service (WMI, `brightness_set`), its indicator inline above the controls or in the OSD
   window (`osd.rs`), Settings' Screen brightness slider (`settings/pages.rs`) and the indicators toggle. The
   Tauri app has no brightness card or IPC
+- [x] Glass cards blur the windows behind them, which the Tauri app can't: on a glass theme without the
+  wallpaper backdrop (`card-backdrop: "none"`, Daylight, North, Hazel, Wisteria, Linen), each card has NSH's
+  `windows_backdrop` (the system blur under its own box and corners, `ui::card`), under its tint. The Tauri
+  app shows those windows sharp; themes keep working in both. The blur radius is the system's
+  (`card-blur` and `card-saturation` only shape the wallpaper backdrop). Checked on a scratch config with
+  35 % cards over a terminal: sharp text through the cards without it, frosted with it, while another app
+  had the focus; collapsed and expanded; North's 82 % cards frosted. Cost, release build, idle, 20 s:
+  0.4–0.5 s of CPU for Vijver either way, dwm's load unchanged within its noise. Wallpaper fit modes and
+  per-monitor wallpapers (below) matter less now: the system blur shows whatever is really behind
 - [x] Glass cards over the blurred wallpaper (`card-backdrop: wallpaper`; `backdrop.rs` and
   `services/wallpaper.rs`, 290 lines with tests against 161 for `backdrop.svelte.ts` and `shell/wallpaper.rs`):
   each sidebar renders its strip of the wallpaper in Rust (decoded by the shell, so any format; placed as
