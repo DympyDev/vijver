@@ -185,3 +185,216 @@ mod tests {
         assert!((p[0] - p[1]).abs() < 1e-3 && (p[1] - p[2]).abs() < 1e-3);
     }
 }
+
+// ---------- suggested wallpapers (a theme's `"wallpaper"`) ----------
+
+/// A theme's suggested wallpaper: an image file, or a CSS linear gradient Vijver
+/// renders at the screen's size.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Suggestion {
+    File(std::path::PathBuf),
+    Gradient(String),
+}
+
+/// `%NAME%` replaced with the environment variable (as Windows paths write them).
+fn expand_env(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(start) = rest.find('%') {
+        let Some(len) = rest[start + 1..].find('%') else { break };
+        let name = &rest[start + 1..start + 1 + len];
+        out.push_str(&rest[..start]);
+        match std::env::var(name) {
+            Ok(v) if !name.is_empty() => out.push_str(&v),
+            _ => out.push_str(&rest[start..start + len + 2]),
+        }
+        rest = &rest[start + len + 2..];
+    }
+    out + rest
+}
+
+/// A theme's `"wallpaper"` value as a suggestion: a gradient that parses, or an image
+/// file that exists (absolute, with `%VARIABLES%`, or relative to `theme_dir`).
+pub fn suggestion(value: &str, theme_dir: Option<&std::path::Path>) -> Option<Suggestion> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if value.starts_with("linear-gradient(") {
+        return parse_gradient(value).map(|_| Suggestion::Gradient(value.to_string()));
+    }
+    let path = std::path::PathBuf::from(expand_env(value));
+    let path = if path.is_absolute() { path } else { theme_dir?.join(path) };
+    path.is_file().then_some(Suggestion::File(path))
+}
+
+/// `linear-gradient(<angle>deg, <colour> [<pos>%], ...)` as (angle, [r, g, b, pos 0-1]).
+/// Without an angle it runs top to bottom (180deg); stops without a position spread evenly.
+pub fn parse_gradient(g: &str) -> Option<(f32, Vec<[f32; 4]>)> {
+    let inner = g.trim().strip_prefix("linear-gradient(")?.strip_suffix(')')?;
+    // Split on commas outside parentheses (rgba(...) has its own).
+    let mut parts = Vec::new();
+    let (mut depth, mut start) = (0, 0);
+    for (i, ch) in inner.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(inner[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(inner[start..].trim());
+    let mut angle = 180.0;
+    if let Some(a) = parts.first().and_then(|p| p.strip_suffix("deg")).and_then(|a| a.trim().parse::<f32>().ok()) {
+        angle = a;
+        parts.remove(0);
+    }
+    let mut stops: Vec<(nsh_core::prelude::Rgba, Option<f32>)> = Vec::new();
+    for p in parts {
+        let (color, pos) = match p.rsplit_once(' ') {
+            Some((c, pos)) if pos.ends_with('%') => (c.trim(), pos.trim_end_matches('%').parse::<f32>().ok().map(|v| v / 100.0)),
+            _ => (p, None),
+        };
+        stops.push((crate::theme::parse_color(color)?, pos));
+    }
+    if stops.len() < 2 {
+        return None;
+    }
+    let n = stops.len() - 1;
+    let out = stops
+        .iter()
+        .enumerate()
+        .map(|(i, (c, pos))| [c.r, c.g, c.b, pos.unwrap_or(i as f32 / n as f32).clamp(0.0, 1.0)])
+        .collect();
+    Some((angle, out))
+}
+
+/// The gradient as RGBA pixels, the way CSS lays a linear gradient over a box, with a
+/// little dither so dark gradients don't band.
+fn render_gradient(spec: &str, w: u32, h: u32) -> Option<Vec<u8>> {
+    let (angle, stops) = parse_gradient(spec)?;
+    let a = angle.to_radians();
+    let (dx, dy) = (a.sin(), -a.cos());
+    let len = (w as f32 * dx.abs() + h as f32 * dy.abs()).max(1.0);
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let t = (((x as f32 + 0.5 - w as f32 / 2.0) * dx + (y as f32 + 0.5 - h as f32 / 2.0) * dy) / len + 0.5).clamp(0.0, 1.0);
+            let i = stops.iter().position(|s| s[3] >= t).unwrap_or(stops.len() - 1);
+            let c = if i == 0 {
+                [stops[0][0], stops[0][1], stops[0][2]]
+            } else {
+                let (s0, s1) = (stops[i - 1], stops[i]);
+                let f = if s1[3] > s0[3] { (t - s0[3]) / (s1[3] - s0[3]) } else { 1.0 };
+                [s0[0] + (s1[0] - s0[0]) * f, s0[1] + (s1[1] - s0[1]) * f, s0[2] + (s1[2] - s0[2]) * f]
+            };
+            // A hash of the position, -0.5..0.5 of a step.
+            let noise = ((x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) % 1000) as f32 / 1000.0 - 0.5;
+            for ch in c {
+                px.push((ch * 255.0 + noise).round().clamp(0.0, 255.0) as u8);
+            }
+            px.push(255);
+        }
+    }
+    Some(px)
+}
+
+/// A small picture of the suggestion for the Appearance page, as `ui::app_icon` takes
+/// it: a data URL for a gradient, the shell's thumbnail key for a file.
+pub fn thumbnail_key(s: &Suggestion) -> Option<String> {
+    match s {
+        Suggestion::File(p) => Some(format!("thumb:{}", p.display())),
+        Suggestion::Gradient(g) => {
+            use base64::Engine;
+            let (w, h) = (160, 100);
+            let png = crate::services::icons::encode_png(w, h, &render_gradient(g, w, h)?).ok()?;
+            Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
+        }
+    }
+}
+
+/// Where a gradient suggestion is rendered to (one file per gradient).
+fn rendered_path(spec: &str) -> std::path::PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    spec.hash(&mut h);
+    crate::paths::local_dir().join("wallpapers").join(format!("gradient-{:016x}.png", h.finish()))
+}
+
+/// The file a suggestion sets as the wallpaper.
+fn file_of(s: &Suggestion) -> std::path::PathBuf {
+    match s {
+        Suggestion::File(p) => p.clone(),
+        Suggestion::Gradient(g) => rendered_path(g),
+    }
+}
+
+/// The suggestion is the wallpaper now.
+pub fn in_use(s: &Suggestion, current: &str) -> bool {
+    file_of(s).to_string_lossy().eq_ignore_ascii_case(current)
+}
+
+/// Make the suggestion the desktop wallpaper (rendering a gradient first, at the
+/// primary screen's size). Blocks: call it off the UI thread.
+pub fn apply(app: &AppHandle, s: &Suggestion) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE};
+    let path = file_of(s);
+    if let Suggestion::Gradient(g) = s {
+        if !path.is_file() {
+            // SAFETY: plain metric queries.
+            let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN).max(640) as u32, GetSystemMetrics(SM_CYSCREEN).max(480) as u32) };
+            let px = render_gradient(g, w, h).ok_or("the gradient doesn't parse")?;
+            let png = crate::services::icons::encode_png(w, h, &px)?;
+            std::fs::create_dir_all(path.parent().ok_or("no folder")?).map_err(|e| e.to_string())?;
+            std::fs::write(&path, png).map_err(|e| e.to_string())?;
+        }
+    }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    // SAFETY: `wide` is a NUL-terminated path that outlives the call.
+    unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(wide.as_ptr() as *mut _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) }.map_err(|e| e.to_string())?;
+    log::info!("wallpaper: {}", path.display());
+    refresh(app);
+    Ok(())
+}
+
+#[cfg(test)]
+mod suggestion_tests {
+    use super::*;
+
+    #[test]
+    fn parses_gradients_and_paths() {
+        let (angle, stops) = parse_gradient("linear-gradient(150deg, #6B5236 0%, rgba(62, 46, 30, 1) 50%, #1E160E 100%)").unwrap();
+        assert_eq!(angle, 150.0);
+        assert_eq!(stops.len(), 3);
+        assert!((stops[1][3] - 0.5).abs() < 1e-6);
+        // No angle, no positions: top to bottom, evenly.
+        let (angle, stops) = parse_gradient("linear-gradient(#000000, #FFFFFF, #000000)").unwrap();
+        assert_eq!(angle, 180.0);
+        assert!((stops[1][3] - 0.5).abs() < 1e-6);
+        assert!(parse_gradient("linear-gradient(#000000)").is_none());
+        assert!(suggestion("linear-gradient(nonsense)", None).is_none());
+        assert_eq!(expand_env("%NO_SUCH_VAR_X%\\a"), "%NO_SUCH_VAR_X%\\a");
+        assert!(suggestion("does-not-exist.jpg", Some(std::path::Path::new("C:\\"))).is_none());
+    }
+
+    #[test]
+    fn bundled_themes_suggest_a_wallpaper() {
+        for (id, json) in crate::theme::BUNDLED {
+            let v: serde_json::Value = serde_json::from_str(json).unwrap();
+            let w = v["wallpaper"].as_str().unwrap_or_else(|| panic!("{id} has no wallpaper"));
+            // A gradient that parses, or one of Windows' own wallpapers.
+            assert!(parse_gradient(w).is_some() || w.starts_with(r"%SystemRoot%\Web\Wallpaper\"), "{id}: {w}");
+        }
+    }
+
+    #[test]
+    fn renders_top_to_bottom() {
+        let px = render_gradient("linear-gradient(180deg, #000000 0%, #FFFFFF 100%)", 4, 10).unwrap();
+        assert!(px[0] < 30, "top is dark");
+        assert!(px[9 * 4 * 4] > 225, "bottom is light");
+    }
+}

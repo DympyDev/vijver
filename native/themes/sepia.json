@@ -5,6 +5,7 @@
   "style": "glass",
   "extends": "unthemed",
   "source": "Vijver, after Hazel (pond-interface@7825829 shell/themes/Hazel.qml, BSD-3-Clause, Butterfly Interaction Inc.)",
+  "wallpaper": "linear-gradient(150deg, #7A5E3C 0%, #45331F 50%, #1F170E 100%)",
   "tokens": {
     "text": "#F6EBD6",
     "accent": "#E3BE80",

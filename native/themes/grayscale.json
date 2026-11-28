@@ -5,6 +5,7 @@
   "style": "solid",
   "extends": "unthemed",
   "source": "Vijver",
+  "wallpaper": "linear-gradient(160deg, #4D4D4D 0%, #262626 55%, #111111 100%)",
   "tokens": {
     "text": "#F2F2F2",
     "accent": "#E6E6E6",

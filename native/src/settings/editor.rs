@@ -268,6 +268,7 @@ pub fn editor(id: Option<String>, base: String, on_close: impl Fn() + Copy + 'st
             extends: Some(b.map(|b| b.id.clone()).unwrap_or_else(|| theme::FALLBACK.into())),
             tokens: Tokens::new(),
             user: false,
+            wallpaper: String::new(),
         }
     };
     let draft = loaded.clone().unwrap_or_else(fresh);
@@ -364,6 +365,7 @@ fn aside(ed: Ed, on_close: impl Fn() + Copy + 'static) -> View {
         ))
         .child(label_field("Name", line_input(move || ed.draft.with(|d| d.label.clone()), "", move |s| ed.change("label", |d| d.label = s))))
         .child(label_field("Description", line_input(move || ed.draft.with(|d| d.description.clone()), "One line for the picker", move |s| ed.change("description", |d| d.description = s))))
+        .child(label_field("Wallpaper", line_input(move || ed.draft.with(|d| d.wallpaper.clone()), "Image file or linear-gradient(…)", move |s| ed.change("wallpaper", |d| d.wallpaper = s))))
         .child(label_field(
             "Based on",
             view().flex_row().flex_wrap().gap(px(4.0)).child(each(

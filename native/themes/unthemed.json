@@ -4,6 +4,7 @@
   "description": "Solid dark cards, no blur. Pond's classic look, and the base every other theme builds on.",
   "style": "solid",
   "source": "pond-interface@7825829 shell/themes/Unthemed.qml, status colours from Daylight.qml (BSD-3-Clause, Butterfly Interaction Inc.)",
+  "wallpaper": "linear-gradient(160deg, #2B2534 0%, #18161C 55%, #0C0B0E 100%)",
   "tokens": {
     "text": "#FFFFFF",
     "accent": "#CBA6F7",

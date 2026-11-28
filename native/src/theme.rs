@@ -479,6 +479,33 @@ pub struct Draft {
     pub extends: Option<String>,
     pub tokens: Tokens,
     pub user: bool,
+    /// The theme's own `"wallpaper"` (empty: none, or the one it extends suggests).
+    pub wallpaper: String,
+}
+
+fn own_wallpaper(file: &Value) -> String {
+    file.get("wallpaper").and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// The theme's suggested wallpaper: its own `"wallpaper"`, else the nearest one along
+/// its `extends` chain (not Unthemed's when Unthemed is only the implicit base).
+pub fn wallpaper(id: &str) -> Option<crate::services::wallpaper::Suggestion> {
+    let mut seen = Vec::new();
+    let mut next = Some(id.to_string());
+    while let Some(cur) = next.take() {
+        if seen.contains(&cur) || seen.len() > 8 {
+            break;
+        }
+        let file = read_file(&cur)?;
+        let own = own_wallpaper(&file);
+        if !own.is_empty() {
+            let dir = if is_user(&cur) { user_dir() } else { None };
+            return crate::services::wallpaper::suggestion(&own, dir.as_deref());
+        }
+        next = file.get("extends").and_then(Value::as_str).map(str::to_string);
+        seen.push(cur);
+    }
+    None
 }
 
 fn own_tokens(file: &Value) -> Tokens {
@@ -500,6 +527,7 @@ pub fn draft_of(id: &str) -> Option<Draft> {
         extends: file.get("extends").and_then(Value::as_str).map(str::to_string),
         tokens: own_tokens(&file),
         user: is_user(id),
+        wallpaper: own_wallpaper(&file),
     })
 }
 
@@ -534,6 +562,9 @@ pub fn to_json(draft: &Draft, id: Option<&str>) -> String {
     json.insert("style".into(), if draft.glass { "glass" } else { "solid" }.into());
     if let Some(base) = draft.extends.as_ref().filter(|b| Some(b.as_str()) != id) {
         json.insert("extends".into(), base.clone().into());
+    }
+    if !draft.wallpaper.trim().is_empty() {
+        json.insert("wallpaper".into(), draft.wallpaper.trim().into());
     }
     json.insert("tokens".into(), Value::Object(draft.tokens.iter().map(|(k, v)| (k.clone(), v.clone())).collect()));
     serde_json::to_string_pretty(&Value::Object(json)).unwrap_or_default()
@@ -605,6 +636,7 @@ pub fn paste() -> Result<Draft, String> {
         extends: file.get("extends").and_then(Value::as_str).map(str::to_string),
         tokens: own_tokens(&file),
         user: false,
+        wallpaper: own_wallpaper(&file),
     })
 }
 

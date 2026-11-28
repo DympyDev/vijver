@@ -250,9 +250,62 @@ pub fn appearance(open_page: impl Fn(&'static str) + Copy + 'static, navigate: i
                     ),
                 ))
                 .child(row(nav_row("Sidebar", move || SharedString::from(format!("{} widgets", shown())), true, || false, move || open_page("sidebar"))))
+                .child(suggested_wallpaper())
                 .child(row(nav_row("Wallpaper", "Windows", true, || false, move || navigate("ms-settings:personalization-background"))))
                 .child(row(nav_row("Display", "Windows", true, || false, move || navigate("ms-settings:display")))),
         )
+}
+
+/// The theme on screen's suggested wallpaper (its `"wallpaper"`): a thumbnail and Use,
+/// which makes it the desktop wallpaper. Hidden when the theme suggests none.
+fn suggested_wallpaper() -> View {
+    use crate::services::wallpaper::{self, Suggestion, WallpaperState};
+    let current = hub::subscribe::<WallpaperState>("wallpaper");
+    let suggestion = computed(move || crate::theme::wallpaper(&theme().id));
+    let busy = signal(false);
+    let in_use = move || suggestion.get().zip(current.get()).is_some_and(|(s, c)| wallpaper::in_use(&s, &c.path));
+    // A file's thumbnail comes from the shell (async); a gradient's is drawn here.
+    let thumb = move || match suggestion.get() {
+        Some(s @ Suggestion::File(_)) => wallpaper::thumbnail_key(&s).and_then(|k| app_icon(&k)),
+        Some(s) => wallpaper::thumbnail_key(&s),
+        None => None,
+    };
+    let control = view()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .child(
+            view()
+                .w(px(64.0))
+                .h(px(40.0))
+                .rounded(px(6.0))
+                .overflow_hidden()
+                .border_1()
+                .border_color(tok(|t| t.panel_outline))
+                .bg(tok(|t| fade(t.panel_text, 0.08)))
+                .child(when(move || thumb().is_some(), move || {
+                    image(move || SharedString::from(thumb().unwrap_or_default())).absolute().inset_0().object_fit(nsh_core::ResizeMode::Cover)
+                })),
+        )
+        .child(
+            pill(move || SharedString::from(if busy.get() { "Setting…" } else if in_use() { "In use" } else { "Use" }), true, move || {
+                let Some(s) = suggestion.get_untracked() else { return };
+                if busy.get_untracked() || in_use() {
+                    return;
+                }
+                busy.set(true);
+                spawn(async move {
+                    match background(async move { wallpaper::apply(&AppHandle, &s) }).await {
+                        Ok(Err(e)) => log::warn!("wallpaper: {e}"),
+                        Err(e) => log::warn!("wallpaper: {e:?}"),
+                        _ => {}
+                    }
+                    busy.set(false);
+                });
+            })
+            .opacity(move || if in_use() { 0.5f32 } else { 1.0 }),
+        );
+    row(control_row("Suggested wallpaper", move || SharedString::from(format!("From {}", theme().label)), control)).hide_if(move || suggestion.get().is_none())
 }
 
 // ---------- System ----------

@@ -5,6 +5,7 @@
   "style": "glass",
   "extends": "unthemed",
   "source": "Vijver",
+  "wallpaper": "%SystemRoot%\\Web\\Wallpaper\\Windows\\img0.jpg",
   "tokens": {
     "text": "#1A1A1A",
     "accent": "windows",

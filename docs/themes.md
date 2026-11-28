@@ -23,7 +23,7 @@ dark = "dark"
 
 In **Settings → Appearance**, hover a theme and choose **Customize** (bundled themes) or **Edit** (yours), or pick the **New theme** tile.
 
-- Name, description, the theme it's based on, and glass or solid style on the left, with a live preview.
+- Name, description, suggested wallpaper, the theme it's based on, and glass or solid style on the left, with a live preview.
 - On the right, the semantic tokens in their sections (Base, Type, Cards, Panels, Overlay, Controls, Status), and a collapsed **Advanced** section with the per-element tokens (below), with a search box over all of them. Colours have a swatch with a colour picker (area, hue, opacity) and the value as text; radii, roundness and dim have a slider; fonts show a sample and suggest bundled and installed families as you type; gradients are edited as text. A dot marks tokens this theme sets; the reset arrow goes back to the inherited value (for an advanced token: back to following the semantic ones).
 - **Start from colours** (above the sections): pick a background and an accent (and a text colour, automatic by default), and **Fill in colours** sets every colour from them in the theme's glass or solid style: text tinted by the background, cards, panels, controls, and status colours deep on a light background and bright on a dark one. Fine-tune from there.
 - **Contrast:** text that's hard to read on its background (below 4.5:1, WCAG AA) gets a note under its row and a line under the buttons; clicking the line opens that token. Pairs checked: text and panel text on the panel fill, card text on the card fill, text on the accent. A see-through fill is checked over both a white and a black window behind it, and the worse counts.
@@ -55,6 +55,7 @@ In **Settings → Appearance**, hover a theme and choose **Customize** (bundled 
 | `description` | One line, shown as the tile's tooltip. |
 | `style` | `"glass"`: sidebar cards are translucent over a blur of what's behind them, popups and the settings overlay get the system blur too. `"solid"`: opaque cards. Inherited when left out. (`"translucent": true/false` from before format 1 still works.) |
 | `extends` | Another theme id (bundled or yours) to start from. |
+| `wallpaper` | A wallpaper that suits the theme (optional): an image file, absolute (`%SystemRoot%`-style variables work) or next to the theme file, or a CSS `linear-gradient(<angle>deg, <colour> <pos>%, …)` that Vijver renders at the screen's size. **Settings → Appearance** shows it for the theme in use, with **Use** to make it the desktop wallpaper; nothing changes until you click it. A theme without one suggests the wallpaper of the theme it extends. Light and Dark suggest Windows 11's own Bloom wallpapers; the others suggest gradients in their colours. |
 | `tokens` | Only what this theme changes. |
 
 **Inheritance:** a theme starts from `extends`, and anything still missing comes from Unthemed (which sets every semantic token), so every theme covers every surface even if it sets one token. Ids starting with `_` are hidden from the picker, for building blocks other themes extend.
