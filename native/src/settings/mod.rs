@@ -2,9 +2,13 @@
 //! `windows/settings/Settings.svelte`): a dimmed overlay over the whole screen with the
 //! category cards and session buttons revealed in a shuffled stagger, the power-mode
 //! selector on the right edge and the updates badge at the bottom; pages open as a
-//! centred modal. Escape goes back a page, then closes; clicking the dim closes.
+//! centred modal. Escape, the modal's corner button and a click on the dim all go back
+//! a level (a sub-page to its page, a page to the cards, the cards close); a sub-page
+//! shows where it came from ("Sidebar › Clock") and an arrow instead of ×. On the
+//! pages that change the sidebar it shows above the blur, as a live preview.
 //!
-//! Pages: Appearance (the theme grid, brightness, the Sidebar page), System and
+//! Pages: Appearance (the theme grid, brightness, wallpaper), Sidebar (the widget
+//! manager, and a page per widget), System and
 //! Information, and the theme editor (from the theme grid).
 
 mod controls;
@@ -56,6 +60,8 @@ thread_local! {
     static SCROLL_END: Cell<bool> = const { Cell::new(false) };
     /// The theme editor's target: a theme of yours to edit, or None for a new one, and its base.
     static EDITING: std::cell::RefCell<(Option<String>, String)> = std::cell::RefCell::new((None, crate::theme::FALLBACK.into()));
+    /// The widget the "widget" page shows (Settings → Sidebar → a widget).
+    static WIDGET: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
 fn state() -> Signal<Option<Open>> {
@@ -141,8 +147,27 @@ fn edit_theme(id: Option<String>, base: String) {
     open_page("theme-editor");
 }
 
+/// A page that changes the sidebar is open (Appearance, Sidebar and their sub-pages):
+/// the sidebar shows above Settings, as a preview.
+fn previewing() -> bool {
+    matches!(pages().get().last().copied(), Some("appearance" | "theme-editor" | "sidebar" | "widget"))
+}
+
 fn open_page(page: &'static str) {
     pages().update(|p| p.push(page));
+}
+
+/// A widget's own page, over the Sidebar page.
+fn open_widget(name: String) {
+    WIDGET.with(|w| *w.borrow_mut() = name);
+    open_page("widget");
+}
+
+/// Open Settings over `cx`'s screen at a widget's page (Escape goes back to the
+/// Sidebar page): the weather card without a place, a widget waiting for permission.
+pub fn open_widget_page(cx: SidebarCx, name: &str) {
+    open(cx, "sidebar");
+    open_widget(name.to_string());
 }
 
 fn back() {
@@ -208,20 +233,21 @@ fn attributes() -> WindowAttributes {
 /// The settings window, while it's open (in the app root).
 pub fn settings_window() -> impl IntoElement {
     // The sidebar on Settings' screen steps below it while it's open, so the dim covers
-    // it too (appbar::set_covered).
-    let covered = std::rc::Rc::new(Cell::new(None::<isize>));
+    // it too (appbar::set_covered); on the pages that change it, it comes back above,
+    // over the blur, as a preview of the changes (`previewing`).
+    let covered = std::rc::Rc::new(Cell::new(None::<(isize, bool)>));
     effect(move || {
-        let now = state().get().and_then(|o| o.cx.hwnd.get());
+        let now = state().get().and_then(|o| o.cx.hwnd.get()).map(|h| (h, !previewing()));
         let before = covered.replace(now);
         if before != now {
             spawn(async move {
                 let _ = run_on_main_thread(move || {
                     let bar = |h: isize| windows::Win32::Foundation::HWND(h as *mut _);
-                    if let Some(h) = before {
+                    if let Some((h, _)) = before.filter(|(h, _)| now.map(|n| n.0) != Some(*h)) {
                         crate::appbar::set_covered(bar(h), false);
                     }
-                    if let Some(h) = now {
-                        crate::appbar::set_covered(bar(h), true);
+                    if let Some((h, cover)) = now {
+                        crate::appbar::set_covered(bar(h), cover);
                     }
                 })
                 .await;
@@ -249,8 +275,8 @@ pub fn settings_window() -> impl IntoElement {
 }
 
 /// Pond: cards appear one by one in a random order, 28 ms apart.
-fn shuffled() -> [usize; 8] {
-    let mut order = [0, 1, 2, 3, 4, 5, 6, 7];
+fn shuffled() -> [usize; 9] {
+    let mut order = [0, 1, 2, 3, 4, 5, 6, 7, 8];
     let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() as u64).unwrap_or(7) | 1;
     for i in (1..order.len()).rev() {
         seed ^= seed << 13;
@@ -269,12 +295,16 @@ fn reveal_style(v: View, shown: impl Fn() -> bool + Copy + 'static) -> View {
         .pointer_events(move || if shown() { PointerEvents::Auto } else { PointerEvents::None })
 }
 
-fn category(name: &'static str, glyph: &'static str, size: (f32, f32), shown: impl Fn() -> bool + Copy + 'static, on_press: impl Fn() + 'static) -> View {
+/// A category card: square, or `half` height (two stacked in one square's place, as
+/// Appearance and Sidebar are), with the glyph at the top left and the name below.
+fn category(name: &'static str, glyph: &'static str, size: (f32, f32), half: bool, shown: impl Fn() -> bool + Copy + 'static, on_press: impl Fn() + 'static) -> View {
     let hovered = signal(false);
+    // The half card's glyph and name a little smaller, so both fit its 127 px.
+    let (inset, glyph_box, scale, name_size, name_bottom) = if half { (24.0, 36.0, 0.75, 28.0, 18.0) } else { (30.0, 48.0, 1.0, 32.0, 26.0) };
     reveal_style(
         view()
             .w(px(264.0))
-            .h(px(264.0))
+            .h(px(if half { 127.0 } else { 264.0 }))
             .rounded(move || px(theme().panel_radius * 2.0))
             .overflow_hidden()
             .bg(move || {
@@ -290,23 +320,23 @@ fn category(name: &'static str, glyph: &'static str, size: (f32, f32), shown: im
             .child(
                 view()
                     .absolute()
-                    .left(px(30.0))
-                    .top(px(30.0))
-                    .w(px(48.0))
-                    .h(px(48.0))
+                    .left(px(inset))
+                    .top(px(inset))
+                    .w(px(glyph_box))
+                    .h(px(glyph_box))
                     .items_center()
                     .justify_center()
                     // Pond's illustrations are white; on light themes they're dark.
-                    .child(image(icon_path(glyph)).w(px(size.0)).h(px(size.1)).tint_color(tok(|t| if t.light { Rgba { r: 0.1, g: 0.1, b: 0.1, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }))),
+                    .child(image(icon_path(glyph)).w(px(size.0 * scale)).h(px(size.1 * scale)).tint_color(tok(|t| if t.light { Rgba { r: 0.1, g: 0.1, b: 0.1, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }))),
             )
             .child(
                 text(name)
                     .absolute()
-                    .left(px(30.0))
-                    .bottom(px(26.0))
+                    .left(px(inset))
+                    .bottom(px(name_bottom))
                     .font_family(move || SharedString::from(theme().font_display))
-                    .text_size(px(32.0))
-                    .letter_spacing(px(-0.64))
+                    .text_size(px(name_size))
+                    .letter_spacing(px(-name_size * 0.02))
                     .text_color(tok(|t| t.text)),
             ),
         shown,
@@ -504,23 +534,34 @@ fn updates_badge() -> View {
 /// Pond's modal: the page's title, its content (scrolling), the close button at its
 /// top right corner.
 fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
-    let title = match page {
-        "appearance" => "Appearance",
-        "system" => "System",
-        "information" => "Information",
-        "sidebar" => "Sidebar",
-        "theme-editor" => "Theme editor",
-        other => other,
+    let widget = WIDGET.with(|w| w.borrow().clone());
+    let title: String = match page {
+        "appearance" => "Appearance".into(),
+        "system" => "System".into(),
+        "information" => "Information".into(),
+        "sidebar" => "Sidebar".into(),
+        "theme-editor" => "Theme editor".into(),
+        "widget" => sidebar::widget_title(&widget),
+        other => other.into(),
     };
+    // A sub-page names the page it came from, which goes back to it.
+    let parent = match page {
+        "widget" => Some("Sidebar"),
+        "theme-editor" => Some("Appearance"),
+        _ => None,
+    };
+    let full_height = (height - 70.0).max(200.0);
     let content: AnyElement = match page {
-        "appearance" => pages::appearance(open_page, navigate, edit_theme).into_element(),
+        "appearance" => pages::appearance(navigate, edit_theme).into_element(),
         "theme-editor" => {
             let (id, base) = EDITING.with(|e| e.borrow().clone());
             editor::editor(id, base, back).into_element()
         }
         "system" => pages::system(navigate).into_element(),
         "information" => pages::information().into_element(),
-        "sidebar" => sidebar::sidebar_page().into_element(),
+        // Below the title (82) and above the bottom padding (30).
+        "sidebar" => sidebar::sidebar_page(open_widget, full_height - 112.0).into_element(),
+        "widget" => sidebar::widget_page(widget).into_element(),
         _ => ui("Not ported yet", 14.0).px(px(30.0)).into_element(),
     };
     let _ = cx;
@@ -529,9 +570,27 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         // Past the end: the scroll view stops at its last content.
         set_timeout(Duration::from_millis(150), move || scroller.scroll_to(Point { x: px(0.0), y: px(100_000.0) }, true));
     }
+    let font = move |t: Text| {
+        t.font_family(move || SharedString::from(theme().font_display))
+            .text_size(px(32.0))
+            .line_height(px(42.0))
+            .letter_spacing(px(-0.64))
+            .text_color(tok(|t| t.text))
+    };
+    let mut heading = view().h(px(82.0)).px(px(30.0)).pt(px(20.0)).flex_row().items_start();
+    if let Some(parent) = parent {
+        // The breadcrumb: "Sidebar › Clock", the parent fainter and a way back.
+        heading = heading
+            .child(font(text(parent)).opacity(0.45).hover(|s| s.opacity(0.75)).on_press(back))
+            .child(font(text(" › ")).opacity(0.3));
+    }
+    let heading = heading.child(font(text(SharedString::from(title))).flex_shrink(1.0).number_of_lines(1));
     view()
-        .w(px(if page == "theme-editor" { 900.0 } else { 580.0 }))
-        .max_h(px((height - 70.0).max(200.0)))
+        .w(px(if matches!(page, "theme-editor" | "sidebar") { 900.0 } else { 580.0 }))
+        .max_h(px(full_height))
+        // The Sidebar page at its full height, so filtering its widgets doesn't shrink
+        // the modal and move the search field while you type.
+        .h(move || if page == "sidebar" { px(full_height).into() } else { Length::Auto })
         .rounded(move || px(theme().panel_radius * 4.0))
         .windows_backdrop(move || theme().glass.then(nsh_core::WindowsBackdrop::default))
         .bg(move || {
@@ -540,17 +599,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         })
         // Clicks inside the modal don't reach the dim (which closes).
         .on_press(|| {})
-        .child(
-            text(title)
-                .h(px(82.0))
-                .px(px(30.0))
-                .pt(px(20.0))
-                .font_family(move || SharedString::from(theme().font_display))
-                .text_size(px(32.0))
-                .line_height(px(42.0))
-                .letter_spacing(px(-0.64))
-                .text_color(tok(|t| t.text)),
-        )
+        .child(heading)
         .child(scroll().element_ref(&scroller).flex_shrink(1.0).child(view().pb(px(30.0)).child(content)))
         // The outline, a layer of its own under the close button (a view's own border
         // draws over its children, so it ran through the button).
@@ -578,7 +627,13 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
                 .border_color(tok(|t| t.panel_outline))
                 .hover(|s| s.bg(tok(|t| t.accent)))
                 .on_press(back)
-                .child(icon("close", 20.0, tok(|t| t.panel_text))),
+                // What it does, as Escape and a click outside do too: a sub-page goes back
+                // (an arrow), a page closes (×) to the category cards.
+                .child(if parent.is_some() {
+                    icon("accordion-chevron", 18.0, tok(|t| t.panel_text)).rotate(nsh_core::geometry::deg(90.0))
+                } else {
+                    icon("close", 20.0, tok(|t| t.panel_text))
+                }),
         )
 }
 
@@ -592,7 +647,7 @@ fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
         let task = std::rc::Rc::new(Cell::new(None::<Spawned<()>>));
         let t = task.clone();
         task.set(Some(set_interval(Duration::from_millis(28), move || {
-            if step.get_untracked() >= 7 {
+            if step.get_untracked() >= 8 {
                 if let Some(task) = t.take() {
                     task.cancel();
                 }
@@ -612,25 +667,33 @@ fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
     let categories = view()
         .w(px(675.0))
         .h(px(538.0))
-        .child(view().absolute().left(px(0.0)).top(px(0.0)).child(category("Appearance", "session-appearance", (48.0, 48.0), shown(0), || open_page("appearance"))))
-        .child(view().absolute().left(px(274.0)).top(px(0.0)).child(category("Bluetooth", "settings-bluetooth", (30.0, 48.0), shown(1), move || {
+        // Appearance and Sidebar share the first square, one above the other.
+        .child(view().absolute().left(px(0.0)).top(px(0.0)).child(category("Appearance", "session-appearance", (48.0, 48.0), true, shown(0), || open_page("appearance"))))
+        .child(view().absolute().left(px(0.0)).top(px(137.0)).child(category("Sidebar", "session-sidebar", (48.0, 48.0), true, shown(8), || open_page("sidebar"))))
+        .child(view().absolute().left(px(274.0)).top(px(0.0)).child(category("Bluetooth", "settings-bluetooth", (30.0, 48.0), false, shown(1), move || {
             close(false);
             crate::popup::toggle("bluetooth", cx);
         })))
-        .child(view().absolute().left(px(0.0)).top(px(274.0)).child(category("System", "session-system", (42.0, 36.0), shown(2), || open_page("system"))))
-        .child(view().absolute().left(px(274.0)).top(px(274.0)).child(category("Information", "settings-information", (48.0, 48.0), shown(3), || open_page("information"))))
+        .child(view().absolute().left(px(0.0)).top(px(274.0)).child(category("System", "session-system", (42.0, 36.0), false, shown(2), || open_page("system"))))
+        .child(view().absolute().left(px(274.0)).top(px(274.0)).child(category("Information", "settings-information", (48.0, 48.0), false, shown(3), || open_page("information"))))
         .child(view().absolute().left(px(548.0)).top(px(0.0)).child(session_button("Lock screen", "session-lock", |t| t.el.session_lock, false, shown(4), "lock")))
         .child(view().absolute().left(px(548.0)).top(px(137.0)).child(session_button("Sleep", "session-sleep", |t| t.el.session_sleep, false, shown(5), "sleep")))
         .child(view().absolute().left(px(548.0)).top(px(274.0)).child(session_button("Restart", "session-restart", |t| t.el.session_restart, false, shown(6), "restart")))
         .child(view().absolute().left(px(548.0)).top(px(411.0)).child(session_button("Power off", "session-power", |t| t.el.session_power, true, shown(7), "shutdown")));
+
+    // On the pages that change the sidebar (Appearance, Sidebar and theirs) the sidebar
+    // shows above this window, over the blur (settings_window): the pages centre in the
+    // rest of the screen.
+    let strip = move || px(if previewing() { crate::app::reserved_width(progress() > 0.5) } else { 0.0 });
 
     view()
         .w(size.width)
         .h(size.height)
         .child(
             // The dim: Pond's tint at the theme's overlay-dim over the system blur, so the
-            // translucent cards blur what's underneath; a click on it closes. (The Tauri
-            // app's acrylic draws a flat grey instead, lighter than this on dark themes.)
+            // translucent cards blur what's underneath. A click on it goes back a level,
+            // as Escape and the modal's corner button do. (The Tauri app's acrylic draws a
+            // flat grey instead, lighter than this on dark themes.)
             view()
                 .absolute()
                 .inset_0()
@@ -640,12 +703,15 @@ fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
                     let tint = t.el.overlay_tint;
                     fade(tint, t.overlay_dim)
                 }))
-                .on_press(|| close(true)),
+                .on_press(back),
         )
         .child(
             view()
                 .absolute()
-                .inset_0()
+                .top(px(0.0))
+                .right(px(0.0))
+                .bottom(px(0.0))
+                .left(strip)
                 .items_center()
                 .justify_center()
                 .pointer_events(PointerEvents::BoxNone)

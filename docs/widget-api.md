@@ -4,7 +4,7 @@ A third-party widget is a folder with a `widget.json` and one TSX module. Vijver
 
 ## The folder
 
-Widgets live in `%APPDATA%\vijver\widgets\<folder>\`, picked up live. Install one from a .zip in **Settings → Appearance → Sidebar** (it's unpacked and checked first, and shown with what it will ask for), or copy the folder there. Turn it on in the same list; its settings appear under it.
+Widgets live in `%APPDATA%\vijver\widgets\<folder>\`, picked up live. Install one from a .zip in **Settings → Sidebar** (it's unpacked and checked first, and shown with what it will ask for), or copy the folder there. Add it under *Add widgets* on the same page; click it for its page, with its permissions and settings.
 
 ```text
 counter\

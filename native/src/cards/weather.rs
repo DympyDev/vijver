@@ -1,7 +1,7 @@
 //! Weather (the Svelte port's `WeatherCard.svelte`), from Open-Meteo
 //! (`services/weather.rs`): the place, current conditions and temperature, and the next
 //! hours or days (`[widgets.weather] forecast`). Collapsed: icon and temperature.
-//! Without a place, a button opens Settings' Sidebar page to set it.
+//! Without a place, a button opens its page in Settings to set it.
 
 use nsh_core::prelude::*;
 
@@ -196,7 +196,7 @@ pub fn weather_card(cx: SidebarCx) -> impl IntoElement {
                 .hide_if(ok)
                 .on_press(move || {
                     if needs_place() {
-                        crate::settings::open(cx, "sidebar");
+                        crate::settings::open_widget_page(cx, "weather");
                     }
                 })
                 .child(weather_icon(|| 3, || true, 18.0))

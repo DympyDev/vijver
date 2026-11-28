@@ -62,7 +62,7 @@ pub fn App() -> impl IntoElement {
 
 }
 
-fn reserved_width(collapsed: bool) -> f32 {
+pub fn reserved_width(collapsed: bool) -> f32 {
     OUTER_MARGIN + if collapsed { CARD_COLLAPSED } else { CARD_EXPANDED }
 }
 

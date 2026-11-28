@@ -1,6 +1,6 @@
 # Widgets
 
-The sidebar shows widgets (cards) in two stacks: one at the top, and one at the bottom, above the controls. Which ones show, where, in what order, whether they stay while the sidebar is collapsed, and each one's own settings are in **Settings → Appearance → Sidebar**, and in `config.toml`.
+The sidebar shows widgets (cards) in two stacks: one at the top, and one at the bottom, above the controls. Which ones show, where, in what order, whether they stay while the sidebar is collapsed, and each one's own settings are in **Settings → Sidebar**, and in `config.toml`. That page has two columns: on the left the widgets in the sidebar, Top then Bottom (the arrows change the order, also from one stack to the other, and − takes a widget out); on the right the widgets to add, with a search. Click a widget for its own page. While Settings shows the Sidebar or Appearance page, the sidebar itself shows above the blur, so you see each change on it as you make it.
 
 ```toml
 [sidebar]
@@ -48,7 +48,7 @@ A setting you never changed isn't written; the widget uses its default. A value 
 | | `max` | sessions shown, 1–10 | `4` |
 | | `idle` | also show sessions quiet for 15 minutes without finishing | `true` |
 
-New widgets start hidden: turn them on in Settings → Appearance → Sidebar (or add their names to `[sidebar] cards` or `bottom`).
+New widgets start hidden: add them in Settings → Sidebar (or add their names to `[sidebar] cards` or `bottom`).
 
 ## Widget notes
 

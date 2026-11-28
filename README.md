@@ -18,7 +18,7 @@ Vijver started as a port of [Butterfly Pond](https://github.com/bflycomputer/pon
 
 **Launcher** (Alt+Space): Start-menu apps with fuzzy search and recents, calculator, lock/sleep/restart/shut down, themes, web search. Ctrl+K (or a right click) opens a result's actions: run as administrator (Ctrl+Shift+Enter), open file location, add to the Shortcuts widget, remove from recent (Ctrl+Del), hide (Ctrl+H; a search still finds it under Hidden, unhide it there or in Settings → System), uninstall.
 
-**Settings** (the sidebar's settings button): theme picker and editor ([docs/themes.md](docs/themes.md)), sidebar widgets, their order and settings, brightness, Vijver's options, system information, session buttons, app updates.
+**Settings** (the sidebar's settings button): theme picker and editor ([docs/themes.md](docs/themes.md)), the widget manager (which widgets, in which stack and order, a search to add more, a page per widget with its settings), brightness, Vijver's options, system information, session buttons, app updates.
 
 What's next is in [ROADMAP.md](ROADMAP.md).
 

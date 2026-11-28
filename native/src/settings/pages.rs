@@ -149,19 +149,11 @@ fn theme_grid(config: ReadSignal<Option<Config>>, light_slot: Signal<bool>, edit
     )
 }
 
-pub fn appearance(open_page: impl Fn(&'static str) + Copy + 'static, navigate: impl Fn(&'static str) + Copy + 'static, edit: impl Fn(Option<String>, String) + Copy + 'static) -> View {
+pub fn appearance(navigate: impl Fn(&'static str) + Copy + 'static, edit: impl Fn(Option<String>, String) + Copy + 'static) -> View {
     let config = hub::subscribe::<Config>("config");
     let brightness = hub::subscribe::<BrightnessState>("brightness");
     let expanded = signal(false);
     let available = move || brightness.get().is_some_and(|b| b.available);
-    let shown = move || {
-        let c = config.get().unwrap_or_default();
-        let all = super::widgets::all(&c);
-        let mut names: Vec<&String> = c.sidebar.cards.iter().chain(&c.sidebar.bottom).filter(|n| all.iter().any(|w| &w.name == *n)).collect();
-        names.sort();
-        names.dedup();
-        names.len()
-    };
     let windows_light = hub::subscribe::<bool>("windows-light");
     let is_light = move || windows_light.get().unwrap_or(true);
     // Which slot a click on a tile sets while following Windows: the current mode's at first.
@@ -249,7 +241,6 @@ pub fn appearance(open_page: impl Fn(&'static str) + Copy + 'static, navigate: i
                             .into_element(),
                     ),
                 ))
-                .child(row(nav_row("Sidebar", move || SharedString::from(format!("{} widgets", shown())), true, || false, move || open_page("sidebar"))))
                 .child(suggested_wallpaper())
                 .child(row(nav_row("Wallpaper", "Windows", true, || false, move || navigate("ms-settings:personalization-background"))))
                 .child(row(nav_row("Display", "Windows", true, || false, move || navigate("ms-settings:display")))),

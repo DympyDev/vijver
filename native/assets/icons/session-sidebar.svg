@@ -1,0 +1,8 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="vijver:sidebar">
+<path id="Frame" fill-rule="evenodd" clip-rule="evenodd" d="M10 8H54C57.3137 8 60 10.6863 60 14V50C60 53.3137 57.3137 56 54 56H10C6.68629 56 4 53.3137 4 50V14C4 10.6863 6.68629 8 10 8ZM12 13C10.3431 13 9 14.3431 9 16V48C9 49.6569 10.3431 51 12 51H52C53.6569 51 55 49.6569 55 48V16C55 14.3431 53.6569 13 52 13H12Z" fill="white"/>
+<rect id="Card 1" x="13" y="17" width="15" height="9" rx="2" fill="white"/>
+<rect id="Card 2" x="13" y="29" width="15" height="9" rx="2" fill="white"/>
+<rect id="Card 3" x="13" y="41" width="15" height="6" rx="2" fill="white"/>
+</g>
+</svg>

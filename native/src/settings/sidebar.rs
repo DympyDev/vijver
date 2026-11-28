@@ -1,10 +1,11 @@
-//! Settings → Appearance → Sidebar (the Svelte port's `SidebarPage`, `WidgetField`,
-//! `AppListField` and `ClaudeHooksField`): every widget with a show/hide toggle, its
-//! place (top or bottom stack, and the order), whether it stays while collapsed, and
-//! its own settings, saved under `[widgets.<name>]` in config.toml. Shown widgets come
-//! first in sidebar order: top, then bottom.
-//!
-//! Installing, updating and removing third-party widgets (.zip) isn't ported yet.
+//! Settings → Sidebar, the widget manager: which screens get a sidebar and whether it
+//! starts expanded; the widgets in it, Top then Bottom in order (arrows move them, also
+//! from one stack to the other; − takes one out); the widgets to add, searchable, with
+//! installing from a .zip, updates and the widgets folder under them. Each widget opens
+//! a page of its own (the Svelte port's `WidgetField`, `AppListField` and
+//! `ClaudeHooksField`): in the sidebar or not and where, whether it stays while
+//! collapsed, its permissions, its settings (saved under `[widgets.<name>]` in
+//! config.toml), updates and removal.
 
 use nsh_core::element::input;
 use nsh_core::prelude::*;
@@ -56,12 +57,22 @@ fn stacks(c: &Config, all: &[Info]) -> (Vec<String>, Vec<String>) {
 fn set_stacks(c: &Config, all: &[Info], top: Vec<String>, bottom: Vec<String>) {
     let (old_top, old_bottom) = stacks(c, all);
     let unknown = |list: &[String]| list.iter().filter(|n| !all.iter().any(|w| &w.name == *n)).cloned().collect::<Vec<_>>();
+    let mut writes = Vec::new();
     if top != old_top {
-        save_list("sidebar.cards", [top, unknown(&c.sidebar.cards)].concat());
+        writes.push(("sidebar.cards", [top, unknown(&c.sidebar.cards)].concat()));
     }
     if bottom != old_bottom {
-        save_list("sidebar.bottom", [bottom, unknown(&c.sidebar.bottom)].concat());
+        writes.push(("sidebar.bottom", [bottom, unknown(&c.sidebar.bottom)].concat()));
     }
+    // One after the other on one thread: each write reads config.toml and writes it
+    // whole, so two at once lose one (a widget moved between stacks vanished).
+    std::thread::spawn(move || {
+        for (key, list) in writes {
+            if let Err(e) = crate::config::set_value(&AppHandle, key, widgets::strings_item(&list)) {
+                log::warn!("settings: {key}: {e}");
+            }
+        }
+    });
 }
 
 // ---------- the fields ----------
@@ -582,173 +593,342 @@ fn install_section() -> View {
         )
 }
 
-pub fn sidebar_page() -> View {
+// ---------- the widget manager ----------
+
+/// Move `name` `by` places through both stacks as one list: down from the last top
+/// widget moves it to the start of the bottom stack, and up from the first bottom one
+/// back. Unchanged at either end.
+fn shifted(top: &[String], bottom: &[String], name: &str, by: i64) -> (Vec<String>, Vec<String>) {
+    let mut list: Vec<String> = top.iter().cloned().chain(std::iter::once(String::new())).chain(bottom.iter().cloned()).collect();
+    let Some(i) = list.iter().position(|x| x == name) else { return (top.to_vec(), bottom.to_vec()) };
+    let j = i as i64 + by;
+    if j < 0 || j as usize >= list.len() {
+        return (top.to_vec(), bottom.to_vec());
+    }
+    list.swap(i, j as usize);
+    let d = list.iter().position(|x| x.is_empty()).unwrap_or(list.len());
+    (list[..d].to_vec(), list[d + 1..].to_vec())
+}
+
+/// Show `name` at the end of the top stack, or take it out of both.
+fn shown_in(top: &[String], bottom: &[String], name: &str, on: bool) -> (Vec<String>, Vec<String>) {
+    let mut top: Vec<String> = top.iter().filter(|x| *x != name).cloned().collect();
+    let bottom: Vec<String> = bottom.iter().filter(|x| *x != name).cloned().collect();
+    if on {
+        top.push(name.to_string());
+    }
+    (top, bottom)
+}
+
+/// Put `name` at the end of the top or the bottom stack.
+fn placed(top: &[String], bottom: &[String], name: &str, at_bottom: bool) -> (Vec<String>, Vec<String>) {
+    let mut top: Vec<String> = top.iter().filter(|x| *x != name).cloned().collect();
+    let mut bottom: Vec<String> = bottom.iter().filter(|x| *x != name).cloned().collect();
+    if at_bottom { bottom.push(name.to_string()) } else { top.push(name.to_string()) }
+    (top, bottom)
+}
+
+/// Whether a widget matches the search (its title or description, any case).
+fn matches(info: &Info, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    q.is_empty() || info.title.to_lowercase().contains(&q) || info.description.to_lowercase().contains(&q) || info.name.to_lowercase().contains(&q)
+}
+
+/// Apply a change to the stacks to config.toml.
+fn change_stacks(f: impl FnOnce(&[String], &[String]) -> (Vec<String>, Vec<String>)) {
+    let cfg = crate::config::current(&AppHandle);
+    let all = widgets::all(&cfg);
+    let (top, bottom) = stacks(&cfg, &all);
+    let (top, bottom) = f(&top, &bottom);
+    set_stacks(&cfg, &all, top, bottom);
+}
+
+/// A small round button with a text glyph (the order arrows, remove).
+fn round_button(glyph: &'static str, label_size: f32, on_press: impl Fn() + 'static) -> View {
+    view()
+        .w(px(28.0))
+        .h(px(28.0))
+        .rounded(px(14.0))
+        .items_center()
+        .justify_center()
+        .hover(|s| s.bg(tok(|t| fade(t.panel_text, 0.1))))
+        .on_press(on_press)
+        .child(ui(glyph, label_size).opacity(0.7))
+}
+
+/// Third-party and Needs permission tags after a widget's name.
+fn tags(info: &Info) -> View {
+    let third = info.third_party;
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .child(ui("Third-party", 11.0).opacity(0.45).hide_if(move || !third))
+        .child(pending_tag(info.name.clone(), info.third_party))
+}
+
+/// Settings → Sidebar, `height` tall, in two columns that scroll on their own: on the
+/// left where the sidebar shows and the widgets in it (Top and Bottom, in order, each
+/// opening its own page); on the right the widgets to add, searchable, with the install
+/// tools under them.
+pub fn sidebar_page(open_widget: impl Fn(String) + Copy + 'static, height: f32) -> View {
     let config = hub::subscribe::<Config>("config");
     let c = move || config.get().unwrap_or_default();
-    let open = signal(None::<String>);
-    // Rows: shown widgets in sidebar order (top, then bottom), then the rest.
+    let query = signal(String::new());
     let widgets_revision = hub::subscribe::<u64>("widgets-revision");
-    let rows = move || {
-        // Installed or removed widgets show up at once.
+    // Installed or removed widgets show up at once.
+    let all = move || {
         let _ = widgets_revision.get();
-        let cfg = c();
-        let all = widgets::all(&cfg);
-        let (top, bottom) = stacks(&cfg, &all);
-        let info = |n: &String| all.iter().find(|w| &w.name == n).cloned();
-        let mut out: Vec<(Info, Place)> = top.iter().filter_map(info).map(|i| (i, Place::Top)).collect();
-        out.extend(bottom.iter().filter_map(info).map(|i| (i, Place::Bottom)));
-        out.extend(all.iter().filter(|w| !top.contains(&w.name) && !bottom.contains(&w.name)).cloned().map(|i| (i, Place::Off)));
-        out
+        widgets::all(&c())
+    };
+    let stack = move |bottom: bool| {
+        let all = all();
+        let (top, low) = stacks(&c(), &all);
+        let names = if bottom { low } else { top };
+        names.iter().filter_map(|n| all.iter().find(|w| &w.name == n).cloned()).collect::<Vec<_>>()
+    };
+    let available = move || {
+        let all = all();
+        let (top, bottom) = stacks(&c(), &all);
+        let q = query.get();
+        all.into_iter().filter(|w| !top.contains(&w.name) && !bottom.contains(&w.name) && matches(w, &q)).collect::<Vec<_>>()
+    };
+    let hidden_count = move || {
+        let all = all();
+        let (top, bottom) = stacks(&c(), &all);
+        all.iter().filter(|w| !top.contains(&w.name) && !bottom.contains(&w.name)).count()
     };
 
-    let row_view = move |entry: ReadSignal<(Info, Place)>| {
-        let (info, _) = entry.get_untracked();
+    // A widget in the sidebar: its name (opens its page), order arrows, remove.
+    let shown_row = move |info: ReadSignal<Info>| {
+        let info = info.get_untracked();
         let name = info.name.clone();
-        let place = move || entry.get().1;
-        let shown = move || place() != Place::Off;
-        let name_open = name.clone();
-        let expanded = move || open.get().as_deref() == Some(name_open.as_str());
-        let (n1, n2, n3, n4, n5, n6) = (name.clone(), name.clone(), name.clone(), name.clone(), name.clone(), name.clone());
-
-        let show = move |on: bool| {
-            let cfg = c();
-            let all = widgets::all(&cfg);
-            let (mut top, mut bottom) = stacks(&cfg, &all);
-            if on {
-                top.push(n1.clone());
-            } else {
-                top.retain(|x| x != &n1);
-                bottom.retain(|x| x != &n1);
-            }
-            set_stacks(&cfg, &all, top, bottom);
-        };
-        // Up and down run through both stacks: down from the last top widget moves it
-        // to the start of the bottom stack, and up from the first bottom one back.
-        let shift = move |by: i64| {
-            let cfg = c();
-            let all = widgets::all(&cfg);
-            let (top, bottom) = stacks(&cfg, &all);
-            let mut list: Vec<String> = top.iter().cloned().chain(std::iter::once(String::new())).chain(bottom.iter().cloned()).collect();
-            let Some(i) = list.iter().position(|x| x == &n2) else { return };
-            let j = i as i64 + by;
-            if j < 0 || j as usize >= list.len() {
-                return;
-            }
-            list.swap(i, j as usize);
-            let d = list.iter().position(|x| x.is_empty()).unwrap_or(list.len());
-            set_stacks(&cfg, &all, list[..d].to_vec(), list[d + 1..].to_vec());
-        };
-        let set_place = move |p: String| {
-            let cfg = c();
-            let all = widgets::all(&cfg);
-            let (mut top, mut bottom) = stacks(&cfg, &all);
-            top.retain(|x| x != &n3);
-            bottom.retain(|x| x != &n3);
-            if p == "bottom" { bottom.push(n3.clone()) } else { top.push(n3.clone()) }
-            set_stacks(&cfg, &all, top, bottom);
-        };
-        let folds = move || c().sidebar.hide_collapsed.contains(&n4);
-        let set_fold = move |v: String| {
-            let mut list: Vec<String> = c().sidebar.hide_collapsed.into_iter().filter(|x| x != &n5).collect();
-            if v == "hide" {
-                list.push(n5.clone());
-            }
-            save_list("sidebar.hide_collapsed", list);
-        };
-        let shift = std::rc::Rc::new(shift);
-        let arrow = move |glyph: &'static str, by: i64| {
-            view()
-                .w(px(28.0))
-                .h(px(28.0))
-                .rounded(px(14.0))
-                .items_center()
-                .justify_center()
-                .hover(|s| s.bg(tok(|t| fade(t.panel_text, 0.1))))
-                .hide_if(move || !shown())
-                .on_press({
-                    let shift = shift.clone();
-                    move || shift(by)
-                })
-                .child(ui(glyph, 14.0).opacity(0.7))
-        };
-        let header = view()
+        let (n1, n2, n3, n4) = (name.clone(), name.clone(), name.clone(), name.clone());
+        view()
             .h(px(50.0))
             .pl(px(20.0))
-            .pr(px(12.0))
+            .pr(px(10.0))
             .flex_row()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(6.0))
+            .rounded(move || px(theme().panel_radius * 1.5))
+            .bg(tok(|t| fade(t.panel_text, 0.06)))
+            .hover(|s| s.bg(tok(|t| t.panel_row_hover)))
+            .on_press(move || open_widget(n1.clone()))
+            .child(view().flex_1().flex_row().items_center().gap(px(8.0)).child(ui(info.title.clone(), 15.0).opacity(0.9)).child(tags(&info)))
+            .child(round_button("↑", 14.0, move || change_stacks(|t, b| shifted(t, b, &n2, -1))))
+            .child(round_button("↓", 14.0, move || change_stacks(|t, b| shifted(t, b, &n3, 1))))
+            .child(round_button("−", 16.0, move || change_stacks(|t, b| shown_in(t, b, &n4, false))))
+            .child(icon("accordion-chevron", 16.0, tok(|t| t.text)).ml(px(4.0)).opacity(0.6).rotate(nsh_core::geometry::deg(-90.0)))
+    };
+    // A widget to add: its name and description (opens its page), Add.
+    let available_row = move |info: ReadSignal<Info>| {
+        let info = info.get_untracked();
+        let (n1, n2) = (info.name.clone(), info.name.clone());
+        view()
+            .min_h(px(58.0))
+            .pl(px(20.0))
+            .pr(px(12.0))
+            .py(px(10.0))
+            .flex_row()
+            .items_center()
+            .gap(px(12.0))
+            .rounded(move || px(theme().panel_radius * 1.5))
+            .bg(tok(|t| fade(t.panel_text, 0.06)))
+            .hover(|s| s.bg(tok(|t| t.panel_row_hover)))
+            .on_press(move || open_widget(n1.clone()))
             .child(
                 view()
                     .flex_1()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .on_press(move || open.update(|o| *o = if o.as_deref() == Some(n6.as_str()) { None } else { Some(n6.clone()) }))
-                    .child(ui(info.title.clone(), 15.0).opacity(move || if shown() { 0.9f32 } else { 0.55 }))
-                    .child(ui("Third-party", 11.0).opacity(0.45).hide_if({
-                        let third = info.third_party;
-                        move || !third
-                    }))
-                    .child(pending_tag(name.clone(), info.third_party)),
+                    .gap(px(3.0))
+                    .child(view().flex_row().items_center().gap(px(8.0)).child(ui(info.title.clone(), 15.0).opacity(0.9)).child(tags(&info)))
+                    .child(ui(info.description.clone(), 12.0).number_of_lines(1).opacity(0.55)),
             )
-            .child(arrow("↑", -1))
-            .child(arrow("↓", 1))
-            .child(toggle(shown, || false, 0.12, show));
-
-        let mut body = view()
-            .gap(px(14.0))
-            .child(ui(info.description.clone(), 13.0).line_height(px(18.0)).opacity(0.6))
-            .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.0))
-                    .hide_if(move || !shown())
-                    .child(ui("Place", 14.0).flex_1())
-                    .child(choice(
-                        vec![("top".into(), "Top".into()), ("bottom".into(), "Bottom".into())],
-                        move || if place() == Place::Bottom { "bottom".into() } else { "top".into() },
-                        set_place,
-                    )),
-            )
-            .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(view().flex_1().gap(px(2.0)).child(ui("When collapsed", 14.0)).child(ui("Hide folds it away while the sidebar is collapsed.", 12.0).opacity(0.5)))
-                    .child(choice(vec![("show".into(), "Show".into()), ("hide".into(), "Hide".into())], move || if folds() { "hide".into() } else { "show".into() }, set_fold)),
-            );
-        let manifest = if info.third_party { crate::widgets::manifest_of(&name) } else { None };
-        if let Some(manifest) = manifest.clone().filter(|m| !crate::widgets::Asks::of(m).is_empty()) {
-            body = body.child(consent_block(name.clone(), manifest));
-        }
-        for setting in info.settings.clone() {
-            body = body.child(field_for(name.clone(), setting, config));
-        }
-        if let Some(manifest) = manifest {
-            let id = crate::widgets::widget_id(&name, &manifest);
-            let version = manifest.get("version").and_then(Value::as_str).unwrap_or("").to_string();
-            body = body.child(update_block(id.clone(), version));
-            if crate::services::widget_install::is_installed(&id) {
-                body = body.child(remove_row(id));
-            }
-        }
-        let expanded2 = expanded.clone();
+            .child(pill("Add", false, move || change_stacks(|t, b| shown_in(t, b, &n2, true))))
+    };
+    let stack_list = move |bottom: bool| {
         view()
-            .rounded(move || px(theme().panel_radius * if expanded2() { 2.0 } else { 1.5 }))
-            .overflow_hidden()
-            .bg(tok(|t| fade(t.panel_text, 0.06)))
-            .child(header)
-            .child(view().px(px(20.0)).pb(px(20.0)).hide_if(move || !expanded()).child(body))
+            .gap(px(6.0))
+            .child(each(move || stack(bottom), |i: &Info| i.name.clone(), move |i, _| shown_row(i)))
+            .child(
+                ui(if bottom { "Empty. Move a widget down past the end of the top stack to put it here, above the controls." } else { "Empty." }, 12.0)
+                    .px(px(4.0))
+                    .opacity(0.5)
+                    .hide_if(move || !stack(bottom).is_empty()),
+            )
+    };
+    let screens = move || if c().sidebar.screens == "primary" { "primary".to_string() } else { "all".to_string() };
+
+    // Left: the sidebar as it is. Right: what can go in it. Each column scrolls on its own.
+    let column = |content: View| scroll().flex_1().h_full().child(content.pb(px(10.0)));
+    let configured = view()
+        .gap(px(6.0))
+        .child(heading("Sidebar").mt(px(0.0)))
+        .child(row(control_row(
+            "Show on",
+            "",
+            choice(vec![("all".into(), "Every screen".into()), ("primary".into(), "Main screen".into())], screens, |v| save_value("sidebar.screens", toml_edit::value(v))),
+        )))
+        .child(row(control_row("Expanded at start", "", toggle(move || c().sidebar.expanded, || false, 0.12, |on| save_value("sidebar.expanded", toml_edit::value(on))))))
+        .child(heading("Top"))
+        .child(stack_list(false))
+        .child(heading("Bottom"))
+        .child(stack_list(true));
+    let to_add = view()
+        .gap(px(6.0))
+        .child(heading("Add widgets").mt(px(0.0)))
+        .child(
+            view().w_full().h(px(44.0)).mb(px(2.0)).rounded(move || px(theme().panel_radius * 1.5)).bg(tok(|t| fade(t.panel_text, 0.08))).child(
+                input()
+                    .absolute()
+                    .inset_0()
+                    .px(px(14.0))
+                    .value(move || query.get())
+                    .on_change(move |s: &str| query.set(s.to_string()))
+                    .placeholder("Search widgets")
+                    .placeholder_color(move || Hsla::from(fade(theme().text, 0.4)))
+                    .caret_color(move || Hsla::from(theme().accent))
+                    .font_family(move || SharedString::from(theme().font))
+                    .text_size(px(13.0))
+                    .text_color(tok(|t| t.text)),
+            ),
+        )
+        .child(each(available, |i: &Info| i.name.clone(), move |i, _| available_row(i)))
+        .child(
+            ui(move || SharedString::from(if hidden_count() == 0 { "Every widget is in the sidebar.".to_string() } else { "No widget matches.".to_string() }), 12.0)
+                .px(px(4.0))
+                .opacity(0.5)
+                .hide_if(move || !available().is_empty()),
+        )
+        .child(install_section());
+    view().h(px(height)).px(px(30.0)).flex_row().gap(px(24.0)).child(column(configured)).child(column(to_add))
+}
+
+fn save_value(key: &'static str, value: toml_edit::Item) {
+    std::thread::spawn(move || {
+        if let Err(e) = crate::config::set_value(&AppHandle, key, value) {
+            log::warn!("settings: {key}: {e}");
+        }
+    });
+}
+
+/// The title of a widget's page.
+pub fn widget_title(name: &str) -> String {
+    let cfg = crate::config::current(&AppHandle);
+    widgets::all(&cfg).into_iter().find(|w| w.name == name).map(|w| w.title).unwrap_or_else(|| name.to_string())
+}
+
+/// Settings → Sidebar → a widget: whether it's in the sidebar and where, whether it
+/// stays while collapsed, its permissions, its own settings, updates and removal.
+pub fn widget_page(name: String) -> View {
+    let config = hub::subscribe::<Config>("config");
+    let c = move || config.get().unwrap_or_default();
+    let cfg = c();
+    let Some(info) = widgets::all(&cfg).into_iter().find(|w| w.name == name) else {
+        return view().px(px(30.0)).child(ui("This widget isn't installed any more.", 14.0).opacity(0.6));
+    };
+    let place = {
+        let name = name.clone();
+        computed(move || {
+            let cfg = c();
+            let (top, bottom) = stacks(&cfg, &widgets::all(&cfg));
+            if top.contains(&name) { Place::Top } else if bottom.contains(&name) { Place::Bottom } else { Place::Off }
+        })
+    };
+    let shown = move || place.get() != Place::Off;
+    let (n1, n2, n3, n4) = (name.clone(), name.clone(), name.clone(), name.clone());
+    let folds = move || c().sidebar.hide_collapsed.contains(&n3);
+    let set_fold = move |v: String| {
+        let mut list: Vec<String> = c().sidebar.hide_collapsed.into_iter().filter(|x| x != &n4).collect();
+        if v == "hide" {
+            list.push(n4.clone());
+        }
+        save_list("sidebar.hide_collapsed", list);
     };
 
-    let count = move || rows().iter().filter(|(_, p)| *p != Place::Off).count();
-    view()
+    let mut body = view()
         .px(px(30.0))
-        .gap(px(6.0))
-        .child(ui(move || SharedString::from(format!("{} of {} widgets shown. Click a widget for its settings; the arrows change the order.", count(), rows().len())), 13.0).opacity(0.6).mb(px(6.0)))
-        .child(each(rows, |(i, _): &(Info, Place)| i.name.clone(), move |r, _| row_view(r)))
-        .child(install_section())
+        .gap(px(14.0))
+        .child(ui(info.description.clone(), 13.0).line_height(px(18.0)).opacity(0.6))
+        .child(row(control_row("In the sidebar", "", toggle(shown, || false, 0.12, move |on| change_stacks(|t, b| shown_in(t, b, &n1, on))))))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .px(px(4.0))
+                .hide_if(move || !shown())
+                .child(ui("Place", 14.0).flex_1())
+                .child(choice(
+                    vec![("top".into(), "Top".into()), ("bottom".into(), "Bottom".into())],
+                    move || if place.get() == Place::Bottom { "bottom".into() } else { "top".into() },
+                    move |p: String| change_stacks(|t, b| placed(t, b, &n2, p == "bottom")),
+                )),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .px(px(4.0))
+                .child(view().flex_1().gap(px(2.0)).child(ui("When collapsed", 14.0)).child(ui("Hide folds it away while the sidebar is collapsed.", 12.0).opacity(0.5)))
+                .child(choice(vec![("show".into(), "Show".into()), ("hide".into(), "Hide".into())], move || if folds() { "hide".into() } else { "show".into() }, set_fold)),
+        );
+    let manifest = if info.third_party { crate::widgets::manifest_of(&name) } else { None };
+    if let Some(manifest) = manifest.clone().filter(|m| !crate::widgets::Asks::of(m).is_empty()) {
+        body = body.child(consent_block(name.clone(), manifest));
+    }
+    if !info.settings.is_empty() {
+        body = body.child(heading("Settings").mt(px(4.0)).mb(px(-6.0)));
+    }
+    for setting in info.settings.clone() {
+        body = body.child(field_for(name.clone(), setting, config));
+    }
+    if let Some(manifest) = manifest {
+        let id = crate::widgets::widget_id(&name, &manifest);
+        let version = manifest.get("version").and_then(Value::as_str).unwrap_or("").to_string();
+        body = body.child(update_block(id.clone(), version));
+        if crate::services::widget_install::is_installed(&id) {
+            body = body.child(remove_row(id));
+        }
+    }
+    body
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(names: &[&str]) -> Vec<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn moves_through_both_stacks() {
+        let (top, bottom) = (v(&["clock", "media"]), v(&["installs"]));
+        assert_eq!(shifted(&top, &bottom, "clock", 1), (v(&["media", "clock"]), v(&["installs"])));
+        // Down from the end of the top stack: the start of the bottom one, and back.
+        assert_eq!(shifted(&top, &bottom, "media", 1), (v(&["clock"]), v(&["media", "installs"])));
+        assert_eq!(shifted(&v(&["clock"]), &v(&["media", "installs"]), "media", -1), (top.clone(), bottom.clone()));
+        // At either end, nothing moves.
+        assert_eq!(shifted(&top, &bottom, "clock", -1), (top.clone(), bottom.clone()));
+        assert_eq!(shifted(&top, &bottom, "installs", 1), (top.clone(), bottom.clone()));
+    }
+
+    #[test]
+    fn adds_removes_and_places() {
+        let (top, bottom) = (v(&["clock"]), v(&["installs"]));
+        assert_eq!(shown_in(&top, &bottom, "media", true), (v(&["clock", "media"]), v(&["installs"])));
+        assert_eq!(shown_in(&top, &bottom, "installs", false), (v(&["clock"]), v(&[])));
+        assert_eq!(placed(&top, &bottom, "clock", true), (v(&[]), v(&["installs", "clock"])));
+    }
+
+    #[test]
+    fn searches_title_and_description() {
+        let info = Info { name: "system".into(), title: "System monitor".into(), description: "CPU, memory and network load.".into(), settings: vec![], third_party: false };
+        assert!(matches(&info, ""));
+        assert!(matches(&info, "monitor"));
+        assert!(matches(&info, "NETWORK"));
+        assert!(!matches(&info, "weather"));
+    }
 }

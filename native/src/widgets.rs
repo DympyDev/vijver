@@ -791,7 +791,10 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
                 .bg(tok(|t| t.status_warning))
                 .hover(|s| s.opacity(0.9))
                 .hide_if(move || !pending() || progress() >= 0.25)
-                .on_press(move || crate::settings::open(cx, "sidebar"))
+                .on_press({
+                    let name = name.clone();
+                    move || crate::settings::open_widget_page(cx, &name)
+                })
                 .child(
                     label("Needs permission · Review")
                         .text_size(px(11.0))

@@ -1,5 +1,6 @@
 //! Pond's calendar/Clock.qml: time and a weekday/day chip; collapsed, stacked
-//! hh / mm / weekday / day. Battery bar under the time on laptops.
+//! hh / mm / weekday / day. Battery bar under the time on laptops. `[widgets.clock]`:
+//! hours (as Windows, 24 or 12) and whether the battery shows.
 
 use std::time::Duration;
 
@@ -21,6 +22,28 @@ struct Now {
     m: u16,
     weekday: u16,
     day: u16,
+}
+
+/// Whether Windows shows time in 12 hours (its short time format has `h`, not `H`).
+fn windows_12_hour() -> bool {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let mut buf = [0u16; 80];
+    let mut len = (buf.len() * 2) as u32;
+    let ok = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, windows::core::w!(r"Control Panel\International"), windows::core::w!("sTimeFormat"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
+    };
+    ok.is_ok() && String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]).contains('h')
+}
+
+/// The hour as the `[widgets.clock] hours` setting shows it: "24", "12" (no 0: midnight
+/// is 12) or "system" (as Windows).
+fn shown_hour(h: u16, mode: &str) -> u16 {
+    let twelve = match mode {
+        "12" => true,
+        "24" => false,
+        _ => windows_12_hour(),
+    };
+    if twelve { (h + 11) % 12 + 1 } else { h }
 }
 
 fn now() -> Now {
@@ -48,7 +71,14 @@ pub fn clock(cx: super::SidebarCx) -> impl IntoElement {
     // A timer on the engine thread; the signal only notifies when the minute turns.
     set_interval(Duration::from_secs(1), move || time.set(now()));
     let battery = hub::subscribe::<BatteryState>("battery");
-    let present = move || battery.get().is_some_and(|b| b.present);
+    // `[widgets.clock]`: hours ("system", "24", "12") and battery (shown on devices
+    // with one).
+    let config = hub::subscribe::<crate::config::Config>("config");
+    let setting = move |key: &str| config.get().and_then(|c| c.widgets.get("clock").and_then(|t| t.get(key)).cloned());
+    let hours = computed(move || setting("hours").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "system".into()));
+    let show_battery = move || setting("battery").and_then(|v| v.as_bool()).unwrap_or(true);
+    let hour = move || shown_hour(time.get().h, &hours.get());
+    let present = move || show_battery() && battery.get().is_some_and(|b| b.present);
     let level = move || battery.get().map(|b| b.percentage as f32).unwrap_or(0.0);
     let charging = move || battery.get().is_some_and(|b| b.charging);
 
@@ -70,8 +100,7 @@ pub fn clock(cx: super::SidebarCx) -> impl IntoElement {
         .hide_if(collapsed)
         .child(
             text(move || {
-                let t = time.get();
-                SharedString::from(format!("{}:{:02}", t.h, t.m))
+                SharedString::from(format!("{}:{:02}", hour(), time.get().m))
             })
             .absolute()
             .left(px(12.0))
@@ -153,7 +182,7 @@ pub fn clock(cx: super::SidebarCx) -> impl IntoElement {
         .w(px(CARD_COLLAPSED))
         .h(px(155.0))
         .hide_if(move || !collapsed())
-        .child(stacked(14.0, move || format!("{:02}", time.get().h), 1.0, 0.0, 0.32))
+        .child(stacked(14.0, move || format!("{:02}", hour()), 1.0, 0.0, 0.32))
         .child(stacked(27.0, move || format!("{:02}", time.get().m), 1.0, 0.12, 0.44))
         .child(
             view()
@@ -185,4 +214,19 @@ pub fn clock(cx: super::SidebarCx) -> impl IntoElement {
         .on_press(move || crate::popup::toggle("calendar", cx))
         .child(expanded)
         .child(collapsed_view)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown_hour;
+
+    #[test]
+    fn twelve_hours_has_no_zero() {
+        assert_eq!(shown_hour(0, "12"), 12);
+        assert_eq!(shown_hour(9, "12"), 9);
+        assert_eq!(shown_hour(12, "12"), 12);
+        assert_eq!(shown_hour(23, "12"), 11);
+        assert_eq!(shown_hour(0, "24"), 0);
+        assert_eq!(shown_hour(23, "24"), 23);
+    }
 }
