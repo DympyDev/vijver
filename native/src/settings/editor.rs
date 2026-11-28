@@ -538,6 +538,96 @@ fn value_field(value: impl Fn() -> String + 'static, width: f32, on_commit: impl
     )
 }
 
+/// The fonts Vijver bundles (ui.rs), suggested before the installed ones.
+const BUNDLED_FONTS: [&str; 3] = ["Onest", "Instrument Serif", "Advent Pro"];
+
+/// A font token's field: typed as text like the others, and while it's edited the
+/// families that match the first one typed (bundled first, then installed;
+/// services/fonts.rs) are listed under the row, each in its own font. Clicking one
+/// sets the token to it, as the Tauri editor's suggestions do. Returns the field and
+/// the list.
+fn font_field(value: impl Fn() -> String + Copy + 'static, on_commit: impl Fn(String) + 'static) -> (View, View) {
+    crate::services::fonts::load(&crate::hub::AppHandle);
+    let installed = crate::hub::subscribe::<Vec<String>>("fonts");
+    let editing = signal(false);
+    let typed = signal(String::new());
+    let field = element_ref();
+    let on_commit = Rc::new(on_commit);
+    let commit = Rc::new(move || {
+        if !editing.get_untracked() {
+            return;
+        }
+        editing.set(false);
+        let t = typed.get_untracked().trim().to_string();
+        if !t.is_empty() && t != value() {
+            on_commit(t);
+        }
+    });
+    let matches = computed(move || {
+        if !editing.get() {
+            return Vec::new();
+        }
+        let want = theme::first_family_of(&typed.get()).to_lowercase();
+        let installed = installed.get().unwrap_or_default();
+        let bundled = BUNDLED_FONTS.iter().map(|f| f.to_string());
+        let others = installed.into_iter().filter(|f| !BUNDLED_FONTS.iter().any(|b| b.eq_ignore_ascii_case(f)));
+        bundled.chain(others).filter(|f| f.to_lowercase().contains(&want) && f.to_lowercase() != want).take(8).collect::<Vec<_>>()
+    });
+    let choose = {
+        let commit = commit.clone();
+        Rc::new(move |family: String| {
+            typed.set(family);
+            commit();
+            field.blur();
+        })
+    };
+    let (submit, leave) = (commit.clone(), commit);
+    let input = view().w(px(200.0)).h(px(28.0)).flex_shrink(0.0).rounded(move || px(theme().panel_radius * 0.875)).bg(tok(|t| t.panel_row)).child(
+        input()
+            .element_ref(&field)
+            .absolute()
+            .inset_0()
+            .px(px(8.0))
+            .value(move || if editing.get() { typed.get() } else { value() })
+            .caret_color(move || Hsla::from(theme().accent))
+            .font_family(MONO)
+            .text_size(px(12.0))
+            .text_color(tok(|t| t.text))
+            .on_focus(move || {
+                typed.set(value());
+                editing.set(true);
+            })
+            .on_change(move |s: &str| typed.set(s.to_string()))
+            .on_submit(move |_: &str| submit())
+            // A moment later: a press on a suggestion may blur the field first.
+            .on_blur(move || {
+                let leave = leave.clone();
+                set_timeout(Duration::from_millis(150), move || leave());
+            }),
+    );
+    let list = view().pl(px(14.0)).pr(px(32.0)).pb(px(8.0)).gap(px(2.0)).hide_if(move || matches.get().is_empty()).child(each(
+        move || matches.get(),
+        |f: &String| f.clone(),
+        move |f, _| {
+            let family = f.get_untracked();
+            let choose = choose.clone();
+            let picked = family.clone();
+            view()
+                .h(px(30.0))
+                .px(px(10.0))
+                .rounded(px(8.0))
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .hover(|s| s.bg(tok(|t| t.panel_row_hover)))
+                .on_press(move || choose(picked.clone()))
+                .child(text("Aa").w(px(28.0)).number_of_lines(1).font_family(SharedString::from(family.clone())).text_size(px(16.0)).text_color(tok(|t| t.text)))
+                .child(ui(family, 13.0).number_of_lines(1).opacity(0.85))
+        },
+    ));
+    (input, list)
+}
+
 /// A small slider (0–1) for a number token: drag or click along it.
 fn mini_slider(width: f32, frac: impl Fn() -> f32 + Copy + 'static, on_input: impl Fn(f32) + 'static) -> View {
     let start = signal((0.0f32, 0.0f32));
@@ -644,6 +734,7 @@ fn token_row(ed: Ed, token: &'static str, label: String, kind: Option<Kind>, gro
                 .child(ui(label.clone(), 13.0).number_of_lines(1).opacity(0.85)),
         );
     let unit = token.ends_with("-radius") || token.ends_with("-blur");
+    let mut suggestions = None;
     match kind {
         Kind::Color => {
             let solid = move || {
@@ -675,15 +766,19 @@ fn token_row(ed: Ed, token: &'static str, label: String, kind: Option<Kind>, gro
             ));
         }
         Kind::Font => {
-            row = row.child(
-                text("Aa 12:00")
-                    .w(px(76.0))
-                    .number_of_lines(1)
-                    .font_family(move || SharedString::from(crate::theme::first_family_of(&shown_text())))
-                    .text_size(px(17.0))
-                    .text_color(tok(|t| t.text))
-                    .opacity(0.9),
-            );
+            let (field, list) = font_field(shown_text, move |t| ed.set(token, Value::String(t)));
+            row = row
+                .child(
+                    text("Aa 12:00")
+                        .w(px(76.0))
+                        .number_of_lines(1)
+                        .font_family(move || SharedString::from(crate::theme::first_family_of(&shown_text())))
+                        .text_size(px(17.0))
+                        .text_color(tok(|t| t.text))
+                        .opacity(0.9),
+                )
+                .child(field);
+            suggestions = Some(list);
         }
         Kind::Number { min, max, step } => {
             let num = move || value().and_then(|v| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok())).unwrap_or(min);
@@ -702,12 +797,8 @@ fn token_row(ed: Ed, token: &'static str, label: String, kind: Option<Kind>, gro
         }
         Kind::Gradient => {}
     }
-    if !matches!(kind, Kind::Choice(_)) {
-        let width = match kind {
-            Kind::Gradient => 276.0,
-            Kind::Font => 200.0,
-            _ => 170.0,
-        };
+    if !matches!(kind, Kind::Choice(_) | Kind::Font) {
+        let width = if matches!(kind, Kind::Gradient) { 276.0 } else { 170.0 };
         let field = value_field(shown_text, width, move |t| match kind {
             Kind::Number { min, max, .. } => {
                 if let Ok(n) = t.parse::<f64>() {
@@ -746,5 +837,6 @@ fn token_row(ed: Ed, token: &'static str, label: String, kind: Option<Kind>, gro
     view()
         .hide_if(move || !ed.matches(token, &label, group))
         .child(row)
+        .child(suggestions.unwrap_or_else(view))
         .child(when(move || matches!(kind, Kind::Color) && ed.picking.get().as_deref() == Some(token), move || picker(ed, token)))
 }

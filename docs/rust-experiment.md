@@ -313,7 +313,12 @@ system at the bottom).
   Changes show across the shell live (coalesced to 60 ms) and leaving restores the saved theme. Checked: it
   opens with the right base values, the picker, a live change (panel text) and its reset on leaving, the
   filter reaching Advanced; `derive` has tests against derive.ts's output. Not clicked: Save / Delete / Paste
-  (they write theme files or config.toml). Missing: the Tauri version's installed-font suggestions
+  (they write theme files or config.toml). Font suggestions since: while a font token is edited, the
+  families matching what's typed (Vijver's bundled ones first, then the installed ones from
+  `services/fonts.rs`, DirectWrite's list copied from the Tauri app and read once, on a thread) show under
+  the row, each in its own face; clicking one sets the token, as the Tauri editor's datalist does. Checked
+  on a scratch config: "seg" listed the Segoe families (189 installed), clicking Segoe Print set Text and
+  the shell switched to it live, typing Georgia and Enter set Headings, and leaving restored the theme
 - [x] `ipc config reload`: reads config.toml again and publishes it if it changed (`config::reload`, which the
   file watcher now uses too), and the theme, launcher hotkey and autostart follow as they do for the
   watcher. Checked on a scratch config: no change publishes nothing; after an edit one reload lands
