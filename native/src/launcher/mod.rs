@@ -13,7 +13,7 @@ pub mod search;
 use std::cell::Cell;
 
 use nsh_core::desktop::{WindowAttributes, WindowCloseCause, WindowKind, WindowLevel, WindowPosition};
-use nsh_core::element::desktop::{displays, register_global_shortcut, unregister_global_shortcut, window};
+use nsh_core::element::desktop::{current_window, displays, register_global_shortcut, window};
 use nsh_core::element::input;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
@@ -102,26 +102,22 @@ pub fn toggle() {
 }
 
 /// Register `[launcher] hotkey` and follow it when config.toml changes (in the app root).
+///
+/// The registration belongs to the effect's run and goes when the run is replaced, so
+/// the effect may only run again when the hotkey changes: a memo of it, not every
+/// config.toml write (a theme switch used to drop the hotkey that way).
 pub fn follow_hotkey(config: ReadSignal<Option<Config>>) {
-    let current = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
+    let wanted = computed(move || config.get().map(|c| c.launcher.hotkey).unwrap_or_else(|| "Alt+Space".into()).to_lowercase());
     effect(move || {
-        let wanted = config.get().map(|c| c.launcher.hotkey).unwrap_or_else(|| "Alt+Space".into()).to_lowercase();
-        if current.borrow().as_deref() == Some(wanted.as_str()) {
-            return;
-        }
-        if let Some(old) = current.borrow_mut().take() {
-            unregister_global_shortcut(&old);
-        }
+        let wanted = wanted.get();
         let answer = register_global_shortcut(&wanted, toggle);
-        let shown = wanted.clone();
         spawn(async move {
             if answer.await {
-                log::info!("launcher hotkey: {shown}");
+                log::info!("launcher hotkey: {wanted}");
             } else {
-                log::warn!("launcher hotkey {shown} unavailable (taken by another app, or not a keystroke)");
+                log::warn!("launcher hotkey {wanted} unavailable (taken by another app, or not a keystroke)");
             }
         });
-        *current.borrow_mut() = Some(wanted);
     });
 }
 
@@ -215,8 +211,11 @@ struct Item {
 }
 
 /// A row of the list: a section title or an item (with its index among the items and
-/// its section). An item can be in two sections (Recent and Applications), so its key
-/// names the section: NSH's `each` leaks a row whose key comes twice.
+/// its section). An item can be in two sections (Recent and Applications), so a Recent
+/// row's key differs: NSH's `each` leaks a row whose key comes twice. Other rows keep
+/// their item's key across sections (an app from Applications into Results stays the
+/// same row), which also sidesteps NSH's "a kept row is gone" on fast typing that
+/// keys per section brought out.
 #[derive(Clone, PartialEq)]
 enum Row {
     Section(&'static str),
@@ -417,6 +416,22 @@ fn launcher() -> impl IntoElement {
     spawn(async move {
         if let Ok(list) = background(async { apps::launcher_apps() }).await {
             apps_list.set(list);
+        }
+    });
+    // Take the keyboard once it's on screen: opened from the hotkey, Windows often
+    // shows it inactive (the caret blinks here, the typing goes to the app behind).
+    let win = current_window();
+    let focused = std::rc::Rc::new(Cell::new(false));
+    effect(move || {
+        if win.state().is_some_and(|s| s.visible) && !focused.replace(true) {
+            spawn(async move {
+                let _ = run_on_main_thread(|| {
+                    if let Some(hwnd) = crate::win::find_own_window("Vijver launcher") {
+                        crate::win::force_foreground(hwnd);
+                    }
+                })
+                .await;
+            });
         }
     });
 
@@ -630,7 +645,8 @@ fn launcher() -> impl IntoElement {
                             rows,
                             |r: &Row| match r {
                                 Row::Section(t) => format!("s:{t}"),
-                                Row::Item(i, _, section) => format!("i:{section}:{}", i.id),
+                                Row::Item(i, _, "Recent") => format!("r:{}", i.id),
+                                Row::Item(i, ..) => format!("i:{}", i.id),
                             },
                             move |r, _| row_view(r),
                         ))

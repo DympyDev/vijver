@@ -175,6 +175,23 @@ pub fn set_foreground(hwnd: isize) {
     }
 }
 
+/// Brings our own `hwnd` to the foreground when Windows' foreground lock would keep it
+/// behind: a window shown a moment after a global hotkey, whose key-ups went to the
+/// app in front, is shown inactive and the typing goes there. A no-op mouse input
+/// first makes this process the last to get input (PowerToys does the same).
+pub fn force_foreground(hwnd: HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindow, SetForegroundWindow};
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() || GetForegroundWindow() == hwnd {
+            return;
+        }
+        let input = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+        SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
 /// The window's top left corner relative to its screen's, and its height, in points (DIPs).
 pub fn offset_on_monitor(hwnd: isize) -> (f32, f32, f32) {
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
