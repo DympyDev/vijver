@@ -70,6 +70,9 @@ pub struct Theme {
     pub status_caution: Rgba,
     pub status_danger: Rgba,
     pub status_special: Rgba,
+    /// Per-element colours (the editor's Advanced section): set by the theme, or
+    /// derived from the semantic tokens above as the shell has always drawn them.
+    pub el: Elements,
 }
 
 fn user_dir() -> Option<PathBuf> {
@@ -178,7 +181,7 @@ fn from_tokens(id: &str, label: String, glass: bool, t: &Tokens) -> Theme {
         .filter(|g| g != "none")
         .and_then(|g| first_gradient_color(&g))
         .unwrap_or_else(|| c("panel-fill"));
-    Theme {
+    let mut theme = Theme {
         id: id.to_string(),
         label,
         glass,
@@ -219,10 +222,105 @@ fn from_tokens(id: &str, label: String, glass: bool, t: &Tokens) -> Theme {
         status_caution: c("status-caution"),
         status_danger: c("status-danger"),
         status_special: c("status-special"),
-    }
+        el: Elements::default(),
+    };
+    theme.el = elements(&theme, t);
+    theme
 }
 
 const WHITE: Rgba = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+
+// ---------- per-element colours ----------
+
+const BLACK: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
+const CLEAR: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+
+/// `c` moved `t` of the way towards `to`, opaque (as `ui::mix`).
+fn toward(c: Rgba, to: Rgba, t: f32) -> Rgba {
+    Rgba { r: c.r + (to.r - c.r) * t, g: c.g + (to.g - c.g) * t, b: c.b + (to.b - c.b) * t, a: 1.0 }
+}
+
+/// The per-element tokens a theme can set: a typed field each, the editor's list (by
+/// group, with a label), and the default, which is how the shell draws that element
+/// from the semantic tokens. A new one is a line here and its drawing site reading
+/// `theme().el.<field>`.
+macro_rules! elements {
+    ($( $group:literal { $( $field:ident = $token:literal, $label:literal, |$t:ident| $default:expr; )* } )*) => {
+        #[derive(Debug, Clone, PartialEq)]
+        pub struct Elements { $($( pub $field: Rgba, )*)* }
+
+        impl Default for Elements {
+            fn default() -> Self {
+                Self { $($( $field: CLEAR, )*)* }
+            }
+        }
+
+        /// (group, [(token, label)]) in the editor's order.
+        pub const ELEMENTS: &[(&str, &[(&str, &str)])] = &[ $( ($group, &[ $( ($token, $label), )* ]), )* ];
+
+        /// What `token` is when the theme doesn't set it.
+        pub fn element_default(theme: &Theme, token: &str) -> Option<Rgba> {
+            match token {
+                $($( $token => { let $t = theme; Some($default) } )*)*
+                _ => None,
+            }
+        }
+
+        fn elements(theme: &Theme, set: &Tokens) -> Elements {
+            let own = |k: &str| set.get(k).and_then(Value::as_str).and_then(parse_color);
+            Elements { $($( $field: own($token).unwrap_or_else(|| { let $t = theme; $default }), )*)* }
+        }
+    };
+}
+
+elements! {
+    "Sidebar" {
+        divider = "sidebar-divider", "Divider", |t| fade(t.card_text, 0.1);
+        row_hover = "sidebar-row-hover", "Row hover (installs, Docker, Claude Code)", |t| fade(t.card_text, 0.05);
+        clock_chip = "clock-chip-border", "Clock's date chip", |t| fade(t.card_text, 0.15);
+        sidebar_slider_track = "sidebar-slider-track", "Volume slider track", |t| fade(t.card_text, 0.2);
+    }
+    "Minimap" {
+        focus_ring = "workspace-focus-ring", "Focused window ring", |t| t.accent;
+        active_ring = "workspace-active-ring", "Empty active workspace ring", |t| t.card_outline;
+        number_fill = "workspace-number-background", "Workspace number", |t| toward(if luminance(t.card_fill) > 0.4 { WHITE } else { BLACK }, t.card_text, 0.36);
+        number_text = "workspace-number-text", "Workspace number text", |t| t.card_text;
+        drop_fill = "workspace-drop-fill", "Drop target fill", |t| if t.glass { fade(t.card_text, 0.2) } else { CLEAR };
+        drop_stroke = "workspace-drop-stroke", "Drop target outline", |t| fade(t.card_text, 0.2);
+    }
+    "Controls" {
+        slider_fill = "slider-fill", "Slider fill", |t| t.control_fill;
+        slider_track = "slider-track", "Slider track (panels, settings)", |t| t.control_track;
+        toggle_on = "toggle-on", "Toggle on", |t| t.status_good;
+        toggle_off = "toggle-off", "Toggle off", |t| if t.light { t.status_danger } else { toward(t.status_danger, WHITE, 0.65) };
+        meter_fill = "meter-fill", "Meter fill (system monitor)", |t| t.accent;
+        meter_track = "meter-track", "Meter track", |t| fade(t.card_text, 0.15);
+    }
+    "Panels" {
+        today_fill = "today-fill", "Calendar today", |t| t.accent;
+        week_fill = "week-fill", "Calendar this week", |t| fade(t.panel_text, 0.06);
+        launcher_selected = "launcher-selected", "Launcher selected row", |t| fade(t.panel_text, 0.12);
+        dismiss_fill = "notification-close-fill", "Notification dismiss", |t| toward(t.accent, WHITE, 0.75);
+        dismiss_hover = "notification-close-hover", "Notification dismiss hover", |t| t.accent;
+    }
+    "Settings" {
+        overlay_tint = "overlay-tint", "Overlay tint (dimmed by Overlay dim)", |t| if t.light { Rgba { r: 0.957, g: 0.953, b: 0.941, a: 1.0 } } else { Rgba { r: 0.063, g: 0.063, b: 0.063, a: 1.0 } };
+        menu_card = "menu-card", "Category card", |t| if t.light { fade(t.panel_fill, 0.6) } else { fade(t.panel_text, 0.12) };
+        menu_card_hover = "menu-card-hover", "Category card hover", |t| if t.light { fade(t.panel_fill, 0.85) } else { fade(t.panel_text, 0.2) };
+        session_lock = "session-lock", "Lock screen", |t| t.status_warning;
+        session_sleep = "session-sleep", "Sleep", |t| t.status_special;
+        session_restart = "session-restart", "Restart", |t| t.status_good;
+        session_power = "session-power", "Power off", |t| t.status_danger;
+    }
+    "Status" {
+        battery_charging = "battery-charging", "Battery charging", |t| t.status_good;
+        battery_critical = "battery-critical", "Battery critical (10% or less)", |t| t.status_danger;
+        power_eco = "power-eco", "Power mode: Eco", |t| t.status_good;
+        power_balanced = "power-balanced", "Power mode: Balanced", |t| t.status_special;
+        power_performance = "power-performance", "Power mode: Performance", |t| t.status_warning;
+        update_available = "update-available", "Update available", |t| t.accent;
+    }
+}
 
 /// A font token's first family, unquoted.
 pub fn first_family_of(list: &str) -> String {

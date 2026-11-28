@@ -426,7 +426,7 @@ pub fn slider(
                 .h(move || px(if muted() { 2.0 } else { 10.0 }))
                 .w(move || px((centre() - if muted() { 5.0 } else { 1.0 }).max(0.0)))
                 .rounded(move || round(5.0))
-                .bg(move || if muted() { fade(theme().panel_text, 0.2) } else { theme().control_fill }),
+                .bg(move || if muted() { fade(theme().panel_text, 0.2) } else { theme().el.slider_fill }),
         )
         .child(
             view()
@@ -441,7 +441,7 @@ pub fn slider(
                 .justify_center()
                 .bg(move || {
                     let t = theme();
-                    if muted() { fade(t.panel_text, 0.1) } else if dragging.get() { t.accent } else { t.control_fill }
+                    if muted() { fade(t.panel_text, 0.1) } else if dragging.get() { t.accent } else { t.el.slider_fill }
                 })
                 .border_1()
                 .border_color(move || {
@@ -475,8 +475,8 @@ pub fn slider(
                 .font_family(move || SharedString::from(theme().font))
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
-                .bg(tok(|t| t.control_fill))
-                .text_color(tok(|t| if crate::theme::luminance(t.control_fill) > 0.4 { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }))
+                .bg(tok(|t| t.el.slider_fill))
+                .text_color(tok(|t| if crate::theme::luminance(t.el.slider_fill) > 0.4 { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }))
                 .opacity(move || if handle_hover.get() || dragging.get() { 1.0f32 } else { 0.0 })
                 .transition_opacity(),
         )
@@ -502,7 +502,7 @@ pub fn toggle(
     track_alpha: f32,
     on_change: impl Fn(bool) + 'static,
 ) -> View {
-    let off_knob = |t: &Theme| if t.light { t.status_danger } else { mix(t.status_danger, Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, 0.65) };
+    let off_knob = |t: &Theme| t.el.toggle_off;
     let mark = |w: f32, h: f32| {
         view()
             .absolute()
@@ -542,7 +542,7 @@ pub fn toggle(
                 .pointer_events(PointerEvents::None)
                 .bg(move || {
                     let t = theme();
-                    if checked() { t.status_good } else { off_knob(&t) }
+                    if checked() { t.el.toggle_on } else { off_knob(&t) }
                 })
                 .translate_x(move || px(if checked() { 26.0 } else { 0.0 }))
                 .rotate(move || nsh_core::geometry::deg(if checked() { 90.0 } else { 0.0 }))
@@ -550,7 +550,7 @@ pub fn toggle(
                 .duration(200.0)
                 .child(view().w(px(12.0)).h(px(4.0)).rounded(px(2.0)).bg(move || {
                     let t = theme();
-                    deep(if checked() { t.status_good } else { off_knob(&t) })
+                    deep(if checked() { t.el.toggle_on } else { off_knob(&t) })
                 })),
         )
 }

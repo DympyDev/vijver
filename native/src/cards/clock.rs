@@ -93,7 +93,7 @@ pub fn clock(cx: super::SidebarCx) -> impl IntoElement {
                 .h(px(40.0))
                 .rounded(px(6.0))
                 .border_1()
-                .border_color(tok(|t| fade(t.card_text, 0.15)))
+                .border_color(tok(|t| t.el.clock_chip))
                 .items_center()
                 .justify_center()
                 .gap(px(1.0))
@@ -136,9 +136,9 @@ pub fn clock(cx: super::SidebarCx) -> impl IntoElement {
                         .bg(move || {
                             let t = theme();
                             if charging() {
-                                t.status_good
+                                t.el.battery_charging
                             } else if level() <= 10.0 {
-                                t.status_danger
+                                t.el.battery_critical
                             } else {
                                 fade(t.card_text, 0.7)
                             }
@@ -162,7 +162,7 @@ pub fn clock(cx: super::SidebarCx) -> impl IntoElement {
                 .top(px(63.0))
                 .w(px(16.0))
                 .h(px(1.0))
-                .bg(tok(|t| fade(t.card_text, 0.15)))
+                .bg(tok(|t| fade(t.el.divider, 1.5)))
                 .opacity(move || ramp(hp(), 0.36, 0.68)),
         )
         .child(stacked(73.0, move || weekday(time).chars().take(2).collect::<String>().to_uppercase(), 0.5, 0.48, 0.8))
@@ -176,7 +176,7 @@ pub fn clock(cx: super::SidebarCx) -> impl IntoElement {
                 .text_center()
                 .text_size(px(11.0))
                 .hide_if(move || !present())
-                .text_color(move || if charging() { theme().status_good } else { fade(theme().card_text, 0.7) })
+                .text_color(move || if charging() { theme().el.battery_charging } else { fade(theme().card_text, 0.7) })
                 .on_press(move || crate::popup::toggle("battery", cx)),
         );
 

@@ -135,7 +135,7 @@ pub fn claude_card() -> impl IntoElement {
             .gap(px(9.0))
             .rounded(px(10.0))
             .transition_colors()
-            .hover(|st| st.bg(tok(|t| fade(t.card_text, 0.05))))
+            .hover(|st| st.bg(tok(|t| t.el.row_hover)))
             .on_press(move || open(get().id))
             .child(dot(get, step))
             .child(
@@ -218,7 +218,7 @@ pub fn claude_card() -> impl IntoElement {
                 .rounded(px(6.0))
                 .items_center()
                 .justify_center()
-                .hover(|st| st.bg(tok(|t| fade(t.card_text, 0.05))))
+                .hover(|st| st.bg(tok(|t| t.el.row_hover)))
                 .on_press(move || open(s.get().id))
                 .child(dot(move || s.get(), step))
         }));

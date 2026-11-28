@@ -81,7 +81,7 @@ impl Ed {
         let accent = crate::hub::subscribe::<crate::services::appmode::AccentPalette>("windows-accent");
         let full_memo = computed(move || {
             accent.with(|_| ());
-            derive::derive(&theme::resolve_keywords(&effective_memo.get()))
+            derive::derive(&theme::resolve_keywords(&effective_memo.get()), draft.with(|d| d.glass))
         });
         let start = theme::resolve_keywords(&effective_memo.get_untracked());
         let opaque = |k: &str| derive::parse(&derive::text(start.get(k))).map(|c| derive::format(derive::C { a: 1.0, ..c })).unwrap_or_default();
@@ -130,7 +130,7 @@ impl Ed {
         }
         let mut rest = self.effective();
         rest.remove(token);
-        derive::derived_value(&rest, token)
+        derive::derived_value(&theme::resolve_keywords(&rest), token, self.draft.with_untracked(|d| d.glass))
     }
 
     /// Change the draft, as an undo step (merged with the last one when it changed the
@@ -557,11 +557,13 @@ fn sections(ed: Ed) -> View {
         );
     }
 
-    // Advanced: every per-element token, then any older token no rule knows.
-    let mut groups: Vec<(&'static str, Vec<String>)> = derive::DERIVED.iter().map(|(name, rules)| (*name, rules.iter().map(|(k, _)| k.to_string()).collect())).collect();
+    // Advanced: the per-element tokens, then any token the theme sets that Vijver doesn't use
+    let label_of = |t: &str| derive::element_label(t).map(str::to_string).unwrap_or_else(|| t.to_string());
+    // (from older themes), so it can be seen and reset.
+    let mut groups: Vec<(&'static str, Vec<String>)> = theme::ELEMENTS.iter().map(|(name, tokens)| (*name, tokens.iter().map(|(k, _)| k.to_string()).collect())).collect();
     let other: Vec<String> = ed.effective().keys().filter(|k| !semantic.contains(k.as_str()) && !derived.contains(k.as_str())).cloned().collect();
     if !other.is_empty() {
-        groups.push(("Other", other));
+        groups.push(("Not used", other));
     }
     let all: Vec<(&'static str, String)> = groups.iter().flat_map(|(g, ts)| ts.iter().map(move |t| (*g, t.clone()))).collect();
     let overrides = {
@@ -570,13 +572,13 @@ fn sections(ed: Ed) -> View {
     };
     let any_visible = {
         let all = all.clone();
-        move || all.iter().any(|(g, t)| ed.matches(t, &derive::token_label(t, g), g))
+        move || all.iter().any(|(g, t)| ed.matches(t, &label_of(t), g))
     };
     let expanded = move || !ed.filter.get().trim().is_empty() || ed.advanced.get();
     let content = view()
         .child(when(expanded, move || {
             let mut body = view().child(
-                ui("Every element's own colours. They follow the sections above unless you set one here; reset goes back to following them.", 12.0)
+                ui("Single parts of the shell. Each follows the sections above unless you set it here; reset goes back to following them. Tokens under Not used come from older themes and change nothing.", 12.0)
                     .line_height(px(17.0))
                     .opacity(0.55)
                     .mb(px(6.0)),
@@ -584,7 +586,7 @@ fn sections(ed: Ed) -> View {
             for (group, tokens) in groups.clone() {
                 let shown = {
                     let tokens = tokens.clone();
-                    move || tokens.iter().any(|t| ed.matches(t, &derive::token_label(t, group), group))
+                    move || tokens.iter().any(|t| ed.matches(t, &label_of(t), group))
                 };
                 let set = {
                     let tokens = tokens.clone();
@@ -610,7 +612,7 @@ fn sections(ed: Ed) -> View {
                         }), 12.0).opacity(0.6)),
                 );
                 for token in tokens {
-                    let label = derive::token_label(&token, group);
+                    let label = label_of(&token);
                     body = body.child(token_row(ed, Box::leak(token.into_boxed_str()), label, None, group));
                 }
             }

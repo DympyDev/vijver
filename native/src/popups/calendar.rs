@@ -101,7 +101,7 @@ pub fn calendar() -> impl IntoElement {
                 .h(px(36.0))
                 .rounded(px(8.0))
                 .top(move || px(GRID_TOP + week_row().unwrap_or(0) as f32 * ROW_PITCH))
-                .bg(tok(|t| fade(t.panel_text, 0.06)))
+                .bg(tok(|t| t.el.week_fill))
                 .hide_if(move || week_row().is_none()),
         );
 
@@ -130,7 +130,7 @@ pub fn calendar() -> impl IntoElement {
                 .rounded(px(8.0))
                 .items_center()
                 .justify_center()
-                .bg(move || if is_today() { theme().accent } else { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } })
+                .bg(move || if is_today() { theme().el.today_fill } else { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } })
                 .hover(|s| s.bg(tok(|t| fade(t.panel_text, 0.15))))
                 .child(
                     text_in_panel(move || SharedString::from(day().day.to_string()))

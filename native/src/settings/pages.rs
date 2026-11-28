@@ -239,7 +239,7 @@ pub fn appearance(open_page: impl Fn(&'static str) + Copy + 'static, navigate: i
                                 move || brightness.get().map(|b| b.value).unwrap_or(0.0),
                                 || false,
                                 move || !available(),
-                                move || fade(theme().panel_text, 0.1),
+                                move || theme().el.slider_track,
                                 |v| {
                                     std::thread::spawn(move || {
                                         let _ = crate::services::brightness::brightness_set(v);

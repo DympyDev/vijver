@@ -113,7 +113,7 @@ pub fn audio() -> impl IntoElement {
                 move || ep().volume,
                 move || !input.get() && ep().muted,
                 move || !ep().available,
-                move || fade(theme().panel_text, 0.1),
+                move || theme().el.slider_track,
                 move |v| {
                     let k = kind().to_string();
                     act(move || audio::audio_set_volume(k, v));

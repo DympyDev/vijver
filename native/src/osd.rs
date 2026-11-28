@@ -97,7 +97,7 @@ pub fn volume(width: f32) -> View {
         move || audio.get().map(|a| a.output.volume).unwrap_or(0.0),
         move || audio.get().is_some_and(|a| a.output.muted),
         || false,
-        move || fade(theme().card_text, 0.2),
+        move || theme().el.sidebar_slider_track,
         |_| {},
     ))
 }

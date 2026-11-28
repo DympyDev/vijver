@@ -263,8 +263,12 @@ pub fn theme_json(t: &Theme) -> String {
         let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         format!("#{:02x}{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b), b(c.a))
     };
-    // Child views are opaque: the card colour over a dark base stands in for glass.
-    let base = Rgba { r: 0.07, g: 0.07, b: 0.08, a: 1.0 };
+    // Child views are opaque: the card colour over a base stands in for glass. The base
+    // is what a see-through card most likely shows through: dark behind a dark card, a
+    // pale grey (Windows 11's light window colour) behind a light one, so a light glass
+    // card stays light instead of turning mid-grey.
+    let light_card = crate::theme::luminance(Rgba { a: 1.0, ..t.card_fill }) > 0.4;
+    let base = if light_card { Rgba { r: 0.953, g: 0.953, b: 0.953, a: 1.0 } } else { Rgba { r: 0.07, g: 0.07, b: 0.08, a: 1.0 } };
     let over = |c: Rgba| Rgba { r: base.r + (c.r - base.r) * c.a, g: base.g + (c.g - base.g) * c.a, b: base.b + (c.b - base.b) * c.a, a: 1.0 };
     let card = over(t.card_fill);
     let vars = json!({

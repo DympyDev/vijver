@@ -111,7 +111,7 @@ fn row(c: ReadSignal<Container>, index: ReadSignal<usize>, busy: Signal<Vec<Stri
         .rounded(px(10.0))
         .opacity(detail)
         .transition_colors()
-        .hover(|s| s.bg(tok(|t| fade(t.card_text, 0.05))))
+        .hover(|s| s.bg(tok(|t| t.el.row_hover)))
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .child(view().w(px(8.0)).h(px(8.0)).flex_shrink(0.0).rounded(move || px(4.0 * theme().control_roundness)).bg(move || dot(&c.get().state, &theme())))
@@ -197,7 +197,7 @@ pub fn docker_card() -> impl IntoElement {
                 .items_center()
                 .gap(px(10.0))
                 .rounded(px(12.0))
-                .hover(move |s| s.bg(move || fade(theme().card_text, if can_start() { 0.05 } else { 0.0 })))
+                .hover(move |s| s.bg(move || if can_start() { theme().el.row_hover } else { fade(theme().el.row_hover, 0.0) }))
                 .hide_if(ok)
                 .on_press(move || {
                     if !can_start() {

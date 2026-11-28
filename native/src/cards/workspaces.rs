@@ -109,7 +109,7 @@ fn icon_tile(key: String, ring: impl Fn() -> bool + 'static, fill: impl Fn() -> 
         .rounded(move || px(CONTROL / 2.0 * theme().control_roundness.max(0.2)))
         .bg(fill)
         .border_2()
-        .border_color(move || if ring() { theme().accent } else { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } })
+        .border_color(move || if ring() { theme().el.focus_ring } else { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } })
         .transition_colors()
         .child({
             let k2 = key.clone();
@@ -353,11 +353,6 @@ fn expanded_row(
 /// Pond's workspace number: a small pill in the gutter left of the card, shown while
 /// the pointer is on the minimap; it switches to that workspace.
 fn number(index: impl Fn() -> usize + Copy + 'static, card_hover: Signal<bool>) -> View {
-    // The card text over the ground it's mixed towards (derive.ts `workspace-number-*`).
-    let shade = |t: &crate::theme::Theme, amount: f32| {
-        let ground = if crate::theme::luminance(t.card_fill) > 0.4 { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } } else { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 } };
-        mix(ground, t.card_text, amount)
-    };
     view()
         .absolute()
         .left(px(-7.0))
@@ -368,9 +363,10 @@ fn number(index: impl Fn() -> usize + Copy + 'static, card_hover: Signal<bool>) 
         .items_center()
         .justify_center()
         .z_index(3)
-        .bg(move || shade(&theme(), 0.36))
+        .bg(move || theme().el.number_fill)
         .transition_colors()
-        .hover(move |s| s.bg(move || shade(&theme(), 0.47)))
+        // 0.47 of the way from the ground to the text, by default (0.36 at rest).
+        .hover(move |s| s.bg(move || mix(theme().el.number_fill, theme().card_text, 0.172)))
         .hide_if(move || !card_hover.get() || progress() > 0.0)
         .on_press(move || focus_workspace(index()))
         .child(
@@ -380,7 +376,7 @@ fn number(index: impl Fn() -> usize + Copy + 'static, card_hover: Signal<bool>) 
                 .line_height(px(11.0))
                 .font_weight(FontWeight::MEDIUM)
                 .letter_spacing(px(0.11))
-                .text_color(tok(|t| t.card_text)),
+                .text_color(tok(|t| t.el.number_text)),
         )
 }
 
@@ -427,7 +423,7 @@ fn empty_slot(i: usize, row: Memo<Row>, list: Memo<Vec<Row>>, hovered: Signal<Op
                 .rounded(round)
                 .bg(tok(|t| fade(t.card_text, 0.05)))
                 .border_1()
-                .border_color(tok(|t| t.card_outline))
+                .border_color(tok(|t| t.el.active_ring))
                 .pointer_events(PointerEvents::None)
                 .hide_if(move || !empty_active()),
         )
@@ -579,10 +575,10 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
                         .w(px(CONTROL))
                         .h(px(CONTROL))
                         .rounded(move || px(CONTROL / 2.0 * theme().control_roundness.max(0.2)))
-                        .bg(move || if theme().glass { fade(theme().card_text, 0.2) } else { Rgba { a: 0.0, ..theme().card_text } })
+                        .bg(tok(|t| t.el.drop_fill))
                         .border_1()
                         .border_dashed()
-                        .border_color(tok(|t| fade(t.card_text, 0.2)))
+                        .border_color(tok(|t| t.el.drop_stroke))
                         .pointer_events(PointerEvents::None)
                         .hide_if(move || drop_at().is_none()),
                 )

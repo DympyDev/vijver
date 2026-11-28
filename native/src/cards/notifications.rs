@@ -101,8 +101,8 @@ fn inline_card(item: Item, now: Signal<i64>) -> View {
                 .rounded(px(4.0))
                 .items_center()
                 .justify_center()
-                .bg(tok(|t| mix(t.accent, Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, 0.75)))
-                .hover(|s| s.bg(tok(|t| t.accent)))
+                .bg(tok(|t| t.el.dismiss_fill))
+                .hover(|s| s.bg(tok(|t| t.el.dismiss_hover)))
                 .hide_if(move || !hovered.get())
                 .on_press(move || act(move || notifications::notifications_dismiss(AppHandle, id)))
                 .child(icon("close", 14.0, tok(|t| t.on_accent))),
@@ -212,7 +212,7 @@ pub fn notifications_card(cx: SidebarCx) -> impl IntoElement {
                         .items_center()
                         .gap(px(8.0))
                         .hide_if(move || empty() || progress() >= 0.31 || !app_icons())
-                        .child(view().w(px(1.0)).h(px(14.0)).bg(tok(|t| fade(t.card_text, 0.1))))
+                        .child(view().w(px(1.0)).h(px(14.0)).bg(tok(|t| t.el.divider)))
                         .child(each(
                             move || recent_apps(&s().items),
                             |i: &Item| i.aumid.clone() + &i.app,

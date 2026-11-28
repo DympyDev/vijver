@@ -73,7 +73,7 @@ fn row(job: ReadSignal<Job>, index: ReadSignal<usize>, turn: Signal<u32>) -> Vie
                 .items_center()
                 .gap(px(8.0))
                 .opacity(move || 1.0 - ramp(progress(), 0.0, 0.3))
-                .hover(move |s| s.bg(move || fade(theme().card_text, if can_launch() { 0.05 } else { 0.0 })))
+                .hover(move |s| s.bg(move || if can_launch() { theme().el.row_hover } else { fade(theme().el.row_hover, 0.0) }))
                 .on_press(move || {
                     if can_launch() {
                         let id = j().id;
@@ -131,7 +131,7 @@ fn row(job: ReadSignal<Job>, index: ReadSignal<usize>, turn: Signal<u32>) -> Vie
                         .rounded(px(12.0))
                         .items_center()
                         .justify_center()
-                        .hover(|s| s.bg(tok(|t| fade(t.card_text, 0.05))))
+                        .hover(|s| s.bg(tok(|t| t.el.row_hover)))
                         .hide_if(move || j().status == "installing" || !hovered.get())
                         .on_press(move || installs::installs_dismiss(AppHandle, j().id))
                         .child(icon("install-cross", 16.0, tok(|t| t.text))),

@@ -281,7 +281,7 @@ pub fn weather_card(cx: SidebarCx) -> impl IntoElement {
                         .mr(px(-6.0))
                         .pt(px(8.0))
                         .border_t(px(1.0))
-                        .border_color(tok(|t| fade(t.card_text, 0.1)))
+                        .border_color(tok(|t| t.el.divider))
                         .flex_row()
                         .opacity(detail)
                         .hide_if(move || columns().is_empty())

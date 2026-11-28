@@ -549,7 +549,7 @@ fn launcher() -> impl IntoElement {
                     .items_center()
                     .gap(px(12.0))
                     .rounded(px(10.0))
-                    .bg(move || if on() { fade(theme().panel_text, 0.12) } else { Rgba { a: 0.0, ..theme().panel_text } })
+                    .bg(move || if on() { theme().el.launcher_selected } else { Rgba { a: 0.0, ..theme().panel_text } })
                     .on_mouse_move(move |_: &MouseEvent| {
                         if !on() {
                             selected.set(index());

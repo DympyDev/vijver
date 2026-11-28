@@ -18,9 +18,9 @@ struct Profile {
 }
 
 const PROFILES: [Profile; 3] = [
-    Profile { id: "eco", name: "Eco", accent: |t| t.status_good },
-    Profile { id: "balanced", name: "Balanced", accent: |t| t.status_special },
-    Profile { id: "performance", name: "Performance", accent: |t| t.status_warning },
+    Profile { id: "eco", name: "Eco", accent: |t| t.el.power_eco },
+    Profile { id: "balanced", name: "Balanced", accent: |t| t.el.power_balanced },
+    Profile { id: "performance", name: "Performance", accent: |t| t.el.power_performance },
 ];
 
 fn duration(seconds: u64) -> String {
@@ -76,8 +76,8 @@ pub fn battery() -> impl IntoElement {
                 .items_center()
                 .gap(px(7.0))
                 .hide_if(move || !plugged())
-                .child(icon("bolt", 6.0, tok(|t| t.status_good)).h(px(12.0)))
-                .child(ui_text(move || SharedString::from(if charging() { "Charging" } else { "Charged" })).text_color(tok(|t| t.status_good))),
+                .child(icon("bolt", 6.0, tok(|t| t.el.battery_charging)).h(px(12.0)))
+                .child(ui_text(move || SharedString::from(if charging() { "Charging" } else { "Charged" })).text_color(tok(|t| t.el.battery_charging))),
         )
         .child(
             text(move || SharedString::from(format!("{}%", level())))
@@ -106,10 +106,10 @@ pub fn battery() -> impl IntoElement {
                         .gap(px(2.0))
                         .hide_if(move || rate().is_none())
                         .opacity(move || if charging() { 1.0f32 } else { 0.4 })
-                        .child(icon("battery-plus", 9.0, tok(|t| t.status_good)).hide_if(move || !charging()))
+                        .child(icon("battery-plus", 9.0, tok(|t| t.el.battery_charging)).hide_if(move || !charging()))
                         .child(
                             ui_text(move || SharedString::from(rate().unwrap_or_default()))
-                                .text_color(move || if charging() { theme().status_good } else { theme().card_text }),
+                                .text_color(move || if charging() { theme().el.battery_charging } else { theme().card_text }),
                         ),
                 )
                 .child(ui_text(move || SharedString::from(remaining().unwrap_or_default())).opacity(0.7).hide_if(move || remaining().is_none())),
@@ -133,9 +133,9 @@ pub fn battery() -> impl IntoElement {
                         .bg_linear_to_r()
                         .gradient_from(move || {
                             let t = theme();
-                            if plugged() { Rgba { a: 0.0, ..t.status_good } } else { t.card_text }
+                            if plugged() { Rgba { a: 0.0, ..t.el.battery_charging } } else { t.card_text }
                         })
-                        .gradient_to(move || if plugged() { theme().status_good } else { theme().card_text }),
+                        .gradient_to(move || if plugged() { theme().el.battery_charging } else { theme().card_text }),
                 ),
         )
         .child(ui_text("Power mode").absolute().left(px(20.0)).top(px(134.0)).opacity(0.7))

@@ -279,7 +279,7 @@ fn category(name: &'static str, glyph: &'static str, size: (f32, f32), shown: im
             .overflow_hidden()
             .bg(move || {
                 let t = theme();
-                if t.light { fade(t.panel_fill, if hovered.get() { 0.85 } else { 0.6 }) } else { fade(t.panel_text, if hovered.get() { 0.2 } else { 0.12 }) }
+                if hovered.get() { t.el.menu_card_hover } else { t.el.menu_card }
             })
             .border_1()
             .border_color(move || if hovered.get() { fade(theme().accent, 0.45) } else { theme().panel_outline })
@@ -332,7 +332,7 @@ fn session_button(name: &'static str, glyph: &'static str, color: fn(&crate::the
                     .justify_center()
                     .bg(move || {
                         let t = theme();
-                        if hovered.get() { color(&t) } else if t.light { fade(t.panel_fill, 0.6) } else { fade(t.panel_text, 0.12) }
+                        if hovered.get() { color(&t) } else { t.el.menu_card }
                     })
                     .border_1()
                     .border_color(tok(|t| t.panel_outline))
@@ -386,7 +386,7 @@ fn profiles() -> View {
     let battery = hub::subscribe::<BatteryState>("battery");
     let current = move || battery.get().and_then(|b| b.profile);
     let modes: [(&'static str, &'static str, fn(&crate::theme::Theme) -> Rgba); 3] =
-        [("eco", "Eco", |t| t.status_good), ("balanced", "Balanced", |t| t.status_special), ("performance", "Performance", |t| t.status_warning)];
+        [("eco", "Eco", |t| t.el.power_eco), ("balanced", "Balanced", |t| t.el.power_balanced), ("performance", "Performance", |t| t.el.power_performance)];
     let mut body = view().w(px(56.0)).h(px(136.0)).rounded(px(12.0)).bg(tok(|t| fade(t.panel_text, 0.14))).items_center().justify_center();
     for (id, name, accent) in modes {
         let hovered = signal(false);
@@ -452,7 +452,7 @@ fn updates_badge() -> View {
             frame.update(|f| *f = (*f + 1) % 5)
         }
     });
-    let accent = move || if status() == "complete" { theme().status_good } else { theme().accent };
+    let accent = move || if status() == "complete" { theme().status_good } else { theme().el.update_available };
     let restart_hovered = move || status() == "restart" && hovered.get();
     let label = move || {
         SharedString::from(match status().as_str() {
@@ -498,7 +498,7 @@ fn updates_badge() -> View {
         .child(image(icon_path("updates-restart")).w(px(16.0)).h(px(16.0)).tint_color(move || if restart_hovered() { theme().on_accent } else { accent() }).hide_if(move || status() != "restart"))
         .child(dots)
         .child(ui(label, 14.0).font_weight(FontWeight::MEDIUM).text_color(move || if restart_hovered() { theme().on_accent } else { accent() }))
-        .child(icon("updates-available", 16.0, tok(|t| t.accent)).hide_if(move || status() != "available"))
+        .child(icon("updates-available", 16.0, tok(|t| t.el.update_available)).hide_if(move || status() != "available"))
 }
 
 /// Pond's modal: the page's title, its content (scrolling), the close button at its
@@ -619,10 +619,10 @@ fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
         })))
         .child(view().absolute().left(px(0.0)).top(px(274.0)).child(category("System", "session-system", (42.0, 36.0), shown(2), || open_page("system"))))
         .child(view().absolute().left(px(274.0)).top(px(274.0)).child(category("Information", "settings-information", (48.0, 48.0), shown(3), || open_page("information"))))
-        .child(view().absolute().left(px(548.0)).top(px(0.0)).child(session_button("Lock screen", "session-lock", |t| t.status_warning, false, shown(4), "lock")))
-        .child(view().absolute().left(px(548.0)).top(px(137.0)).child(session_button("Sleep", "session-sleep", |t| t.status_special, false, shown(5), "sleep")))
-        .child(view().absolute().left(px(548.0)).top(px(274.0)).child(session_button("Restart", "session-restart", |t| t.status_good, false, shown(6), "restart")))
-        .child(view().absolute().left(px(548.0)).top(px(411.0)).child(session_button("Power off", "session-power", |t| t.status_danger, true, shown(7), "shutdown")));
+        .child(view().absolute().left(px(548.0)).top(px(0.0)).child(session_button("Lock screen", "session-lock", |t| t.el.session_lock, false, shown(4), "lock")))
+        .child(view().absolute().left(px(548.0)).top(px(137.0)).child(session_button("Sleep", "session-sleep", |t| t.el.session_sleep, false, shown(5), "sleep")))
+        .child(view().absolute().left(px(548.0)).top(px(274.0)).child(session_button("Restart", "session-restart", |t| t.el.session_restart, false, shown(6), "restart")))
+        .child(view().absolute().left(px(548.0)).top(px(411.0)).child(session_button("Power off", "session-power", |t| t.el.session_power, true, shown(7), "shutdown")));
 
     view()
         .w(size.width)
@@ -637,7 +637,7 @@ fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
                 .child(view().absolute().inset_0().pointer_events(PointerEvents::None).windows_backdrop(|| Some(nsh_core::WindowsBackdrop::default())))
                 .child(view().absolute().inset_0().pointer_events(PointerEvents::None).bg(move || {
                     let t = theme();
-                    let tint = if t.light { Rgba { r: 0.957, g: 0.953, b: 0.941, a: 1.0 } } else { Rgba { r: 0.063, g: 0.063, b: 0.063, a: 1.0 } };
+                    let tint = t.el.overlay_tint;
                     fade(tint, t.overlay_dim)
                 }))
                 .on_press(|| close(true)),

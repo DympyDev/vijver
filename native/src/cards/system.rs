@@ -235,8 +235,8 @@ pub fn system() -> impl IntoElement {
                     .h(px(3.0))
                     .rounded(move || px(2.0 * theme().control_roundness))
                     .overflow_hidden()
-                    .bg(tok(|t| fade(t.card_text, 0.15)))
-                    .child(view().h_full().w(move || px(28.0 * r.get().level.clamp(0.0, 1.0))).bg(tok(|t| t.accent))),
+                    .bg(tok(|t| t.el.meter_track))
+                    .child(view().h_full().w(move || px(28.0 * r.get().level.clamp(0.0, 1.0))).bg(tok(|t| t.el.meter_fill))),
             )
             .tooltip(hint(r))
     };

@@ -24,7 +24,7 @@ dark = "dark"
 In **Settings → Appearance**, hover a theme and choose **Customize** (bundled themes) or **Edit** (yours), or pick the **New theme** tile.
 
 - Name, description, the theme it's based on, and glass or solid style on the left, with a live preview.
-- On the right, the semantic tokens in five sections (Base, Cards, Panels, Overlay, Controls), and a collapsed **Advanced** section with every per-element token, with a search box over both. Colours have a swatch with a colour picker (area, hue, opacity) and the value as text; radii, roundness and dim have a slider; fonts show a sample and suggest bundled and installed families as you type; gradients are edited as text. A dot marks tokens this theme sets; the reset arrow goes back to the inherited value (for an advanced token: back to following the semantic ones).
+- On the right, the semantic tokens in their sections (Base, Type, Cards, Panels, Overlay, Controls, Status), and a collapsed **Advanced** section with the per-element tokens (below), with a search box over all of them. Colours have a swatch with a colour picker (area, hue, opacity) and the value as text; radii, roundness and dim have a slider; fonts show a sample and suggest bundled and installed families as you type; gradients are edited as text. A dot marks tokens this theme sets; the reset arrow goes back to the inherited value (for an advanced token: back to following the semantic ones).
 - **Start from colours** (above the sections): pick a background and an accent (and a text colour, automatic by default), and **Fill in colours** sets every colour from them in the theme's glass or solid style: text tinted by the background, cards, panels, controls, and status colours deep on a light background and bright on a dark one. Fine-tune from there.
 - **Contrast:** text that's hard to read on its background (below 4.5:1, WCAG AA) gets a note under its row and a line under the buttons; clicking the line opens that token. Pairs checked: text and panel text on the panel fill, card text on the card fill, text on the accent. A see-through fill is checked over both a white and a black window behind it, and the worse counts.
 - Changes show across the whole shell right away. **Undo** and **Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z, outside text fields) step through them; a slider drag or a run of typing is one step, and so is Fill in or Paste JSON. Leave the editor (Escape or the back button) without saving and everything returns to the saved theme.
@@ -87,19 +87,33 @@ Popups draw their own rounded panel (and the blur under it on glass themes), so 
 
 **Light themes.** A theme is light when its `panel-fill` is (relative luminance above 0.4); nothing else needs setting. Shades derived from the text then mix towards white instead of black, the settings overlay dims to a pale tint, and Pond's white glyphs turn dark. Give a light theme deeper status colours than a dark one's (Light uses `#0F7B0F` for good, `#C42B1C` for danger) so they read on light cards; glyphs and text on them follow automatically. [`light.json`](../native/themes/light.json) is a complete example.
 
-A new feature should draw from the semantic tokens (`card_fill`, `panel_row`, `card_radius`, … on `crate::theme::Theme`), so every theme covers it without new tokens.
+A new feature should draw from the semantic tokens (`card_fill`, `panel_row`, `card_radius`, … on `crate::theme::Theme`), so every theme covers it without new tokens. Give it a per-element token (a line in `elements!`, read as `theme().el.<field>`) only when it's a part themes will want to style on its own.
 
 ## Advanced: per-element tokens
 
-Every element's own colour (`sidebar-divider`, `workspace-active-ring`, `notification-close-fill`, …) is derived from the semantic tokens in [`native/src/settings/derive.rs`](../native/src/settings/derive.rs), mostly as a semantic colour at some opacity. A theme can set any of them, and the editor lists them under **Advanced**, but the native app draws from the semantic tokens only, so these overrides don't change anything yet (they came from the earlier Tauri app; see [ROADMAP.md](../ROADMAP.md)). By area:
+A theme can also restyle single parts of the shell with these per-element colours (the editor's **Advanced** section). Each one, left unset, is drawn from the semantic tokens as shown, so a theme only sets the ones it wants to change. They're defined in one table, `elements!` in [`native/src/theme.rs`](../native/src/theme.rs).
 
-| Area | Tokens |
-|---|---|
-| Base | `selection`, `border`, `surface`, `error-text`, `row-hover`, `select-fill`, `control-hover`, `field-focus`, `accordion-row` |
-| Sidebar | `sidebar-background` (solid cards), `sidebar-card-fill`, `sidebar-card-hover-fill`, `sidebar-card-outline`, `sidebar-foreground`, `sidebar-border`, `sidebar-divider`, `sidebar-inner-outline`, `sidebar-slider-track`, `sidebar-button-rest`, `sidebar-button-hover`, `sidebar-button-selected`, `clock-chip-border`, `install-hover`, `feedback-dot-off`, `inline-fill`, `inline-hover-fill` |
-| Minimap | `workspace-active-indicator-color`, `workspace-active-ring`, `workspace-collapsed-active`, `workspace-control-hover`, `workspace-icon-outline`, `workspace-launcher-active`, `workspace-placeholder-color`, `workspace-number-background`, `workspace-number-text`, `workspace-number-drag-background`, `workspace-drag-background`, `workspace-drop-fill`, `workspace-drop-stroke` |
-| Panels | `panel-surface`, `panel-border`, `drawer-fill`, `drawer-hover`, `drawer-row-hover`, `drawer-slider-track`, `close-fill`, `close-border`, `close-glyph`, `close-hover`, `close-hover-border`, `close-hover-glyph`, `calendar-gradient`, `today-fill`, `week-fill` |
-| Notifications | `notification-text`, `notification-title`, `notification-hover`, `notification-close-fill`, `notification-close-hover`, `dismiss-glyph`, `dismiss-hover-glyph` |
-| Settings overlay | `overlay-opacity`, `overlay-tint`, `menu-card`, `menu-card-hover`, `menu-card-border`, `menu-card-hover-border`, `menu-card-hover-gradient`, `menu-control`, `modal-surface`, `modal-gradient`, `modal-border`, `session-control` |
-| Controls | `slider-fill`, `slider-track`, `slider-bubble`, `slider-bubble-text`, `toggle-on`, `toggle-on-glyph`, `toggle-off`, `toggle-off-glyph` |
-| Status | `on-status` (text on a status colour), `battery-charging`, `battery-low`, `battery-very-low`, `battery-critical`, `power-eco`, `power-balanced`, `power-performance`, `session-lock`, `session-sleep`, `session-restart`, `session-power`, `session-lock-control`, `session-sleep-control`, `session-restart-control`, `session-power-control`, `session-glyph`, `update-available`, `update-complete` |
+| Area | Token | Part | Default |
+|---|---|---|---|
+| Sidebar | `sidebar-divider` | Divider lines in cards | `card-text` at 0.1 |
+| | `sidebar-row-hover` | Hovered rows (installs, Docker, Claude Code) | `card-text` at 0.05 |
+| | `clock-chip-border` | The clock's date chip | `card-text` at 0.15 |
+| | `sidebar-slider-track` | The volume feedback slider's track | `card-text` at 0.2 |
+| Minimap | `workspace-focus-ring` | Ring around the focused window | `accent` |
+| | `workspace-active-ring` | Ring on an empty active workspace | `card-outline` |
+| | `workspace-number-background`, `workspace-number-text` | The workspace number | `card-text` mixed into the card's ground; `card-text` |
+| | `workspace-drop-fill`, `workspace-drop-stroke` | Drop target while dragging a window | `card-text` at 0.2 (fill on glass only) |
+| Controls | `slider-fill`, `slider-track` | Sliders in panels and settings | `control-fill`, `control-track` |
+| | `toggle-on`, `toggle-off` | Toggle knobs | `status-good`; `status-danger` (paler on dark themes) |
+| | `meter-fill`, `meter-track` | System monitor meters | `accent`; `card-text` at 0.15 |
+| Panels | `today-fill`, `week-fill` | Calendar: today, this week | `accent`; `panel-text` at 0.06 |
+| | `launcher-selected` | The launcher's selected row | `panel-text` at 0.12 |
+| | `notification-close-fill`, `notification-close-hover` | A notification's dismiss button | pale `accent`; `accent` |
+| Settings | `overlay-tint` | The overlay's dim colour (its strength is `overlay-dim`) | near black, or a pale tint on light themes |
+| | `menu-card`, `menu-card-hover` | Category cards and session buttons | `panel-text` at 0.12 / 0.2 (light themes: `panel-fill`) |
+| | `session-lock`, `session-sleep`, `session-restart`, `session-power` | Session buttons | `status-warning`, `status-special`, `status-good`, `status-danger` |
+| Status | `battery-charging`, `battery-critical` | Battery bar and panel; critical is 10% or less | `status-good`, `status-danger` |
+| | `power-eco`, `power-balanced`, `power-performance` | Power modes | `status-good`, `status-special`, `status-warning` |
+| | `update-available` | The updates badge | `accent` |
+
+Any colour value works here, including `"windows"`. Other per-element tokens from older themes (the Tauri app had about 150) still load, and the editor lists them under *Not used*, but they change nothing.
