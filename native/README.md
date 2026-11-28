@@ -79,7 +79,9 @@ src/shell.rs       what the Tauri shell gave the services (open popup, focused s
 package/, app.manifest, build.rs   the sparse package and the embedded manifest that give identity
 src/cards/         clock, workspaces (LeopardWM), media, system monitor, notifications, shortcuts, installs, claude,
                    docker, stopwatch, weather, placeholder
-src/services/      copied from src-tauri/src/services with only their Tauri imports swapped
+src/services/      copied from src-tauri/src/services with only their Tauri imports swapped; native-only:
+                   widget_backend.rs (widget programs and backends), widget_install.rs (installs from a
+                   .zip via %LOCALAPPDATA%\vijver\widget-staging-native, removal, update checks)
 src/widgets.rs     third-party widgets: compile TSX in-process, run each in a sandboxed AppView (from
                    %APPDATA%\vijver\widgets, widgets-native, then examples; a folder runs natively when
                    it has an index.tsx, HTML-only ones get a "needs a native version" card)

@@ -98,6 +98,7 @@ fn main() -> impl std::process::Termination {
         services::wallpaper::init(&app);
         widgets::publish_consents();
         services::widget_backend::init(&app);
+        services::widget_install::init(&app);
         services::brightness::init(&app);
         services::keyboard::init(&app);
     }

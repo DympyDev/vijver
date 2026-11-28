@@ -297,10 +297,8 @@ fn pending_tag(name: String, third_party: bool) -> View {
 /// waits for your OK again.
 fn consent_block(name: String, manifest: Value) -> View {
     use crate::widgets::{Asks, Consent};
+    // Only for a widget that asks for something (the caller checks).
     let asks = Asks::of(&manifest);
-    if asks.is_empty() {
-        return view();
-    }
     let id = crate::widgets::widget_id(&name, &manifest);
     let state = consent_state(name, manifest);
     let granted = move || state() == Consent::Granted;
@@ -340,12 +338,259 @@ fn consent_block(name: String, manifest: Value) -> View {
         .child(pill("Withdraw", false, move || withdraw(false)).hide_if(move || !granted()))
 }
 
+// ---------- installing, updating, removing (services/widget_install.rs) ----------
+
+/// Run a blocking install call on a thread.
+fn in_background(f: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(f);
+}
+
+/// A newer version from the widget's update file: Update downloads and offers it below.
+fn update_block(id: String, version: String) -> View {
+    use crate::services::widget_install::UpdatesState;
+    let updates = hub::subscribe::<UpdatesState>("widget-updates");
+    let (id1, id2, id3) = (id.clone(), id.clone(), id.clone());
+    let available = computed(move || updates.get().and_then(|u| u.available.get(&id1).cloned()));
+    let error = computed(move || updates.get().and_then(|u| u.errors.get(&id2).cloned()));
+    let downloading = signal(false);
+    view()
+        .gap(px(6.0))
+        // Nothing to say: no gap of its own in the row's body either.
+        .hide_if(move || available.get().is_none() && error.get().is_none())
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .p(px(12.0))
+                .rounded(px(12.0))
+                .bg(tok(|t| fade(t.accent, 0.12)))
+                .hide_if(move || available.get().is_none())
+                .child(
+                    view()
+                        .flex_1()
+                        .gap(px(3.0))
+                        .child(
+                            ui(
+                                move || {
+                                    let v = available.get().map(|a| a.version).unwrap_or_default();
+                                    SharedString::from(if version.is_empty() { format!("Version {v} is available") } else { format!("Version {v} is available (you have {version})") })
+                                },
+                                13.0,
+                            )
+                            .font_weight(FontWeight::MEDIUM),
+                        )
+                        .child(ui(move || SharedString::from(available.get().map(|a| a.notes).unwrap_or_default()), 12.0).line_height(px(17.0)).opacity(0.7)),
+                )
+                .child(pill(move || SharedString::from(if downloading.get() { "Downloading…" } else { "Update" }), true, move || {
+                    if downloading.get_untracked() {
+                        return;
+                    }
+                    downloading.set(true);
+                    let id = id3.clone();
+                    spawn(async move {
+                        let _ = background(async move { crate::services::widget_install::download_update(&id) }).await;
+                        downloading.set(false);
+                    });
+                })),
+        )
+        .child(
+            ui(move || SharedString::from(format!("Couldn't check for updates: {}", error.get().unwrap_or_default())), 12.0)
+                .opacity(0.6)
+                .hide_if(move || error.get().is_none()),
+        )
+}
+
+/// Remove an installed widget (to the Recycle Bin): click twice.
+fn remove_row(id: String) -> View {
+    let confirm = signal(false);
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .child(
+            pill(move || SharedString::from(if confirm.get() { "Click again to remove" } else { "Remove widget" }), false, move || {
+                if !confirm.get_untracked() {
+                    confirm.set(true);
+                    set_timeout(std::time::Duration::from_secs(3), move || confirm.set(false));
+                    return;
+                }
+                let id = id.clone();
+                in_background(move || {
+                    if let Err(e) = crate::services::widget_install::remove(&id) {
+                        log::warn!("widget remove: {e}");
+                    }
+                });
+            })
+            .flex_shrink(0.0),
+        )
+        .child(ui("Moves its folder to the Recycle Bin; its settings and data stay.", 12.0).flex_1().line_height(px(17.0)).opacity(0.55))
+}
+
+fn size(bytes: u64) -> String {
+    if bytes < 1024 * 1024 { format!("{} KB", bytes.div_ceil(1024)) } else { format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0) }
+}
+
+/// Below the widgets: how third-party widgets work, what's offered to install (a picked
+/// .zip or a downloaded update), and Install from .zip…, Widgets folder, Check for updates.
+fn install_section() -> View {
+    use crate::services::widget_install::{self as install, Offer, UpdatesState};
+    let offer = hub::subscribe::<Offer>("widget-offer");
+    let updates = hub::subscribe::<UpdatesState>("widget-updates");
+    let revision = hub::subscribe::<u64>("widgets-revision");
+    let inspection = computed(move || offer.get().and_then(|o| o.inspection));
+    let message = computed(move || offer.get().and_then(|o| o.message));
+    let updatable = computed(move || {
+        let _ = revision.get();
+        install::any_updatable()
+    });
+    let installing = signal(false);
+
+    let panel = each(
+        move || inspection.get().into_iter().collect::<Vec<_>>(),
+        |i: &install::Inspection| i.token.clone(),
+        move |i, _| {
+            let i = i.get_untracked();
+            let note = |text: String| ui(text, 12.0).line_height(px(17.0)).opacity(0.7);
+            let mut what = view()
+                .flex_1()
+                .gap(px(3.0))
+                .child(ui(i.name.clone(), 14.0).font_weight(FontWeight::SEMIBOLD))
+                .child(note(format!(
+                    "{} · {} files, {}",
+                    [(!i.version.is_empty()).then(|| format!("version {}", i.version)), (!i.author.is_empty()).then(|| format!("by {}", i.author))]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    i.files,
+                    size(i.bytes)
+                )));
+            if !i.description.is_empty() {
+                what = what.child(note(i.description.clone()));
+            }
+            what = what.child(note(match &i.replaces {
+                Some(v) => format!("Replaces the installed {v}; its settings and data stay."),
+                None => "New widget.".into(),
+            }));
+            if !i.native {
+                what = what.child(note("It has no native (TSX) version: it will only run in the Tauri app.".into()));
+            }
+            let asks = &i.asks;
+            if asks.is_empty() && !i.open {
+                what = what.child(note("It doesn't ask for any permissions.".into()));
+            } else {
+                what = what.child(note("It will ask to:".into()));
+                if !asks.fetch.is_empty() {
+                    what = what.child(note(format!("· connect to {}", asks.fetch.join(", "))));
+                }
+                if !asks.exec.is_empty() {
+                    what = what.child(note(format!("· run {}, with any arguments", asks.exec.join(", "))));
+                }
+                if let Some(cmd) = &asks.backend {
+                    what = what.child(note(format!("· keep running {cmd} in the background")));
+                }
+                if i.open {
+                    what = what.child(note("· open links in your browser".into()));
+                }
+                if !asks.is_empty() {
+                    what = what.child(note(if i.permissions_changed {
+                        "These changed since the installed version, so it waits for your OK again.".into()
+                    } else {
+                        "You'll be asked to allow these before it can use them.".into()
+                    }));
+                }
+            }
+            let label = if i.replaces.is_some() { "Update" } else { "Install" };
+            view()
+                .flex_row()
+                .gap(px(12.0))
+                .p(px(14.0))
+                .rounded(px(12.0))
+                .bg(tok(|t| fade(t.accent, 0.12)))
+                .child(what)
+                .child(
+                    view()
+                        .gap(px(6.0))
+                        .child(pill(move || SharedString::from(if installing.get() { "Installing…" } else { label }), true, move || {
+                            if installing.get_untracked() {
+                                return;
+                            }
+                            installing.set(true);
+                            spawn(async move {
+                                let _ = background(async { install::install_offer() }).await;
+                                installing.set(false);
+                            });
+                        }))
+                        .child(pill("Cancel", false, || in_background(install::cancel_offer))),
+                )
+        },
+    );
+
+    let checked_ago = move || {
+        let Some(at) = updates.get().and_then(|u| u.checked) else { return String::new() };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(at);
+        let minutes = now.saturating_sub(at) / 60;
+        match minutes {
+            0 => "Checked just now".into(),
+            1..=59 => format!("Checked {minutes} min ago"),
+            m if m < 48 * 60 => format!("Checked {} h ago", m / 60),
+            m => format!("Checked {} days ago", m / 60 / 24),
+        }
+    };
+    let checking = move || updates.get().is_some_and(|u| u.checking);
+
+    view()
+        .gap(px(10.0))
+        .mt(px(10.0))
+        .child(
+            ui(
+                "Third-party widgets are folders with a widget.json in the widgets folder; here they run from an index.tsx, sandboxed, and can only use what Vijver offers them. To install one, pick its .zip.",
+                12.0,
+            )
+            .line_height(px(17.0))
+            .opacity(0.55)
+            .px(px(4.0)),
+        )
+        .child(panel)
+        .child(ui(move || SharedString::from(message.get().unwrap_or_default()), 13.0).px(px(4.0)).hide_if(move || message.get().is_none()))
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.0))
+                .child(pill("Install from .zip…", false, super::pick_widget_zip))
+                .child(pill("Widgets folder", false, || {
+                    in_background(|| {
+                        let dir = crate::paths::widgets_dir();
+                        let _ = std::fs::create_dir_all(&dir);
+                        if let Err(e) = crate::services::open_uri(&dir.to_string_lossy()) {
+                            log::warn!("widgets folder: {e}");
+                        }
+                    })
+                }))
+                .child(
+                    pill(move || SharedString::from(if checking() { "Checking…" } else { "Check for updates" }), false, move || {
+                        if !checking() {
+                            in_background(install::check_updates);
+                        }
+                    })
+                    .hide_if(move || !updatable.get()),
+                )
+                .child(ui(move || SharedString::from(checked_ago()), 12.0).opacity(0.5).hide_if(move || !updatable.get())),
+        )
+}
+
 pub fn sidebar_page() -> View {
     let config = hub::subscribe::<Config>("config");
     let c = move || config.get().unwrap_or_default();
     let open = signal(None::<String>);
     // Rows: shown widgets in sidebar order (top, then bottom), then the rest.
+    let widgets_revision = hub::subscribe::<u64>("widgets-revision");
     let rows = move || {
+        // Installed or removed widgets show up at once.
+        let _ = widgets_revision.get();
         let cfg = c();
         let all = widgets::all(&cfg);
         let (top, bottom) = stacks(&cfg, &all);
@@ -475,13 +720,20 @@ pub fn sidebar_page() -> View {
                     .child(view().flex_1().gap(px(2.0)).child(ui("When collapsed", 14.0)).child(ui("Hide folds it away while the sidebar is collapsed.", 12.0).opacity(0.5)))
                     .child(choice(vec![("show".into(), "Show".into()), ("hide".into(), "Hide".into())], move || if folds() { "hide".into() } else { "show".into() }, set_fold)),
             );
-        if info.third_party {
-            if let Some(manifest) = crate::widgets::manifest_of(&name) {
-                body = body.child(consent_block(name.clone(), manifest));
-            }
+        let manifest = if info.third_party { crate::widgets::manifest_of(&name) } else { None };
+        if let Some(manifest) = manifest.clone().filter(|m| !crate::widgets::Asks::of(m).is_empty()) {
+            body = body.child(consent_block(name.clone(), manifest));
         }
         for setting in info.settings.clone() {
             body = body.child(field_for(name.clone(), setting, config));
+        }
+        if let Some(manifest) = manifest {
+            let id = crate::widgets::widget_id(&name, &manifest);
+            let version = manifest.get("version").and_then(Value::as_str).unwrap_or("").to_string();
+            body = body.child(update_block(id.clone(), version));
+            if crate::services::widget_install::is_installed(&id) {
+                body = body.child(remove_row(id));
+            }
         }
         let expanded2 = expanded.clone();
         view()
@@ -498,4 +750,5 @@ pub fn sidebar_page() -> View {
         .gap(px(6.0))
         .child(ui(move || SharedString::from(format!("{} of {} widgets shown. Click a widget for its settings; the arrows change the order.", count(), rows().len())), 13.0).opacity(0.6).mb(px(6.0)))
         .child(each(rows, |(i, _): &(Info, Place)| i.name.clone(), move |r, _| row_view(r)))
+        .child(install_section())
 }

@@ -49,6 +49,10 @@ thread_local! {
     static OPEN: Cell<Option<Signal<Option<Open>>>> = const { Cell::new(None) };
     static PAGE: Cell<Option<Signal<Vec<&'static str>>>> = const { Cell::new(None) };
     static REVISION: Cell<u32> = const { Cell::new(0) };
+    /// The sidebar Settings last opened from, to open it again there.
+    static LAST: Cell<Option<SidebarCx>> = const { Cell::new(None) };
+    /// Open the next page scrolled to its end (the widget offer, after the file dialog).
+    static SCROLL_END: Cell<bool> = const { Cell::new(false) };
     /// The theme editor's target: a theme of yours to edit, or None for a new one, and its base.
     static EDITING: std::cell::RefCell<(Option<String>, String)> = std::cell::RefCell::new((None, "daylight".into()));
 }
@@ -96,6 +100,7 @@ pub fn page_name(name: &str) -> Option<&'static str> {
 
 /// Open Settings over `cx`'s screen, at `page` ("" for the category cards).
 pub fn open(cx: SidebarCx, page: &'static str) {
+    LAST.with(|l| l.set(Some(cx)));
     crate::popup::close(false);
     let previous = state().get_untracked().map(|o| o.previous).unwrap_or_else(crate::win::foreground);
     let revision = REVISION.with(|r| {
@@ -497,6 +502,11 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         _ => ui("Not ported yet", 14.0).px(px(30.0)).into_element(),
     };
     let _ = cx;
+    let scroller = element_ref();
+    if SCROLL_END.with(|s| s.replace(false)) {
+        // Past the end: the scroll view stops at its last content.
+        set_timeout(Duration::from_millis(150), move || scroller.scroll_to(Point { x: px(0.0), y: px(100_000.0) }, true));
+    }
     view()
         .w(px(if page == "theme-editor" { 900.0 } else { 580.0 }))
         .max_h(px((height - 70.0).max(200.0)))
@@ -521,7 +531,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
                 .letter_spacing(px(-0.64))
                 .text_color(tok(|t| t.text)),
         )
-        .child(scroll().flex_shrink(1.0).child(view().pb(px(30.0)).child(content)))
+        .child(scroll().element_ref(&scroller).flex_shrink(1.0).child(view().pb(px(30.0)).child(content)))
         .child(
             view()
                 .absolute()
@@ -613,4 +623,32 @@ fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
         )
         .child(view().absolute().right(px(10.0)).top(px(size.height.0 / 2.0 - 72.0)).hide_if(move || page().is_some()).child(profiles()))
         .child(view().absolute().left(px(0.0)).right(px(0.0)).bottom(px(15.0)).items_center().pointer_events(PointerEvents::BoxNone).hide_if(move || page().is_some()).child(updates_badge()))
+}
+
+/// Install a widget from a .zip: Windows' file dialog would take the focus and close
+/// Settings, so Settings closes first and opens again on the Sidebar page, offering
+/// what was picked (services/widget_install.rs).
+fn pick_widget_zip() {
+    let Some(cx) = LAST.with(|l| l.get()) else { return };
+    close(false);
+    // The dialog on a thread of its own: it sets COM up as it needs (single-threaded),
+    // which a pooled thread that already has COM another way can't.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        match crate::services::widget_install::pick_zip() {
+            Ok(Some(path)) => crate::services::widget_install::offer_zip(&path),
+            Ok(None) => {}
+            Err(e) => log::warn!("widget install: {e}"),
+        }
+        let _ = tx.send(());
+    });
+    // A task ends with its owner, and closing Settings drops this button's: wait under
+    // one of its own.
+    Owner::detached().run(|| {
+        spawn(async move {
+            let _ = background(async move { rx.recv() }).await;
+            SCROLL_END.with(|s| s.set(true));
+            open(cx, "sidebar");
+        })
+    });
 }

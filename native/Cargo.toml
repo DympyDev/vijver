@@ -26,6 +26,7 @@ toml = "0.8"
 toml_edit = "0.22"
 notify = "8"
 base64 = "0.22"
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 png = "0.18"
 tokio = { version = "1", features = ["sync", "time", "rt"] }
 windows-core = "0.62"

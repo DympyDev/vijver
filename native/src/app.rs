@@ -126,12 +126,17 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
 
     let cfg = move || config.get().unwrap_or_default();
     let shown = move |name: &str| !(progress() >= 0.56 && cfg().sidebar.hide_collapsed.iter().any(|h| h == name));
+    // A widget installed, updated or removed: its cards are built again.
+    let widgets_revision = hub::subscribe::<u64>("widgets-revision");
     let stack = move |names: fn(&Config) -> Vec<String>| {
         view().pointer_events(PointerEvents::BoxNone).mt(px(-CARD_GAP)).child(each(
-            move || names(&cfg()),
-            |n: &String| n.clone(),
+            move || {
+                let revision = widgets_revision.get().unwrap_or(0);
+                names(&cfg()).into_iter().map(|n| (n, revision)).collect::<Vec<_>>()
+            },
+            |(n, revision): &(String, u64)| format!("{n}#{revision}"),
             move |name, _| {
-                let n = name.get_untracked();
+                let n = name.get_untracked().0;
                 let hide = n.clone();
                 view().pointer_events(PointerEvents::BoxNone).hide_if(move || !shown(&hide)).child(card_for(&n, cx))
             },

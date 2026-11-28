@@ -242,7 +242,8 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 
 ## Not done
 
-- Widget installs and updates (the widget platform below).
+- Text fields inside third-party widgets (the widget platform's part 5, below).
+- A successful widget update download (only a failed check was tried).
 - Click-through was configured (`box-none`) but not tested with the real pointer.
 - `ipc notifications clear` is in (the IPC now takes everything the Tauri app's does) but wasn't run: it
   clears every Windows notification.
@@ -414,7 +415,20 @@ against 541 for `MinimapCard.svelte`).
     scratch config with a PowerShell backend and `where`: nothing before consent, the backend started on
     allowing and its state reached the widget, a ping answered, `where` ran (code 0), a settings change
     reached it, withdrawing stopped it, and quitting Vijver ended it. Not checked: the crash back-off
-  - [ ] 4. Installs from a .zip, removing to the Recycle Bin, update checks, in Settings
+  - [x] 4. Installs, removal and updates (`services/widget_install.rs`, 730 lines with tests, from the
+    Tauri app's `plugin_install.rs` and `plugin_updates.rs`), in Settings → Sidebar under the widgets:
+    "Install from .zip…" (Windows' file dialog; Settings closes for it and opens again scrolled to the
+    offer) unpacks with limits (1,000 files, 50 MB, no paths leaving the folder) into a staging folder of
+    its own, checks `widget.json`, and offers it: name, version, author, size, new or replacing which
+    version, what it will ask for; Install moves it into the widgets folder and the cards rebuild. A widget
+    installed in the widgets folder gets "Remove widget" (click twice; its folder goes to the Recycle Bin,
+    its consent is forgotten, settings and data stay). Widgets with an `updates` URL (https only) are
+    checked a minute after start and daily, or with "Check for updates"; a newer version shows under the
+    widget with Update, which downloads it and offers it the same way; a failed check says why. Checked on
+    a scratch config with a test .zip: the dialog, the offer, Install (folder in place, row added, message),
+    the check (its 404 shown under the widget), Remove (folder in the Recycle Bin, row gone, message). Not
+    checked: a successful update download (needs an https host); unpacking, the manifest checks and version
+    order have tests
   - [ ] 5. Text fields inside widgets taking the keyboard (the engine reporting focus)
 - [x] Keyboard input in the sidebar: `shell::sidebar_keyboard` (the Tauri app's) lets the sidebar take the
   focus while a field in it is edited, past Windows' foreground lock, and hands it back to the window that
