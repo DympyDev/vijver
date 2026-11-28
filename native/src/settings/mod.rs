@@ -206,6 +206,27 @@ fn attributes() -> WindowAttributes {
 
 /// The settings window, while it's open (in the app root).
 pub fn settings_window() -> impl IntoElement {
+    // The sidebar on Settings' screen steps below it while it's open, so the dim covers
+    // it too (appbar::set_covered).
+    let covered = std::rc::Rc::new(Cell::new(None::<isize>));
+    effect(move || {
+        let now = state().get().and_then(|o| o.cx.hwnd.get());
+        let before = covered.replace(now);
+        if before != now {
+            spawn(async move {
+                let _ = run_on_main_thread(move || {
+                    let bar = |h: isize| windows::Win32::Foundation::HWND(h as *mut _);
+                    if let Some(h) = before {
+                        crate::appbar::set_covered(bar(h), false);
+                    }
+                    if let Some(h) = now {
+                        crate::appbar::set_covered(bar(h), true);
+                    }
+                })
+                .await;
+            });
+        }
+    });
     each(
         move || state().get().into_iter().collect::<Vec<_>>(),
         |o: &Open| o.revision,
@@ -597,9 +618,9 @@ fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
         .w(size.width)
         .h(size.height)
         .child(
-            // The dim: Pond's tint at the theme's overlay-dim over the system blur (the
-            // Tauri app's acrylic), so the translucent cards blur what's underneath; a
-            // click on it closes.
+            // The dim: Pond's tint at the theme's overlay-dim over the system blur, so the
+            // translucent cards blur what's underneath; a click on it closes. (The Tauri
+            // app's acrylic draws a flat grey instead, lighter than this on dark themes.)
             view()
                 .absolute()
                 .inset_0()

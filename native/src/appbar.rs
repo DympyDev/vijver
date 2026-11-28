@@ -42,6 +42,8 @@ struct Bar {
     fullscreen: bool,
     /// A text field is being edited: the sidebar may take focus.
     typing: bool,
+    /// Vijver's Settings covers this screen: below it, as under a fullscreen app.
+    covered: bool,
 }
 
 static BARS: Mutex<Option<HashMap<isize, Bar>>> = Mutex::new(None);
@@ -102,7 +104,7 @@ pub fn attach(hwnd: HWND, logical_width: f64) {
         let mut abd = data(hwnd);
         SHAppBarMessage(ABM_NEW, &mut abd);
     }
-    BARS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key(hwnd), Bar { logical_width, fullscreen: false, typing: false });
+    BARS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key(hwnd), Bar { logical_width, fullscreen: false, typing: false, covered: false });
     reposition(hwnd);
 }
 
@@ -122,9 +124,24 @@ pub fn is_fullscreen(hwnd: HWND) -> bool {
     BARS.lock().unwrap().as_ref().and_then(|b| b.get(&key(hwnd))).map(|b| b.fullscreen).unwrap_or(false)
 }
 
+/// Vijver's Settings opens over (or leaves) this bar's screen: the bar steps out of the
+/// topmost band meanwhile, so the overlay's dim covers it as the Tauri app's does.
+/// (Windows reports the overlay as a fullscreen app, then takes that back at once.)
+pub fn set_covered(hwnd: HWND, on: bool) {
+    {
+        let mut guard = BARS.lock().unwrap();
+        let Some(bar) = guard.as_mut().and_then(|b| b.get_mut(&key(hwnd))) else { return };
+        if bar.covered == on {
+            return;
+        }
+        bar.covered = on;
+    }
+    reposition(hwnd);
+}
+
 fn reposition(hwnd: HWND) {
     let Some((logical, fullscreen)) =
-        BARS.lock().unwrap().as_ref().and_then(|b| b.get(&key(hwnd)).map(|b| (b.logical_width, b.fullscreen)))
+        BARS.lock().unwrap().as_ref().and_then(|b| b.get(&key(hwnd)).map(|b| (b.logical_width, b.fullscreen || b.covered)))
     else {
         return;
     };
@@ -188,8 +205,7 @@ unsafe extern "system" fn subclass_proc(
                 ABN_FULLSCREENAPP => {
                     if let Some(bar) = BARS.lock().unwrap().as_mut().and_then(|b| b.get_mut(&key(hwnd))) {
                         bar.fullscreen = lparam.0 != 0;
-                    }
-                    reposition(hwnd);
+                    }                    reposition(hwnd);
                 }
                 _ => {}
             },

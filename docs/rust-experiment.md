@@ -486,8 +486,16 @@ against 541 for `MinimapCard.svelte`).
   confirmed by hand too. Most likely a transient state after a display change; not reproduced on purpose.
   (Capturing a mixed-DPI desktop needs a per-monitor DPI-aware process: a system-aware one gets virtualised
   coordinates and captures the wrong area)
-- [ ] Settings' dim reads lighter than the Tauri overlay's (mid grey over the desktop, not near-black): NSH's
-  blur layer under the theme's `overlay-dim` tint isn't the Tauri app's tinted acrylic. Needs a side-by-side.
+- [x] Settings' dim, side by side with the Tauri overlay (Unthemed, `overlay-dim` 0.7, the same windows
+  behind, mean brightness over the dim): desktop 77.8, Tauri 69.0, native 43.7. The earlier note had it the
+  wrong way round. The Tauri acrylic draws a flat, uniform grey that hides what's behind; the native dim is
+  the system blur under the theme's tint, so it's darker and the windows show through faintly. Left as it
+  is (Pond's blur); the Tauri look would mean a flat fill. What did differ: the sidebars stayed bright above
+  the native overlay. Windows reports it as a fullscreen app and takes that back at once, so the AppBars
+  returned to the topmost band above it. The sidebar on Settings' screen now steps below it while it's open
+  (`appbar::set_covered`) and returns after; checked with its topmost flag (off while open, back on after)
+  and a capture (the native sidebar blurred and dimmed under the overlay; the Tauri app's own sidebar,
+  when both run, stays above it).
 
 ## Recommendation
 
