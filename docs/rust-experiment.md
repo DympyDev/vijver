@@ -496,6 +496,8 @@ against 541 for `MinimapCard.svelte`).
   (`appbar::set_covered`) and returns after; checked with its topmost flag (off while open, back on after)
   and a capture (the native sidebar blurred and dimmed under the overlay; the Tauri app's own sidebar,
   when both run, stays above it).
+- [x] `user.css` (the Tauri app appends it to every window): dropped in the native app, which has no CSS to
+  append it to; the file is ignored. Themes (`themes\*.json`) are the way to restyle both apps.
 
 ## Recommendation
 

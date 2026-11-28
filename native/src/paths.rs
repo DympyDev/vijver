@@ -1,8 +1,10 @@
 //! User-editable files live in `%APPDATA%\vijver`:
 //!   config.toml   settings (file-watched)
 //!   themes\*.json extra themes, optionally `"extends": "<theme id>"`
-//!   user.css      CSS appended to every Vijver window
-//!   widgets\<folder>\widget.json   third-party widgets (services/plugins.rs)
+//!   widgets\<folder>\widget.json   third-party widgets (widgets.rs)
+//!
+//! The Tauri app's `user.css` (CSS appended to its windows) has no native counterpart:
+//! nothing here is CSS, so the native app ignores the file.
 
 use std::path::PathBuf;
 
@@ -34,8 +36,4 @@ pub fn local_dir() -> PathBuf {
 /// `%LOCALAPPDATA%\dev.vijver.shell\logs\vijver.log`).
 pub fn log_file() -> PathBuf {
     local_dir().join("logs").join("vijver-native.log")
-}
-
-pub fn user_css() -> PathBuf {
-    config_dir().join("user.css")
 }
