@@ -55,7 +55,7 @@ thread_local! {
     /// Open the next page scrolled to its end (the widget offer, after the file dialog).
     static SCROLL_END: Cell<bool> = const { Cell::new(false) };
     /// The theme editor's target: a theme of yours to edit, or None for a new one, and its base.
-    static EDITING: std::cell::RefCell<(Option<String>, String)> = std::cell::RefCell::new((None, "daylight".into()));
+    static EDITING: std::cell::RefCell<(Option<String>, String)> = std::cell::RefCell::new((None, crate::theme::FALLBACK.into()));
 }
 
 fn state() -> Signal<Option<Open>> {

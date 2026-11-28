@@ -55,11 +55,11 @@ Everything lives in `%APPDATA%\vijver` and applies as soon as you save. The Sett
 | File | What |
 |---|---|
 | `config.toml` | theme, sidebar widgets and order, per-widget settings ([docs/widgets.md](docs/widgets.md)), launcher hotkey and web-search URL, notification toasts, feedback indicators, autostart (created with comments on first run) |
-| `themes\*.json` | your own themes, e.g. `{ "format": 2, "label": "Mine", "extends": "hazel", "tokens": { "accent": "#FFB86C" } }` ([docs/themes.md](docs/themes.md)) |
+| `themes\*.json` | your own themes, e.g. `{ "format": 2, "label": "Mine", "extends": "sepia", "tokens": { "accent": "#FFB86C" } }` ([docs/themes.md](docs/themes.md)) |
 | `widgets\<folder>\` | third-party widgets ([docs/widget-api.md](docs/widget-api.md)); `widget-consent.json` holds what you allowed them, `widget-data\` their storage |
 | `launcher-history.json` | launch counts used to rank the launcher (safe to delete) |
 
-Bundled themes: `daylight` (default), `hazel`, `wisteria`, `north` (glass, each with its own sidebar tint and accent), `linen` (light) and `unthemed` (solid). The log is `%LOCALAPPDATA%\vijver\logs\vijver-native.log`.
+Bundled themes: `unthemed` (default, solid), `light` and `dark` (close to Windows 11, glass), `sepia` and `grayscale`; more to copy in `examples/themes`. The log is `%LOCALAPPDATA%\vijver\logs\vijver-native.log`.
 
 ## Control it from outside
 

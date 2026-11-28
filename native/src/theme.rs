@@ -10,15 +10,15 @@ use std::path::PathBuf;
 use nsh_core::prelude::*;
 use serde_json::Value;
 
-const BUNDLED: [(&str, &str); 6] = [
-    ("daylight", include_str!("../themes/daylight.json")),
-    ("hazel", include_str!("../themes/hazel.json")),
-    ("wisteria", include_str!("../themes/wisteria.json")),
-    ("north", include_str!("../themes/north.json")),
-    ("linen", include_str!("../themes/linen.json")),
+pub const BUNDLED: [(&str, &str); 5] = [
     ("unthemed", include_str!("../themes/unthemed.json")),
+    ("light", include_str!("../themes/light.json")),
+    ("dark", include_str!("../themes/dark.json")),
+    ("sepia", include_str!("../themes/sepia.json")),
+    ("grayscale", include_str!("../themes/grayscale.json")),
 ];
-const FALLBACK: &str = "daylight";
+/// The default theme, and the base under every theme: it sets every semantic token.
+pub const FALLBACK: &str = "unthemed";
 
 pub type Tokens = BTreeMap<String, Value>;
 
@@ -87,13 +87,13 @@ fn read_file(id: &str) -> Option<Value> {
     BUNDLED.iter().find(|(b, _)| *b == id).and_then(|(_, s)| serde_json::from_str(s).ok())
 }
 
-/// The theme `id` with its `extends` chain and Daylight under it.
+/// The theme `id` with its `extends` chain and Unthemed (the fallback) under it.
 pub fn load(id: &str) -> Theme {
     let (glass, tokens, label) = load_tokens(id);
     from_tokens(id, label, glass, &tokens)
 }
 
-/// (glass, complete tokens, label) of `id`: its `extends` chain over Daylight.
+/// (glass, complete tokens, label) of `id`: its `extends` chain over Unthemed.
 fn load_tokens(id: &str) -> (bool, Tokens, String) {
     let mut chain = Vec::new();
     let mut next = Some(id.to_string());
@@ -425,7 +425,7 @@ pub fn save(draft: &Draft) -> Result<String, String> {
 }
 
 /// Delete a user theme (bundled ones can't be). If it was in use, fall back to the one
-/// it extended, or Daylight.
+/// it extended, or Unthemed.
 pub fn delete(id: &str) -> Result<(), String> {
     if !is_user(id) || !valid_id(id) {
         return Err("Only your own themes can be deleted".into());

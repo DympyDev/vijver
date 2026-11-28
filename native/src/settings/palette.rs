@@ -169,20 +169,44 @@ mod tests {
 
     #[test]
     fn bundled_themes_read_well() {
-        let daylight = tokens(include_str!("../../themes/daylight.json"));
-        // All of them extend Daylight, directly or by inheritance.
+        // Each over Unthemed, as the shell loads them.
+        let base = tokens(include_str!("../../themes/unthemed.json"));
+        for (id, json) in crate::theme::BUNDLED {
+            let mut t = base.clone();
+            t.extend(tokens(json));
+            let low: Vec<_> = low_contrast(&t).iter().map(|(p, r)| format!("{} {r:.2}", p.label)).collect();
+            assert!(low.is_empty(), "{id}: {low:?}");
+        }
+        // The former bundled themes in examples/themes: over Daylight, over Unthemed.
+        let mut daylight = base.clone();
+        daylight.extend(tokens(include_str!("../../../examples/themes/daylight.json")));
         for json in [
-            include_str!("../../themes/daylight.json"),
-            include_str!("../../themes/hazel.json"),
-            include_str!("../../themes/wisteria.json"),
-            include_str!("../../themes/north.json"),
-            include_str!("../../themes/linen.json"),
-            include_str!("../../themes/unthemed.json"),
+            include_str!("../../../examples/themes/daylight.json"),
+            include_str!("../../../examples/themes/hazel.json"),
+            include_str!("../../../examples/themes/wisteria.json"),
+            include_str!("../../../examples/themes/north.json"),
+            include_str!("../../../examples/themes/linen.json"),
         ] {
             let mut t = daylight.clone();
             t.extend(tokens(json));
             let low: Vec<_> = low_contrast(&t).iter().map(|(p, r)| format!("{} {r:.2}", p.label)).collect();
             assert!(low.is_empty(), "{low:?}");
+        }
+    }
+
+    #[test]
+    fn bundled_themes_are_complete_and_load() {
+        // Unthemed sets every semantic token, so every theme covers every surface.
+        let base = tokens(include_str!("../../themes/unthemed.json"));
+        for token in super::super::derive::semantic_tokens() {
+            assert!(base.contains_key(token), "unthemed lacks {token}");
+        }
+        // Light reads as a light theme, the rest as dark ones.
+        for (id, json) in crate::theme::BUNDLED {
+            let mut t = base.clone();
+            t.extend(tokens(json));
+            let theme = crate::theme::from_draft(id, id, true, &t);
+            assert_eq!(theme.light, id == "light", "{id}");
         }
     }
 

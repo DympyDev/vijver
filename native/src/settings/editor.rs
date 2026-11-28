@@ -37,7 +37,7 @@ struct Ed {
     advanced: Signal<bool>,
     /// The colour token whose picker is open.
     picking: Signal<Option<String>>,
-    /// The base theme's complete tokens (what this one extends; Daylight's otherwise).
+    /// The base theme's complete tokens (what this one extends; Unthemed's otherwise).
     base_memo: Memo<Tokens>,
     /// What the theme sets: the base's tokens under its own.
     effective_memo: Memo<Tokens>,
@@ -68,7 +68,7 @@ impl Ed {
             themes
                 .iter()
                 .find(|t| Some(&t.id) == extends.as_ref())
-                .or_else(|| themes.iter().find(|t| t.id == "daylight"))
+                .or_else(|| themes.iter().find(|t| t.id == theme::FALLBACK))
                 .map(|t| t.tokens.clone())
                 .unwrap_or_default()
         });
@@ -260,7 +260,7 @@ pub fn editor(id: Option<String>, base: String, on_close: impl Fn() + Copy + 'st
             label: format!("My {}", b.map(|b| b.label.as_str()).unwrap_or("theme")),
             description: String::new(),
             glass: b.is_none_or(|b| b.glass),
-            extends: Some(b.map(|b| b.id.clone()).unwrap_or_else(|| "daylight".into())),
+            extends: Some(b.map(|b| b.id.clone()).unwrap_or_else(|| theme::FALLBACK.into())),
             tokens: Tokens::new(),
             user: false,
         }
@@ -344,7 +344,7 @@ fn aside(ed: Ed, on_close: impl Fn() + Copy + 'static) -> View {
     let set_count = move || ed.draft.with(|d| d.tokens.len());
     let base_label = move || {
         let extends = ed.draft.with(|d| d.extends.clone());
-        ed.themes.get().into_iter().find(|t| Some(&t.id) == extends.as_ref()).map(|t| t.label).unwrap_or_else(|| "Daylight".into())
+        ed.themes.get().into_iter().find(|t| Some(&t.id) == extends.as_ref()).map(|t| t.label).unwrap_or_else(|| "Unthemed".into())
     };
     let has_id = move || ed.draft.with(|d| d.id.is_some());
     let own_theme = move || ed.draft.with(|d| d.id.is_some() && d.user);

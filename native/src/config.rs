@@ -10,7 +10,7 @@ use std::time::Duration;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Theme id: a bundled one (daylight, hazel, wisteria, north, linen, unthemed) or a
+    /// Theme id: a bundled one (unthemed, light, dark, sepia, grayscale) or a
     /// file in themes\. Used unless `[appearance] follow_windows` is on.
     pub theme: String,
     pub appearance: AppearanceConfig,
@@ -59,7 +59,7 @@ pub struct AppearanceConfig {
 
 impl Default for AppearanceConfig {
     fn default() -> Self {
-        Self { follow_windows: false, light: "linen".into(), dark: "daylight".into() }
+        Self { follow_windows: false, light: "light".into(), dark: "dark".into() }
     }
 }
 
@@ -147,7 +147,7 @@ pub struct StartupConfig {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            theme: "daylight".into(),
+            theme: "unthemed".into(),
             appearance: AppearanceConfig::default(),
             sidebar: SidebarConfig::default(),
             launcher: LauncherConfig::default(),
@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(c.active_theme(true), "hazel");
         assert_eq!(c.theme_key(false), "theme");
         c = toml::from_str("theme = \"hazel\"\n[appearance]\nfollow_windows = true\ndark = \"north\"").unwrap();
-        assert_eq!(c.active_theme(true), "linen");
+        assert_eq!(c.active_theme(true), "light");
         assert_eq!(c.active_theme(false), "north");
         assert_eq!(c.theme_key(true), "appearance.light");
         assert_eq!(c.theme_key(false), "appearance.dark");

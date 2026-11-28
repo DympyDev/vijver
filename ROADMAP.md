@@ -6,11 +6,11 @@ Status markers: **next** (being worked on or up next), **planned**, **idea** (wo
 
 ## Done so far
 
-The shell: sidebar on every screen (or the main one) with clock/calendar/battery, LeopardWM minimap with window drag-and-drop, media, notifications (card, center, toasts), installs and updates via winget, screenshot preview, Wi-Fi/Sound/Bluetooth panels, volume/brightness/keyboard feedback, launcher, settings overlay, config file with live reload, IPC, a log file. Themes: format 2 with semantic tokens, font and shape tokens, glass and solid, light themes, six bundled themes, following Windows light/dark with a theme per mode, a theme editor with font suggestions, undo/redo, a contrast warning and a palette filled in from seed colours; glass cards blur the windows behind them, or Pond's blurred wallpaper. Widgets: shortcuts, stopwatch and timer, system monitor, weather, Docker, Claude Code (with hooks for exact states), per-widget settings, top and bottom stacks; third-party widgets in TSX with permissions, programs and backends, installs from a .zip, removal and update checks. Details per part: [docs/rust-experiment.md](docs/rust-experiment.md).
+The shell: sidebar on every screen (or the main one) with clock/calendar/battery, LeopardWM minimap with window drag-and-drop, media, notifications (card, center, toasts), installs and updates via winget, screenshot preview, Wi-Fi/Sound/Bluetooth panels, volume/brightness/keyboard feedback, launcher, settings overlay, config file with live reload, IPC, a log file. Themes: format 2 with semantic tokens, font and shape tokens, glass and solid, light themes, five bundled themes (Unthemed as the default and base, Light and Dark close to Windows 11, Sepia, Grayscale; Pond's glass themes moved to `examples/themes`), following Windows light/dark with a theme per mode, a theme editor with font suggestions, undo/redo, a contrast warning and a palette filled in from seed colours; glass cards blur the windows behind them, or Pond's blurred wallpaper. Widgets: shortcuts, stopwatch and timer, system monitor, weather, Docker, Claude Code (with hooks for exact states), per-widget settings, top and bottom stacks; third-party widgets in TSX with permissions, programs and backends, installs from a .zip, removal and update checks. Details per part: [docs/rust-experiment.md](docs/rust-experiment.md).
 
 ## Next
 
-- **next**: Hands-on checks still open: the theme switching when Windows' app mode switches (the setting, slots and editor were checked on a scratch config), Bluetooth pairing with a real device, a successful widget update download, `ipc notifications clear`, the toast's hover/dismiss/click, Enter on the launcher's calculator, a widget backend's crash back-off.
+- **next**: Hands-on checks still open: Bluetooth pairing with a real device, a successful widget update download, `ipc notifications clear`, the toast's hover/dismiss/click, Enter on the launcher's calculator, a widget backend's crash back-off.
 - **planned**: Honour the per-element theme tokens as overrides on top of the semantic ones, so a theme can style single parts (the native app draws from the semantic tokens only, though the format and the editor's Advanced section still offer them).
 - **planned**: Restart a widget's backend when the widget's files change (the Tauri app did).
 
@@ -20,8 +20,8 @@ The shell: sidebar on every screen (or the main one) with clock/calendar/battery
 
 ## Themes
 
-- **planned**: More bundled themes.
-- **idea**: Theme follows the Windows accent colour; per-theme wallpaper suggestions.
+- **planned**: An online theme editor and marketplace: make, preview, share and install themes in the browser, with one-click install into Vijver. LLM-friendly by design, so someone can hand their AI of choice a URL and get a theme back: a page that documents the format and tokens in plain text, a JSON schema, and themes as plain JSON at stable URLs. Needs the landing/docs site (Distribution) first, or alongside.
+- **idea**: Theme follows the Windows accent colour (Light and Dark use Windows' default blue now); per-theme wallpaper suggestions.
 
 ## Widgets
 
@@ -50,6 +50,7 @@ The shell: sidebar on every screen (or the main one) with clock/calendar/battery
 Builds are meant to ship as GitHub releases so others can use Vijver.
 
 - **planned**: Release builds on GitHub.
+- **planned**: A landing page and docs site: what Vijver is, screenshots, download, and the user docs (config, themes, widgets, IPC) that now live in `docs/`. Home for the online theme editor (Themes).
 - **planned**: Updates for Vijver itself, checking the GitHub releases.
 - **planned**: An installer with a signed sparse package, so notifications work without Developer Mode and the identity script. Without signing the releases still run, but Windows SmartScreen warns on first launch and the notification features need the manual setup.
 - **planned**: Pick a licence for Vijver's own code (the Pond-derived design, icons and palettes stay BSD-3-Clause, see `third_party/pond-interface/LICENSE`).

@@ -2,7 +2,8 @@
 
 A theme is a JSON file of design tokens. One theme restyles the sidebar, popups, panels, the launcher, toasts and the settings overlay at once.
 
-- **Bundled themes** live in [`native/themes`](../native/themes) (compiled into the app): `daylight` (the default), `hazel`, `wisteria`, `north`, `linen` (light) and `unthemed`.
+- **Bundled themes** live in [`native/themes`](../native/themes) (compiled into the app): `unthemed` (the default: solid dark, Pond's classic look), `light` and `dark` (close to Windows 11's light and dark mode, glass, Segoe UI Variable), `sepia` (warm brown glass) and `grayscale` (solid neutral greys).
+- **More themes** to copy into your themes folder are in [`examples/themes`](../examples/themes): `daylight`, `hazel`, `wisteria` and `north` (Pond's glass themes, Vijver's bundled set until November 2026) and `linen` (light glass). Hazel, Wisteria and North extend Daylight, so copy that one too.
 - **Your themes** go in `%APPDATA%\vijver\themes\<id>.json` (the file name is the id). The easiest way to make one is the theme editor (below); files you drop in that folder show up in **Settings → Appearance** right away too. A user theme with a bundled id replaces the bundled one.
 
 ## Following Windows light and dark
@@ -10,12 +11,12 @@ A theme is a JSON file of design tokens. One theme restyles the sidebar, popups,
 **Settings → Appearance → Follow Windows light and dark** switches between two themes when Windows' app mode changes (Settings → Personalization → Colors → *Choose your app mode*). Turning it on puts the theme in use into the slot that suits it (a light theme into Light mode); *Choose the theme for* then picks which slot a click on a theme fills, and the tiles in either slot are marked. While following, saving a theme in the editor or `vijver-rs ipc theme set <id>` fills the slot of the current mode. In `config.toml`:
 
 ```toml
-theme = "daylight"        # used while follow_windows is off
+theme = "unthemed"        # used while follow_windows is off
 
 [appearance]
 follow_windows = true
-light = "linen"
-dark = "daylight"
+light = "light"
+dark = "dark"
 ```
 
 ## The theme editor
@@ -37,7 +38,7 @@ In **Settings → Appearance**, hover a theme and choose **Customize** (bundled 
   "label": "Ember",
   "description": "Glass with a warm red tint.",
   "style": "glass",
-  "extends": "hazel",
+  "extends": "sepia",
   "tokens": {
     "accent": "#FF8A65",
     "card-fill": "rgba(60, 20, 12, 0.34)",
@@ -56,13 +57,13 @@ In **Settings → Appearance**, hover a theme and choose **Customize** (bundled 
 | `extends` | Another theme id (bundled or yours) to start from. |
 | `tokens` | Only what this theme changes. |
 
-**Inheritance:** a theme starts from `extends`, and anything still missing comes from Daylight, so every theme covers every surface even if it sets one token. Ids starting with `_` are hidden from the picker, for building blocks other themes extend.
+**Inheritance:** a theme starts from `extends`, and anything still missing comes from Unthemed (which sets every semantic token), so every theme covers every surface even if it sets one token. Ids starting with `_` are hidden from the picker, for building blocks other themes extend.
 
 Values are CSS: colours (`#RRGGBB`, `rgba(…)`), gradients (`linear-gradient(…)` or `none`) and numbers. Radii are numbers in pixels.
 
 ## Semantic tokens
 
-A theme sets a small set of semantic tokens; everything else follows from them. Daylight's values are in [`daylight.json`](../native/themes/daylight.json).
+A theme sets a small set of semantic tokens; everything else follows from them. Unthemed's values, the base for every theme, are in [`unthemed.json`](../native/themes/unthemed.json).
 
 | Section | Tokens | Used by |
 |---|---|---|
@@ -74,15 +75,15 @@ A theme sets a small set of semantic tokens; everything else follows from them. 
 | Controls | `control-fill`, `control-track`, `control-roundness` | sliders, toggles, buttons and minimap icons |
 | Status | `status-good`, `status-warning`, `status-caution`, `status-danger`, `status-special` | battery (charging, low, very low, critical), power modes (Eco, Performance, Balanced), session buttons, toggles (on, off), widget states (running, waiting, paused, errors) and the update badge |
 
-**Glass.** On a glass theme a card is `card-fill` at its own opacity over whatever is behind the sidebar: the opacity is the transparency (Daylight 0.82, readable over a white window). `card-sheen` (0–1) adds a light diagonal highlight. Under the tint, each card has the system's blur of whatever is behind it (Windows 11), cut to the card's own shape. With `card-backdrop` set to `"wallpaper"` (the editor's *Behind glass: Wallpaper*) the cards show a blurred copy of your wallpaper instead of the windows behind, as Pond does, drawn with `card-blur` (px) and `card-saturation` (1 = unchanged); those two only shape the wallpaper copy.
+**Glass.** On a glass theme a card is `card-fill` at its own opacity over whatever is behind the sidebar: the opacity is the transparency (Dark uses 0.84, readable over a white window). `card-sheen` (0–1) adds a light diagonal highlight. Under the tint, each card has the system's blur of whatever is behind it (Windows 11), cut to the card's own shape. With `card-backdrop` set to `"wallpaper"` (the editor's *Behind glass: Wallpaper*) the cards show a blurred copy of your wallpaper instead of the windows behind, as Pond does, drawn with `card-blur` (px) and `card-saturation` (1 = unchanged); those two only shape the wallpaper copy.
 
-**Type.** Font tokens are family names, e.g. `"font": "Bahnschrift"`, or a list with fallbacks (`"Bahnschrift, Segoe UI"`); Vijver quotes each name. Use any installed font (the editor suggests them) or one Vijver bundles: Onest, Instrument Serif, Advent Pro. A family that isn't installed falls back to Segoe UI, so a theme shared with someone who lacks the font still works. Daylight uses Onest, Instrument Serif and Advent Pro. Code-like values (the editor's fields) use Consolas.
+**Type.** Font tokens are family names, e.g. `"font": "Bahnschrift"`, or a list with fallbacks (`"Bahnschrift, Segoe UI"`); Vijver quotes each name. Use any installed font (the editor suggests them) or one Vijver bundles: Onest, Instrument Serif, Advent Pro. A family that isn't installed falls back to Segoe UI, so a theme shared with someone who lacks the font still works. Unthemed, Sepia and Grayscale use Onest, Instrument Serif and Advent Pro; Light and Dark use Segoe UI Variable Text and Display, as Windows 11 does. Code-like values (the editor's fields) use Consolas.
 
-**Shape.** `card-radius` (0–28 px, Daylight 16) rounds the sidebar cards and the buttons on them in proportion. `panel-radius` (0–16 px, Daylight 8) rounds rows, fields and cards inside panels and settings. `control-roundness` runs from `0` (square toggles, sliders and icons) to `1` (round, as in Pond).
+**Shape.** `card-radius` (0–28 px, Unthemed 16, Light and Dark 8) rounds the sidebar cards and the buttons on them in proportion. `panel-radius` (0–16 px, Unthemed 8) rounds rows, fields and cards inside panels and settings. `control-roundness` runs from `0` (square toggles, sliders and icons) to `1` (round, as in Pond).
 
 Popups draw their own rounded panel (and the blur under it on glass themes), so `panel-radius` rounds them exactly, at any value.
 
-**Light themes.** A theme is light when its `panel-fill` is (relative luminance above 0.4); nothing else needs setting. Shades derived from the text then mix towards white instead of black, the settings overlay dims to a pale tint, and Pond's white glyphs turn dark. Give a light theme deeper status colours than Daylight's (Linen uses `#4C8A1C` for good, `#CC3B3B` for danger) so they read on light cards; glyphs and text on them follow automatically. [`linen.json`](../native/themes/linen.json) is a complete example.
+**Light themes.** A theme is light when its `panel-fill` is (relative luminance above 0.4); nothing else needs setting. Shades derived from the text then mix towards white instead of black, the settings overlay dims to a pale tint, and Pond's white glyphs turn dark. Give a light theme deeper status colours than a dark one's (Light uses `#0F7B0F` for good, `#C42B1C` for danger) so they read on light cards; glyphs and text on them follow automatically. [`light.json`](../native/themes/light.json) is a complete example.
 
 A new feature should draw from the semantic tokens (`card_fill`, `panel_row`, `card_radius`, … on `crate::theme::Theme`), so every theme covers it without new tokens.
 
