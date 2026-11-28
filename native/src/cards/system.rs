@@ -1,8 +1,10 @@
-//! System monitor (the Svelte port's `SystemCard.svelte`): CPU, memory, GPU and network,
-//! each a row with its value over a filled sparkline of the last 30 samples (the
-//! service samples every `[widgets.system] interval` s). `gpu`, `network` and `graphs`
-//! in `[widgets.system]` choose the rows and the graphs; download and upload share one
-//! scale. Collapsed: short labels with the value and a small bar (upload left out).
+//! System monitor (the rows of the Svelte port's `SystemCard.svelte`): CPU, memory, GPU
+//! and network, each with its value over a bar graph of the last 30 samples in its own
+//! colour (the native card's own graphs, kept over the Tauri card's sparklines by
+//! choice; the service samples every `[widgets.system] interval` s). `gpu`, `network`
+//! and `graphs` in `[widgets.system]` choose the rows and the graphs; download and
+//! upload share one scale. Collapsed: short labels with the value and a small bar
+//! (upload left out).
 
 use std::collections::VecDeque;
 
@@ -13,7 +15,9 @@ use crate::ui::*;
 use nsh_core::prelude::*;
 
 const SAMPLES: usize = 30;
-const ROW: f32 = 30.0;
+/// A row with its bar graph under the text, and without one (`graphs` off).
+const ROW_GRAPH: f32 = 46.0;
+const ROW: f32 = 28.0;
 const C_ROW: f32 = 34.0;
 
 #[derive(Clone, PartialEq, Default)]
@@ -21,8 +25,8 @@ struct History {
     cpu: VecDeque<f32>,
     mem: VecDeque<f32>,
     gpu: VecDeque<f32>,
-    down: VecDeque<f32>,
-    up: VecDeque<f32>,
+    /// Download and upload together.
+    net: VecDeque<f32>,
 }
 
 fn push(q: &mut VecDeque<f32>, v: f32) {
@@ -55,6 +59,8 @@ struct Row {
     level: f32,
     series: Vec<f32>,
     scale: f32,
+    /// Shown on hover (the network's split); empty for none.
+    hint: String,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -73,7 +79,16 @@ fn opts(config: Option<Config>) -> Opts {
 fn rows(m: &SysMon, h: &History, o: Opts) -> Vec<Row> {
     let mem = if m.mem_total > 0 { m.mem_used as f32 / m.mem_total as f32 } else { 0.0 };
     let mut out = vec![
-        Row { key: "cpu", label: "CPU", short: "CPU", value: pct(m.cpu), level: m.cpu as f32, series: h.cpu.iter().copied().collect(), scale: 1.0 },
+        Row {
+            key: "cpu",
+            label: "CPU",
+            short: "CPU",
+            value: pct(m.cpu),
+            level: m.cpu as f32,
+            series: h.cpu.iter().copied().collect(),
+            scale: 1.0,
+            hint: String::new(),
+        },
         Row {
             key: "mem",
             label: "Memory",
@@ -82,38 +97,76 @@ fn rows(m: &SysMon, h: &History, o: Opts) -> Vec<Row> {
             level: mem,
             series: h.mem.iter().copied().collect(),
             scale: 1.0,
+            hint: String::new(),
         },
     ];
     if let (true, Some(g)) = (o.gpu, m.gpu) {
-        out.push(Row { key: "gpu", label: "GPU", short: "GPU", value: pct(g), level: g as f32, series: h.gpu.iter().copied().collect(), scale: 1.0 });
+        out.push(Row { key: "gpu", label: "GPU", short: "GPU", value: pct(g), level: g as f32, series: h.gpu.iter().copied().collect(), scale: 1.0, hint: String::new() });
     }
     if o.network {
-        let scale = h.down.iter().chain(h.up.iter()).copied().fold(128.0 * 1024.0, f32::max);
-        out.push(Row { key: "down", label: "Download", short: "↓", value: rate(m.down), level: m.down as f32 / scale, series: h.down.iter().copied().collect(), scale });
-        out.push(Row { key: "up", label: "Upload", short: "↑", value: rate(m.up), level: m.up as f32 / scale, series: h.up.iter().copied().collect(), scale });
+        // Download and upload together, to their recent peak (idle traffic still shows
+        // its shape); the split is the row's hint.
+        let scale = h.net.iter().copied().fold(1.0, f32::max);
+        let total = m.down + m.up;
+        out.push(Row {
+            key: "net",
+            label: "Network",
+            short: "NET",
+            value: rate(total),
+            level: total as f32 / scale,
+            series: h.net.iter().copied().collect(),
+            scale,
+            hint: format!("↓ Download  {}\n↑ Upload  {}", rate(m.down), rate(m.up)),
+        });
     }
     out
 }
 
-/// A filled sparkline in a 140 × 26 box (0..scale is the full height), as an SVG
-/// `data:` URL in the accent colour; empty with fewer than two samples.
-fn spark(series: &[f32], scale: f32, accent: Rgba) -> String {
-    if series.len() < 2 {
-        return String::new();
+/// Each metric's colour in its bar graph.
+fn color_of(key: &str, t: &crate::theme::Theme) -> Rgba {
+    match key {
+        "cpu" => t.accent,
+        "mem" => t.status_special,
+        "gpu" => t.status_warning,
+        _ => t.status_good,
     }
-    let (w, h) = (140.0f32, 26.0f32);
-    let step = w / (SAMPLES - 1) as f32;
-    let x0 = w - (series.len() - 1) as f32 * step;
-    let pts: Vec<String> = series.iter().enumerate().map(|(i, v)| format!("{:.1},{:.1}", x0 + i as f32 * step, h - (v / scale).min(1.0) * (h - 2.0))).collect();
-    let rgb = |a: f32| format!("rgba({},{},{},{a})", (accent.r * 255.0) as u8, (accent.g * 255.0) as u8, (accent.b * 255.0) as u8);
-    let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="140" height="26" viewBox="0 0 140 26" preserveAspectRatio="none"><path d="M{x0:.1},{h} L{} L{w},{h} Z" fill="{}" stroke="{}" stroke-width="1"/></svg>"#,
-        pts.join(" L"),
-        rgb(0.22),
-        rgb(0.6)
-    );
-    use base64::Engine;
-    format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg))
+}
+
+/// A bar graph: one 3.6 px bar per sample, 0..scale of the height, newest on the
+/// right. Thirty views are cheap natively, and the theme colours them.
+fn bars(row: ReadSignal<Row>) -> impl IntoElement {
+    view().absolute().left(px(12.0)).right(px(12.0)).bottom(px(6.0)).h(px(16.0)).flex_row().items_end().gap(px(1.0)).child(
+        (0..SAMPLES)
+            .map(|i| {
+                view()
+                    .w(px(3.6))
+                    .rounded(px(1.0))
+                    .h(move || {
+                        row.with(|r| {
+                            let offset = SAMPLES.saturating_sub(r.series.len());
+                            px(if i < offset { 0.0 } else { ((r.series[i - offset] / r.scale).clamp(0.0, 1.0) * 16.0).max(1.0) })
+                        })
+                    })
+                    .bg(move || fade(color_of(row.with(|r| r.key), &theme()), 0.55))
+                    .into_element()
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// A row's hint (the network's download and upload), shown above it while the pointer
+/// rests on it; nothing for a row without one.
+fn hint(r: ReadSignal<Row>) -> AnyElement {
+    view()
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(move || px(theme().panel_radius))
+        .bg(tok(|t| t.panel_fill))
+        .border_1()
+        .border_color(tok(|t| t.panel_outline))
+        .hide_if(move || r.with(|r| r.hint.is_empty()))
+        .child(label(move || SharedString::from(r.get().hint)).text_size(px(12.0)).line_height(px(17.0)).tabular_nums().text_color(tok(|t| t.panel_text)))
+        .into_element()
 }
 
 pub fn system() -> impl IntoElement {
@@ -127,52 +180,44 @@ pub fn system() -> impl IntoElement {
             push(&mut h.cpu, m.cpu as f32);
             push(&mut h.mem, if m.mem_total > 0 { m.mem_used as f32 / m.mem_total as f32 } else { 0.0 });
             push(&mut h.gpu, m.gpu.unwrap_or(0.0) as f32);
-            push(&mut h.down, m.down as f32);
-            push(&mut h.up, m.up as f32);
+            push(&mut h.net, (m.down + m.up) as f32);
         });
     });
     let all = computed(move || state.get().map(|m| rows(&m, &history.get(), opts.get())).unwrap_or_default());
-    let compact_rows = computed(move || all.get().into_iter().filter(|r| r.key != "up").collect::<Vec<_>>());
+    let compact_rows = all;
     let hp = move || collapse_height(progress());
     let collapsed = move || progress() >= 0.56;
 
+    // The label and value over the row's bar graph (a row of text alone with `graphs` off).
+    let row_h = move || if opts.get().graphs { ROW_GRAPH } else { ROW };
     let row = move |r: ReadSignal<Row>, i: ReadSignal<usize>| {
         view()
             .absolute()
-            .left(px(8.0))
-            .right(px(8.0))
-            .top(move || px(6.0 + i.get() as f32 * ROW))
-            .h(px(26.0))
-            .px(px(6.0))
-            .rounded(px(6.0))
-            .overflow_hidden()
-            .flex_row()
-            .items_center()
+            .left(px(0.0))
+            .right(px(0.0))
+            .top(move || px(4.0 + i.get() as f32 * row_h()))
+            .h(move || px(row_h()))
             .opacity(move || 1.0 - ramp(progress(), 0.3, 0.56))
-            .child(when(
-                move || opts.get().graphs && r.with(|r| r.series.len() >= 2),
-                move || {
-                    image(move || SharedString::from(r.with(|r| spark(&r.series, r.scale, theme().accent))))
-                        .absolute()
-                        .inset_0()
-                        .pointer_events(PointerEvents::None)
-                },
-            ))
-            .child(label(move || SharedString::from(r.get().label)).flex_1().text_size(px(12.0)).text_color(tok(|t| fade(t.card_text, 0.6))))
+            .child(label(move || SharedString::from(r.get().label)).absolute().left(px(12.0)).top(px(7.0)).text_size(px(11.0)).text_color(tok(|t| fade(t.card_text, 0.55))))
             .child(
                 label(move || SharedString::from(r.get().value))
+                    .absolute()
+                    .right(px(12.0))
+                    .top(px(6.0))
                     .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .tabular_nums()
                     .number_of_lines(1)
                     .text_color(tok(|t| t.card_text)),
             )
+            .child(when(move || opts.get().graphs, move || bars(r)))
+            .tooltip(hint(r))
     };
 
     let compact = move |r: ReadSignal<Row>, i: ReadSignal<usize>| {
         let number = move || {
             let r = r.get();
-            if r.key == "down" { r.value.replace(' ', "").replace("/s", "") } else { pct(r.level as f64) }
+            if r.key == "net" { r.value.replace(' ', "").replace("/s", "") } else { pct(r.level as f64) }
         };
         view()
             .absolute()
@@ -193,6 +238,7 @@ pub fn system() -> impl IntoElement {
                     .bg(tok(|t| fade(t.card_text, 0.15)))
                     .child(view().h_full().w(move || px(28.0 * r.get().level.clamp(0.0, 1.0))).bg(tok(|t| t.accent))),
             )
+            .tooltip(hint(r))
     };
 
     card()
@@ -200,7 +246,7 @@ pub fn system() -> impl IntoElement {
             if state.get().is_none() {
                 return px(48.0);
             }
-            px(lerp(12.0 + all.get().len() as f32 * ROW, 8.0 + compact_rows.get().len() as f32 * C_ROW, hp()))
+            px(lerp(8.0 + all.get().len() as f32 * row_h(), 8.0 + compact_rows.get().len() as f32 * C_ROW, hp()))
         })
         .child(
             label("Reading system load…")
@@ -229,9 +275,9 @@ mod tests {
         let h = History::default();
         let keys = |m: &SysMon, o: Opts| rows(m, &h, o).iter().map(|r| r.key).collect::<Vec<_>>();
         let all = Opts { gpu: true, network: true, graphs: true };
-        assert_eq!(keys(&sample(Some(0.1)), all), ["cpu", "mem", "gpu", "down", "up"]);
+        assert_eq!(keys(&sample(Some(0.1)), all), ["cpu", "mem", "gpu", "net"]);
         // No GPU reading (no counters): no row, as in the Tauri card.
-        assert_eq!(keys(&sample(None), all), ["cpu", "mem", "down", "up"]);
+        assert_eq!(keys(&sample(None), all), ["cpu", "mem", "net"]);
         assert_eq!(keys(&sample(Some(0.1)), Opts { gpu: false, network: false, graphs: true }), ["cpu", "mem"]);
     }
 
@@ -240,7 +286,8 @@ mod tests {
         let r = rows(&sample(Some(0.1)), &History::default(), Opts { gpu: true, network: true, graphs: true });
         assert_eq!(r[0].value, "37%");
         assert_eq!(r[1].value, "30 / 56 GB");
-        assert_eq!(r[3].value, "22 KB/s");
-        assert_eq!(r[4].value, "2.5 MB/s");
+        assert_eq!(r[3].value, "2.5 MB/s");
+        // The network row is both directions; its hint splits them.
+        assert_eq!(r[3].hint, "↓ Download  22 KB/s\n↑ Upload  2.5 MB/s");
     }
 }

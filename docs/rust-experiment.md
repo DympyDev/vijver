@@ -270,10 +270,14 @@ Fixed from that round:
 - The installs card: a long name ran over the state icon (now cut with "…"), and an install without
   progress showed a still, empty ring (in the Tauri app too): now a quarter arc turning in 45° steps, 8 a
   second, only while such an install runs.
-- The system monitor was a simpler card than the Tauri one and ignored its settings: now the Tauri card
-  (CPU, Memory used / total, GPU when on and available, Download and Upload on one scale, filled
-  sparklines unless `graphs` is off; collapsed, short labels with a value and a bar), following
-  `[widgets.system]` live; the rows and values have tests. (The `gpu` setting is off in this config; with
+- The system monitor was a simpler card than the Tauri one and ignored its settings: now the Tauri card's
+  rows (CPU, Memory used / total, GPU when on and available; collapsed, short labels with a value and a
+  bar), following `[widgets.system]` live; the rows and values have tests. By choice, unlike the Tauri
+  card: one Network row (download and upload together, the Tauri card has a row each) whose split shows in
+  a tooltip after the pointer rests on it (NSH's `tooltip`, also on the collapsed "NET"), and the native
+  card's own graphs, a bar per sample under each row in its own colour (network to its recent peak, so
+  idle traffic still shows), none with `graphs` off. Checked with the real pointer: the tooltip shows
+  over the row with live values and leaves with the pointer. (The `gpu` setting is off in this config; with
   it on, the GPU row showed after `ipc config reload`.)
 - Not changed: the screenshot card's "Copy'd" badge sits across the card's border, so the same outline may
   cross it for the moment it shows.
