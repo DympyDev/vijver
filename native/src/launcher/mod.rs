@@ -214,11 +214,13 @@ struct Item {
     action: Action,
 }
 
-/// A row of the list: a section title or an item (with its index among the items).
+/// A row of the list: a section title or an item (with its index among the items and
+/// its section). An item can be in two sections (Recent and Applications), so its key
+/// names the section: NSH's `each` leaks a row whose key comes twice.
 #[derive(Clone, PartialEq)]
 enum Row {
     Section(&'static str),
-    Item(Item, usize),
+    Item(Item, usize, &'static str),
 }
 
 fn commands(theme_id: &str) -> Vec<Item> {
@@ -428,7 +430,7 @@ fn launcher() -> impl IntoElement {
         for (title, items) in all_sections() {
             out.push(Row::Section(title));
             for item in items {
-                out.push(Row::Item(item, index));
+                out.push(Row::Item(item, index, title));
                 index += 1;
             }
         }
@@ -456,7 +458,7 @@ fn launcher() -> impl IntoElement {
         for row in rows() {
             match row {
                 Row::Section(_) => y += SECTION,
-                Row::Item(_, i) if i == target => break,
+                Row::Item(_, i, _) if i == target => break,
                 Row::Item(..) => y += ROW,
             }
         }
@@ -516,11 +518,11 @@ fn launcher() -> impl IntoElement {
                 .into_element(),
             Row::Item(..) => {
                 let item = move || match row.get() {
-                    Row::Item(i, _) => i,
+                    Row::Item(i, ..) => i,
                     Row::Section(_) => unreachable!("keyed rows keep their kind"),
                 };
                 let index = move || match row.get() {
-                    Row::Item(_, n) => n,
+                    Row::Item(_, n, _) => n,
                     Row::Section(_) => 0,
                 };
                 let on = move || selected.get() == index();
@@ -628,7 +630,7 @@ fn launcher() -> impl IntoElement {
                             rows,
                             |r: &Row| match r {
                                 Row::Section(t) => format!("s:{t}"),
-                                Row::Item(i, _) => format!("i:{}", i.id),
+                                Row::Item(i, _, section) => format!("i:{section}:{}", i.id),
                             },
                             move |r, _| row_view(r),
                         ))
