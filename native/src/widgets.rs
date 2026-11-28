@@ -49,7 +49,7 @@ pub struct Widget {
 fn search_dirs() -> Vec<PathBuf> {
     let mut dirs = vec![crate::paths::widgets_dir(), crate::paths::config_dir().join("widgets-native")];
     if cfg!(debug_assertions) {
-        dirs.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/native-widgets"));
+        dirs.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/widgets"));
     }
     dirs
 }
@@ -461,9 +461,14 @@ static BACKEND_STATE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Value
 /// `backend` event (`host.on("backend", …)`). Any thread.
 pub fn backend_state(name: &str, data: Value) {
     BACKEND_STATE.lock().unwrap().insert(name.to_string(), data.clone());
+    send_to_views(name, "backend", data);
+}
+
+/// `event` with `data` to every live view of widget `name`. Any thread.
+fn send_to_views(name: &str, event: &str, data: Value) {
     for (_, n, send) in HOSTS.lock().unwrap().iter() {
         if n == name {
-            send("backend", data.clone());
+            send(event, data.clone());
         }
     }
 }
@@ -607,6 +612,34 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(|s| Some((s.get("key")?.as_str()?.to_string(), s.get("default")?.clone()))).collect())
         .unwrap_or_default();
+    // Its settings: the manifest's defaults under what you set (`[widgets.<name>]`, from
+    // Settings → Sidebar). The view starts with them (`host.params.settings`) and hears
+    // every change (`host.on("settings", …)`), as the Tauri app's SDK did.
+    let config = crate::hub::subscribe::<crate::config::Config>("config");
+    let settings = {
+        let name = name.clone();
+        computed(move || {
+            let mut merged = defaults.clone();
+            if let Some(t) = config.get().and_then(|c| c.widgets.get(&name).cloned()) {
+                for (k, v) in t {
+                    if let Ok(v) = serde_json::to_value(v) {
+                        merged.insert(k, v);
+                    }
+                }
+            }
+            Value::Object(merged)
+        })
+    };
+    {
+        let name = name.clone();
+        let first = std::cell::Cell::new(true);
+        effect(move || {
+            let now = settings.get();
+            if !first.replace(false) {
+                send_to_views(&name, "settings", now);
+            }
+        });
+    }
 
     // Collapsed, Vijver shows the widget's icon and badge, unless the manifest asks to
     // draw that itself (`"collapsed": "custom"`), as the Tauri app does.
@@ -636,7 +669,7 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
             let scale = win.state().map(|s| s.scale_factor).unwrap_or(1.0);
             let (started, last, key, name, code, capabilities) =
                 (started.clone(), last.clone(), key.clone(), name.clone(), code.clone(), capabilities());
-            let settings = Value::Object(defaults.clone());
+            let settings = settings.get_untracked();
             let theme_tokens = theme_json(&theme());
             let radius = (theme().card_radius * scale).round() as i32;
             let visible = untracked(view_shown);
@@ -722,7 +755,13 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
     };
     let backend_failed = move || failed.get();
     let banner = move || if pending() { 28.0 } else { 0.0 };
+    // While the widget's view shows, it paints the card's fill itself. On glass themes
+    // the sidebar draws above its child windows (NSH moves its content up for the
+    // blur under the cards), so the card's own tint would wash the widget out.
+    let clear = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
     card()
+        .bg(move || if view_shown() { clear } else { theme().card_fill })
+        .hover(move |s| s.bg(move || if view_shown() { clear } else { theme().card_hover_fill }))
         .h(move || px(lerp(height + banner(), collapsed_height(), collapse_height(progress()))))
         .child(
             view()

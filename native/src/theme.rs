@@ -11,12 +11,12 @@ use nsh_core::prelude::*;
 use serde_json::Value;
 
 const BUNDLED: [(&str, &str); 6] = [
-    ("daylight", include_str!("../../src-tauri/themes/daylight.json")),
-    ("hazel", include_str!("../../src-tauri/themes/hazel.json")),
-    ("wisteria", include_str!("../../src-tauri/themes/wisteria.json")),
-    ("north", include_str!("../../src-tauri/themes/north.json")),
-    ("linen", include_str!("../../src-tauri/themes/linen.json")),
-    ("unthemed", include_str!("../../src-tauri/themes/unthemed.json")),
+    ("daylight", include_str!("../themes/daylight.json")),
+    ("hazel", include_str!("../themes/hazel.json")),
+    ("wisteria", include_str!("../themes/wisteria.json")),
+    ("north", include_str!("../themes/north.json")),
+    ("linen", include_str!("../themes/linen.json")),
+    ("unthemed", include_str!("../themes/unthemed.json")),
 ];
 const FALLBACK: &str = "daylight";
 

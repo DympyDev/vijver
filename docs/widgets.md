@@ -37,7 +37,7 @@ A setting you never changed isn't written; the widget uses its default. A value 
 | | `today` | show today's total (click it to open the work log) | `true` |
 | | `minutes` | timer length, 1–120 | `25` |
 | `system` | `interval` | seconds between samples, 1–10 | `2` |
-| | `gpu`, `network`, `graphs` | GPU row, download/upload rows, sparklines | `true` |
+| | `gpu`, `network`, `graphs` | GPU row, network row (download and upload together, the split on hover), bar graphs | `true` |
 | `weather` | `place` | a town or city, looked up with Open-Meteo | `""` |
 | | `units` | `"metric"` (°C, km/h) or `"imperial"` (°F, mph) | `"metric"` |
 | | `forecast` | `"hours"`, `"days"` or `"none"` | `"hours"` |
@@ -53,12 +53,12 @@ New widgets start hidden: turn them on in Settings → Appearance → Sidebar (o
 ## Widget notes
 
 - **Shortcuts** launches pinned apps the way the launcher does. Pin them in the widget's settings (search, then Enter or click); an app that's no longer installed shows faded.
-- **Stopwatch** keeps running across restarts (`stopwatch.json` in the config folder). Every stretch between start and pause (or reset, or a label change) is appended to `stopwatch-log.csv` there: start and end in UTC, hours, and the label you typed ("What are you working on?"). The card's "Today" total counts today's stretches. The timer beeps and flashes when it's done; click it to dismiss. Both can be driven from a hotkey: `vijver.exe ipc stopwatch toggle|reset|label <text>` and `vijver.exe ipc timer start [minutes]|cancel`.
+- **Stopwatch** keeps running across restarts (`stopwatch.json` in the config folder). Every stretch between start and pause (or reset, or a label change) is appended to `stopwatch-log.csv` there: start and end in UTC, hours, and the label you typed ("What are you working on?"). The card's "Today" total counts today's stretches. The timer beeps and flashes when it's done; click it to dismiss. Both can be driven from a hotkey: `vijver-rs.exe ipc stopwatch toggle|reset|label <text>` and `vijver-rs.exe ipc timer start [minutes]|cancel`.
 - **System monitor** samples CPU (system times), memory, the GPU's 3D engine (the performance counter Task Manager uses) and network throughput on physical adapters, only while the widget is in the sidebar.
 - **Docker** uses the `docker` CLI (on PATH, or Docker Desktop's own copy): `docker ps -a` while the widget is shown, and `docker start`/`stop` from the row's hover button. When the CLI can't reach an engine the card says Docker isn't running and offers to start Docker Desktop.
 - **Claude Code** reads Claude Code's own session files (`%USERPROFILE%\.claude\projects\*\*.jsonl`), only the last 256 KB of each recently changed one, every 3 seconds while shown. It shows the session's title (or last prompt), project and branch, and its state from the newest message: *Working* (Claude is replying or a tool is running), *Tool or approval* (a tool call has been quiet for 25 seconds: a long-running tool, or Claude Code waiting for you to allow it), *Your turn* (Claude finished) or *Idle* (quiet for 15 minutes without finishing). Nothing is sent anywhere. The state is inferred, so a slow tool can read as *Tool or approval*.
 
-  **Exact states with Claude Code hooks.** The widget's settings can install Vijver's hooks into Claude Code's user settings (`%USERPROFILE%\.claude\settings.json`; a one-time backup is kept as `settings.json.vijver-backup`). Claude Code then runs `vijver.exe hook` in the background on these events, which records the session's state in `%LOCALAPPDATA%\vijver\claude-state\<session>.json` and exits without output, so it can't block or change anything Claude does:
+  **Exact states with Claude Code hooks.** The widget's settings can install Vijver's hooks into Claude Code's user settings (`%USERPROFILE%\.claude\settings.json`; a one-time backup is kept as `settings.json.vijver-backup`). Claude Code then runs `vijver-rs.exe hook` in the background on these events, which records the session's state in `%LOCALAPPDATA%\vijver\claude-state\<session>.json` and exits without output, so it can't block or change anything Claude does:
 
   | Event | State |
   |---|---|
@@ -67,16 +67,17 @@ New widgets start hidden: turn them on in Settings → Appearance → Sidebar (o
   | `Stop`, `StopFailure`, `SessionStart`, `Notification` (`idle_prompt`) | Your turn |
   | `SessionEnd` | left out of the list |
 
-  A hook state is used while it's at least as new as the transcript, so sessions from before the install (or after removing the hooks) fall back to inference. The hook command is this copy of `vijver.exe` with forward slashes and no spaces (so it runs in Git Bash and PowerShell alike); after moving Vijver, the settings offer *Reinstall*. *Remove* takes out only Vijver's hooks and leaves your own.
+  A hook state is used while it's at least as new as the transcript, so sessions from before the install (or after removing the hooks) fall back to inference. The hook command is this copy of `vijver-rs.exe` with forward slashes and no spaces (so it runs in Git Bash and PowerShell alike); after moving Vijver, the settings offer *Reinstall*. *Remove* takes out only Vijver's hooks and leaves your own.
 
   **Opening a session.** Click a session on the card. With hook data, Vijver knows the processes behind the session (each hook records the chain of processes above it): while Claude Code's process still runs, the window hosting it comes to the front (the terminal, editor or Claude desktop app). A desktop-app session that isn't running brings up the Claude app, where it's in the session list; no documented link opens a specific local session there. Any other session that has ended (`SessionEnd`, or its process is gone) resumes in a new terminal in its folder: `claude --resume <id>` in Windows Terminal, or a console window without it. Without hook data Vijver never resumes a terminal session, because it can't tell whether it's still open somewhere, and two processes on one session lose messages.
 - **Weather** comes from [Open-Meteo](https://open-meteo.com) (free, no account): the place name goes to its geocoding API, the coordinates to its forecast API, every 30 minutes while the widget is shown. Nothing else is sent.
 
 ## Adding a widget or a setting
 
-1. The card component goes in `src/lib/cards/` and gets a name in `registry.ts`.
-2. Its title, description and settings go in `src/lib/cards/widgets.ts`. Each setting is a `toggle`, a `choice` (with options), a `number` (with a range, and optionally a unit and a label for 0), `text`, or `apps` (a list of pinned Start-menu apps). Settings shows them without further work.
-3. The card reads its values with `widgetSettings("<name>")` inside a `$derived`, so changes apply live.
-4. A setting that Rust needs (like `media.hide_after`) is read with `config::widget_number(app, "<name>", "<key>", default)`, with the same default as in `widgets.ts`.
+Built-in widgets live in the native app; third-party ones are folders with a `widget.json` and an `index.tsx` ([widget-api.md](widget-api.md)).
 
-Rust stores `[widgets.*]` without knowing the settings, so a new widget needs no Rust change unless its behaviour lives there. Writes from Settings are limited to `widgets.<name>.<key>` with plain lowercase names and a boolean, short string, number or a list of up to 64 short strings.
+1. The card goes in `native/src/cards/` and gets its name in `card_for` (`native/src/cards/mod.rs`).
+2. Its title, description and settings go in `native/src/settings/widgets.rs`. Each setting is a `toggle`, a `choice` (with options), a `number` (with a range, and optionally a unit), text, or a list of pinned Start-menu apps. Settings shows them without further work.
+3. The card reads its values from the `config` hub signal (`config.widgets.get("<name>")`, as `cards/shortcuts.rs` or `cards/system.rs` do), so changes apply live. A service that needs one uses `config::widget_number(app, "<name>", "<key>", default)`, with the same default.
+
+The config stores `[widgets.*]` without knowing the settings. Writes from Settings are limited to `widgets.<name>.<key>` with plain lowercase names and a boolean, short string, number or a list of up to 64 short strings.

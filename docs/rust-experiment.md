@@ -1,5 +1,10 @@
 # Rust experiment: Vijver on NSH
 
+> **History.** This is the log of the native port as it happened. It succeeded: the native app reached feature parity
+> on 2026-11-28, became the daily driver, and the Tauri app was removed ([history.md](history.md)). "The Tauri app"
+> below refers to that earlier version, which is in the git history; paths into `src-tauri/` and `src/` no longer
+> exist, and `examples/native-widgets` is now `examples/widgets`.
+
 Branch `feature/rust-experiment`, started 2026-11-27. The question: what would a fully native Rust Vijver be like —
 faster and lighter than Tauri + WebView2, and would it change how third-party widgets work for the better? The
 prototype is in [`native/`](../native/README.md); the Tauri app is untouched.
@@ -29,7 +34,7 @@ core. It was chosen over Slint, GPUI and iced because it covers both halves of t
 | Settings | Pond's overlay: category cards, session buttons, power modes, updates badge; Appearance (themes, brightness), Sidebar (widgets, order, widget settings), System and Information pages; the theme editor (live preview, every semantic and per-element token, NSH's colour picker, save / copy / paste / delete) |
 | IPC | `vijver-rs ipc sidebar\|panel\|settings\|launcher\|volume\|media\|theme\|installs\|updates\|feedback\|app …` (the Tauri app's syntax) through NSH's single instance |
 | Services | leopard, media, power, audio, sysmon, icons, wmi, win, wifi, radios, bluetooth, notifications, apps, clipboard, installs, claude, claude_hooks, procs, brightness, keyboard: **copied from `src-tauri` with only their imports changed** (Bluetooth's async commands became plain functions) |
-| Widgets | Third-party TSX widgets (from the installed widgets folder, or `examples/native-widgets`): compiled in-process and run sandboxed inside their card, themed, using Vijver's own Rust components; HTML-only widgets get a "needs a native version" card |
+| Widgets | Third-party TSX widgets (from the installed widgets folder, or `examples/widgets`): compiled in-process and run sandboxed inside their card, themed, using Vijver's own Rust components; HTML-only widgets get a "needs a native version" card |
 
 About 4,100 lines of Rust in `native/src`, of which ~1,700 are the copied services.
 
@@ -281,6 +286,16 @@ Fixed from that round:
   it on, the GPU row showed after `ipc config reload`.)
 - Not changed: the screenshot card's "Copy'd" badge sits across the card's border, so the same outline may
   cross it for the moment it shows.
+
+Found while removing the Tauri app (writing the widget API down):
+- Third-party widgets only ever got their manifest's defaults: what you set in Settings never reached them.
+  Now the view starts with `[widgets.<id>]` over the defaults (`host.params.settings`) and hears each change
+  (`host.on("settings", …)`), as the Tauri SDK did; checked by setting the Counter's label in config.toml
+  and reloading: the running widget showed it at once.
+- Since the glass cards' real blur, a widget on a glass theme looked washed out: with backdrop views NSH
+  draws the window's own content above its child windows, so the card's tint covered the widget. Its card
+  now leaves the fill to the widget while the view shows (the widget paints `card-fill` itself); checked on
+  North, expanded (crisp) and collapsed (icon cards still filled).
 
 ## Road to replacing the Tauri app
 

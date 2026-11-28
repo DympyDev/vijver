@@ -1,5 +1,0 @@
-{
-  "version": "1.0.0",
-  "download": "https://example.com/vijver-widgets/counter-1.0.0.zip",
-  "notes": "The shape of a widget's update file: the newest version, where its .zip is, and a line about what changed. Host it and point widget.json's \"updates\" at it."
-}
