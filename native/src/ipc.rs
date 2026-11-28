@@ -6,7 +6,7 @@
 //!   vijver-rs ipc volume increase|decrease|muteOutput|muteInput
 //!   vijver-rs ipc media playPause|next|previous
 //!   vijver-rs ipc launcher toggle|show|hide
-//!   vijver-rs ipc theme set <id>
+//!   vijver-rs ipc theme set <id>   (while following Windows: the current mode's theme)
 //!   vijver-rs ipc config reload
 //!   vijver-rs ipc notifications clear
 //!   vijver-rs ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
@@ -132,7 +132,8 @@ fn dispatch(args: &[String]) {
         ["launcher", "hide"] => crate::launcher::hide(true),
         ["theme", "set", id] => {
             let id = id.to_string();
-            blocking(move || crate::config::set_string(&crate::hub::AppHandle, "theme", &id));
+            // While following Windows: the current mode's theme.
+            blocking(move || crate::config::use_theme(&crate::hub::AppHandle, &id));
         }
         ["notifications", "clear"] => blocking(crate::services::notifications::notifications_clear),
         ["config", "reload"] => blocking(|| {

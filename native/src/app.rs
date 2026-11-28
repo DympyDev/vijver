@@ -18,13 +18,15 @@ use crate::ui::*;
 pub fn App() -> impl IntoElement {
     let config = hub::subscribe::<Config>("config");
     let cfg = move || config.get().unwrap_or_default();
+    let windows_light = hub::subscribe::<bool>("windows-light");
+    let active = move || cfg().active_theme(windows_light.get().unwrap_or(true)).to_string();
     register_fonts();
-    let theme = install_theme(&cfg().theme);
+    let theme = install_theme(&active());
     // VIJVER_START_COLLAPSED=1 overrides config.toml (testing the collapsed layout).
     let progress = install_progress(!cfg().sidebar.expanded || std::env::var_os("VIJVER_START_COLLAPSED").is_some());
-    // Theme follows config.toml (and the editor saving it) live.
+    // Theme follows config.toml (and the editor saving it) and Windows' app mode live.
     effect(move || {
-        let id = cfg().theme;
+        let id = active();
         if theme.get_untracked().id != id {
             log::info!("theme: {id}");
             theme.set(crate::theme::load(&id));

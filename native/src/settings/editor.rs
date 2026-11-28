@@ -8,7 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nsh_base::{ColorChannel, ColorPickerEvent, ColorSpace, color_area, color_picker, color_slider};
 use nsh_core::element::input;
@@ -43,7 +43,20 @@ struct Ed {
     effective_memo: Memo<Tokens>,
     /// Every token the Tauri app's components see, per-element ones derived.
     full_memo: Memo<Tokens>,
+    /// Earlier drafts to undo to (newest last), and undone ones to redo.
+    undo: Signal<Vec<Draft>>,
+    redo: Signal<Vec<Draft>>,
+    /// What the last change touched and when: changes to one thing in quick succession
+    /// (a slider drag, typing a name) undo as one.
+    last_change: Signal<Option<(String, Instant)>>,
+    /// The seed colours (Start from colours): background, accent, text ("" = automatic).
+    seeds: Signal<(String, String, String)>,
 }
+
+/// How many steps undo keeps.
+const UNDO_DEPTH: usize = 200;
+/// Changes to the same thing within this of each other are one undo step.
+const COALESCE: Duration = Duration::from_millis(1000);
 
 impl Ed {
     fn new(draft: Draft, saved: Option<Draft>, themes: Vec<Summary>) -> Self {
@@ -65,7 +78,21 @@ impl Ed {
             t
         });
         let full_memo = computed(move || derive::derive(&effective_memo.get()));
+        let start = effective_memo.get_untracked();
+        let opaque = |k: &str| derive::parse(&derive::text(start.get(k))).map(|c| derive::format(derive::C { a: 1.0, ..c })).unwrap_or_default();
         Ed {
+            undo: signal(Vec::new()),
+            redo: signal(Vec::new()),
+            last_change: signal(None),
+            // A gradient panel's background is its first colour, as the shell takes it.
+            seeds: signal((
+                {
+                    let c = theme::from_draft("", "", true, &start).panel_fill;
+                    derive::format(derive::C { r: c.r as f64 * 255.0, g: c.g as f64 * 255.0, b: c.b as f64 * 255.0, a: 1.0 })
+                },
+                opaque("accent"),
+                String::new(),
+            )),
             draft,
             saved: signal(saved),
             themes,
@@ -101,21 +128,83 @@ impl Ed {
         derive::derived_value(&rest, token)
     }
 
+    /// Change the draft, as an undo step (merged with the last one when it changed the
+    /// same `what` a moment ago).
+    fn change(self, what: &str, f: impl FnOnce(&mut Draft)) {
+        let before = self.draft.get_untracked();
+        let mut after = before.clone();
+        f(&mut after);
+        if after == before {
+            return;
+        }
+        let now = Instant::now();
+        let merge = self.last_change.with_untracked(|l| l.as_ref().is_some_and(|(w, at)| w == what && now.duration_since(*at) < COALESCE));
+        if !merge {
+            self.undo.update(|u| {
+                u.push(before);
+                if u.len() > UNDO_DEPTH {
+                    u.remove(0);
+                }
+            });
+        }
+        self.last_change.set(Some((what.to_string(), now)));
+        self.redo.set(Vec::new());
+        self.draft.set(after);
+    }
+
+    /// Step back (or forward) through the changes. The theme's id stays: undoing past a
+    /// save doesn't turn it back into a new theme.
+    fn step(self, back: bool) {
+        let (from, to) = if back { (self.undo, self.redo) } else { (self.redo, self.undo) };
+        let Some(mut target) = from.with_untracked(|s| s.last().cloned()) else { return };
+        from.update(|s| {
+            s.pop();
+        });
+        let current = self.draft.get_untracked();
+        to.update(|s| s.push(current.clone()));
+        target.id = current.id;
+        target.user = current.user;
+        self.last_change.set(None);
+        self.picking.set(None);
+        self.draft.set(target);
+    }
+
     fn set(self, token: &str, value: Value) {
         // Setting a token back to the inherited value is the same as not setting it.
         if derive::text(self.inherited(token).as_ref()) == derive::text(Some(&value)) {
             self.reset(token);
         } else {
-            self.draft.update(|d| {
+            self.change(token, |d| {
                 d.tokens.insert(token.to_string(), value);
             });
         }
     }
 
     fn reset(self, token: &str) {
-        self.draft.update(|d| {
+        self.change(token, |d| {
             d.tokens.remove(token);
         });
+    }
+
+    /// Fill in every colour from the seeds, as one undo step.
+    fn fill_in(self) {
+        let (bg, accent, text) = self.seeds.get_untracked();
+        let glass = self.draft.with_untracked(|d| d.glass);
+        let palette = super::palette::fill_in(&bg, &accent, Some(text.as_str()).filter(|t| !t.trim().is_empty()), glass);
+        let base = self.base();
+        self.last_change.set(None);
+        self.change("seeds", |d| {
+            for (k, v) in palette {
+                // Same as the base: not set by this theme.
+                if derive::text(base.get(&k)) == derive::text(Some(&v)) {
+                    d.tokens.remove(&k);
+                } else {
+                    d.tokens.insert(k, v);
+                }
+            }
+        });
+        self.last_change.set(None);
+        self.flash("Filled in from the seed colours; Ctrl+Z undoes it".into());
     }
 
     fn own(self, token: &str) -> bool {
@@ -179,6 +268,10 @@ pub fn editor(id: Option<String>, base: String, on_close: impl Fn() + Copy + 'st
     let draft = loaded.clone().unwrap_or_else(fresh);
     let ed = Ed::new(draft, loaded, themes);
     follow_preview(ed);
+    // In a text field these stay the field's own (KeyOptions' default).
+    on_key_with("ctrl+z", KeyOptions::default(), move |_| ed.step(true));
+    on_key_with("ctrl+y", KeyOptions::default(), move |_| ed.step(false));
+    on_key_with("ctrl+shift+z", KeyOptions::default(), move |_| ed.step(false));
 
     view()
         .flex_row()
@@ -214,7 +307,7 @@ fn follow_preview(ed: Ed) {
     }
     cleanup(move || {
         alive.set(false);
-        set_theme(theme::load(&crate::config::current(&crate::hub::AppHandle).theme));
+        set_theme(theme::load(&crate::config::active_theme(&crate::hub::AppHandle)));
     });
 }
 
@@ -264,8 +357,8 @@ fn aside(ed: Ed, on_close: impl Fn() + Copy + 'static) -> View {
             |t: &crate::theme::Theme| format!("{t:?}"),
             |t, _| super::pages::preview(t.get_untracked(), false),
         ))
-        .child(label_field("Name", line_input(move || ed.draft.with(|d| d.label.clone()), "", move |s| ed.draft.update(|d| d.label = s))))
-        .child(label_field("Description", line_input(move || ed.draft.with(|d| d.description.clone()), "One line for the picker", move |s| ed.draft.update(|d| d.description = s))))
+        .child(label_field("Name", line_input(move || ed.draft.with(|d| d.label.clone()), "", move |s| ed.change("label", |d| d.label = s))))
+        .child(label_field("Description", line_input(move || ed.draft.with(|d| d.description.clone()), "One line for the picker", move |s| ed.change("description", |d| d.description = s))))
         .child(label_field(
             "Based on",
             view().flex_row().flex_wrap().gap(px(4.0)).child(each(
@@ -284,21 +377,21 @@ fn aside(ed: Ed, on_close: impl Fn() + Copy + 'static) -> View {
                         .rounded(px(8.0))
                         .bg(move || if on() { fade(theme().panel_text, 0.12) } else { theme().panel_row })
                         .hover(|s| s.bg(tok(|t| t.panel_row_hover)))
-                        .on_press(move || ed.draft.update(|d| d.extends = Some(id.clone())))
+                        .on_press(move || ed.change("extends", |d| d.extends = Some(id.clone())))
                         .child(ui(t.label, 13.0).opacity(move || if on2() { 1.0f32 } else { 0.7 }))
                 },
             )),
         ))
         .child(label_field(
             "Style",
-            choice(vec![("glass".into(), "Glass".into()), ("solid".into(), "Solid".into())], move || if ed.draft.with(|d| d.glass) { "glass".into() } else { "solid".into() }, move |v| ed.draft.update(|d| d.glass = v == "glass")),
+            choice(vec![("glass".into(), "Glass".into()), ("solid".into(), "Solid".into())], move || if ed.draft.with(|d| d.glass) { "glass".into() } else { "solid".into() }, move |v| ed.change("style", |d| d.glass = v == "glass")),
         ))
         .child(
             ui(
                 move || {
                     let n = set_count();
                     SharedString::from(format!(
-                        "{} set by this theme; the rest come from {}. Changes show everywhere right away; leave without saving to undo them.",
+                        "{} set by this theme; the rest come from {}. Changes show everywhere right away; Ctrl+Z undoes one, leaving without saving undoes them all.",
                         if n == 1 { "1 token".to_string() } else { format!("{n} tokens") },
                         base_label()
                     ))
@@ -322,6 +415,8 @@ fn aside(ed: Ed, on_close: impl Fn() + Copy + 'static) -> View {
                     .opacity(move || if ed.dirty() || !has_id() { 1.0f32 } else { 0.4 }),
                 )
                 .child(pill("Save as new", false, move || ed.save(true)).hide_if(move || !has_id()))
+                .child(pill("Undo", false, move || ed.step(true)).opacity(move || if ed.undo.with(|u| u.is_empty()) { 0.4f32 } else { 1.0 }))
+                .child(pill("Redo", false, move || ed.step(false)).hide_if(move || ed.redo.with(|r| r.is_empty())))
                 .child(pill("Copy JSON", false, move || match theme::copy(&ed.draft.get_untracked()) {
                     Ok(()) => ed.flash("Copied as JSON".into()),
                     Err(e) => ed.flash(e),
@@ -334,7 +429,9 @@ fn aside(ed: Ed, on_close: impl Fn() + Copy + 'static) -> View {
                         let own = current.id.is_some() && current.user;
                         let id = if own { current.id.clone() } else { None };
                         let extends = pasted.extends.clone().filter(|b| Some(b) != id.as_ref()).or(current.extends.clone());
-                        ed.draft.set(Draft { id, user: own, extends, ..pasted });
+                        ed.last_change.set(None);
+                        ed.change("paste", |d| *d = Draft { id, user: own, extends, ..pasted });
+                        ed.last_change.set(None);
                         ed.saved.set(None);
                         ed.flash(if own { "Pasted; save to replace this theme".into() } else { "Pasted; save to keep it".into() });
                     }
@@ -372,6 +469,41 @@ fn aside(ed: Ed, on_close: impl Fn() + Copy + 'static) -> View {
             .min_h(px(17.0))
             .opacity(0.7),
         )
+        .child(contrast_notes(ed))
+}
+
+/// Text that's hard to read on its background: one line per pair, opening its section.
+fn contrast_notes(ed: Ed) -> View {
+    let low = computed(move || {
+        ed.full_memo.with(|t| super::palette::low_contrast(t).into_iter().map(|(p, r)| (p.label, p.text, p.section, r)).collect::<Vec<_>>())
+    });
+    view()
+        .gap(px(4.0))
+        .hide_if(move || low.with(|l| l.is_empty()))
+        .child(ui(format!("Low contrast (aim for {}:1 or more)", super::palette::MIN_CONTRAST), 12.0).font_weight(FontWeight::MEDIUM).text_color(tok(|t| t.status_caution)))
+        .child(each(
+            move || low.get(),
+            |(label, _, _, r): &(&str, &str, &str, f64)| format!("{label}{r:.2}"),
+            move |item, _| {
+                let (label, token, section, r) = item.get_untracked();
+                view()
+                    .h(px(26.0))
+                    .px(px(8.0))
+                    .rounded(px(7.0))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .bg(tok(|t| t.panel_row))
+                    .hover(|s| s.bg(tok(|t| t.panel_row_hover)))
+                    .on_press(move || {
+                        ed.filter.set(String::new());
+                        ed.open.set(section);
+                        ed.picking.set(Some(token.to_string()));
+                    })
+                    .child(ui(label, 12.0).flex_1().number_of_lines(1).opacity(0.85))
+                    .child(ui(format!("{r:.1}:1"), 12.0).font_family(MONO).text_color(tok(|t| t.status_caution)))
+            },
+        ))
 }
 
 // ---------- the sections ----------
@@ -380,6 +512,7 @@ fn sections(ed: Ed) -> View {
     let semantic = derive::semantic_tokens();
     let derived = derive::derived_tokens();
     let mut col = view().flex_1().min_w(px(0.0)).gap(px(8.0)).child(line_input(move || ed.filter.get(), "Find a token", move |s| ed.filter.set(s)).mb(px(4.0)));
+    col = col.child(seeds_section(ed));
     for group in derive::SEMANTIC {
         let name = group.name;
         let metas: Vec<Meta> = group.tokens.to_vec();
@@ -673,15 +806,19 @@ fn rgba_of(v: &str) -> Rgba {
 
 /// The swatch's picker: Pond-free, NSH's colour area with hue and opacity sliders.
 fn picker(ed: Ed, token: &'static str) -> View {
-    let value = move || ed.full_memo.with(|t| derive::text(t.get(token)));
+    color_picker_for(move || ed.full_memo.with(|t| derive::text(t.get(token))), true, move |v| ed.set(token, Value::String(v)))
+}
+
+/// A colour picker for any value; `with_alpha` adds the opacity slider.
+fn color_picker_for(value: impl Fn() -> String + 'static, with_alpha: bool, on_change: impl Fn(String) + 'static) -> View {
     view().pt(px(4.0)).pb(px(10.0)).pl(px(14.0)).child(
         color_picker()
             .value(move || Some(Hsla::from(rgba_of(&value()))))
             .on_change(move |e: &ColorPickerEvent| {
                 if let ColorPickerEvent::Change(c, _) = e {
                     let c = Rgba::from(*c);
-                    let v = derive::format(derive::C { r: c.r as f64 * 255.0, g: c.g as f64 * 255.0, b: c.b as f64 * 255.0, a: c.a as f64 });
-                    ed.set(token, Value::String(v));
+                    let a = if with_alpha { c.a as f64 } else { 1.0 };
+                    on_change(derive::format(derive::C { r: c.r as f64 * 255.0, g: c.g as f64 * 255.0, b: c.b as f64 * 255.0, a }));
                 }
             })
             .child(
@@ -705,10 +842,114 @@ fn picker(ed: Ed, token: &'static str) -> View {
                             .h(px(18.0))
                             .justify_center()
                             .track_style(|s| s.h(px(10.0)).rounded(px(5.0)))
-                            .thumb_style(|s| s.size(px(14.0)).rounded(px(7.0)).border_2().border_color(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 })),
+                            .thumb_style(|s| s.size(px(14.0)).rounded(px(7.0)).border_2().border_color(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }))
+                            .hide_if(move || !with_alpha),
                     ),
             ),
     )
+}
+
+/// Under a text token's row: its contrast on its background, when that's too low.
+fn contrast_line(ed: Ed, token: &'static str) -> View {
+    let Some(pair) = super::palette::PAIRS.iter().find(|p| p.text == token) else { return view() };
+    let ratio = computed(move || ed.full_memo.with(|t| super::palette::contrast(t, pair)).filter(|r| *r < super::palette::MIN_CONTRAST));
+    let see_through = move || ed.full_memo.with(|t| derive::parse(&derive::text(t.get(pair.background))).is_some_and(|c| c.a < 1.0));
+    view().pl(px(14.0)).pb(px(6.0)).hide_if(move || ratio.get().is_none()).child(
+        ui(
+            move || {
+                SharedString::from(format!(
+                    "{:.1}:1 on {}: hard to read (aim for {}:1).{}",
+                    ratio.get().unwrap_or(0.0),
+                    pair.background,
+                    super::palette::MIN_CONTRAST,
+                    if see_through() { " A see-through fill counts the brightest and darkest window behind it." } else { "" }
+                ))
+            },
+            12.0,
+        )
+        .line_height(px(17.0))
+        .text_color(tok(|t| t.status_caution)),
+    )
+}
+
+/// One seed colour: a swatch that opens its picker, the value as text, and (for the
+/// optional ones) a reset back to automatic.
+fn seed_row(ed: Ed, label: &'static str, key: &'static str, get: fn(&(String, String, String)) -> String, put: fn(&mut (String, String, String), String), optional: bool) -> View {
+    let value = move || ed.seeds.with(get);
+    let picking = move || ed.picking.get().as_deref() == Some(key);
+    let shown = move || {
+        let v = value();
+        if v.is_empty() { "Automatic".to_string() } else { v }
+    };
+    let row = view()
+        .h(px(36.0))
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .child(ui(label, 13.0).flex_1().number_of_lines(1).opacity(0.85))
+        .child(
+            view()
+                .w(px(26.0))
+                .h(px(26.0))
+                .flex_shrink(0.0)
+                .rounded(move || px(7.0 * theme().control_roundness))
+                .border_1()
+                .border_color(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.25 })
+                .bg(move || if value().is_empty() { Rgba { r: 0.45, g: 0.45, b: 0.45, a: 0.4 } } else { rgba_of(&value()) })
+                .on_press(move || ed.picking.update(|p| *p = if p.as_deref() == Some(key) { None } else { Some(key.to_string()) })),
+        )
+        .child(value_field(shown, 170.0, move |t| {
+            if derive::parse(&t).is_some() {
+                ed.seeds.update(|s| put(s, t));
+            }
+        }))
+        .child(
+            view()
+                .w(px(24.0))
+                .h(px(24.0))
+                .flex_shrink(0.0)
+                .rounded(px(6.0))
+                .items_center()
+                .justify_center()
+                .hover(|s| s.bg(tok(|t| t.panel_row_hover)))
+                .opacity(move || if optional && !value().is_empty() { 0.7f32 } else { 0.15 })
+                .on_press(move || {
+                    if optional {
+                        ed.seeds.update(|s| put(s, String::new()));
+                    }
+                })
+                .child(ui("↺", 14.0)),
+        );
+    view().child(row).child(when(picking, move || {
+        color_picker_for(move || { let v = value(); if v.is_empty() { "#FFFFFF".into() } else { v } }, false, move |v| ed.seeds.update(|s| put(s, v)))
+    }))
+}
+
+/// Start from colours: a background, an accent and optionally a text colour fill in
+/// every other colour (one undo step), in the draft's glass or solid style.
+fn seeds_section(ed: Ed) -> View {
+    let expanded = move || ed.filter.get().trim().is_empty() && ed.open.get() == "Seeds";
+    let content = view()
+        .child(when(expanded, move || {
+            view()
+                .child(
+                    ui("Pick a background and an accent, and Fill in sets every colour from them: text, cards, panels, controls and status colours, light or dark by the background. Then fine-tune below.", 12.0)
+                        .line_height(px(17.0))
+                        .opacity(0.55)
+                        .mb(px(6.0)),
+                )
+                .child(seed_row(ed, "Background", "seed:background", |s| s.0.clone(), |s, v| s.0 = v, false))
+                .child(seed_row(ed, "Accent", "seed:accent", |s| s.1.clone(), |s, v| s.1 = v, false))
+                .child(seed_row(ed, "Text", "seed:text", |s| s.2.clone(), |s, v| s.2 = v, true))
+                .child(view().flex_row().pt(px(8.0)).child(pill("Fill in colours", true, move || ed.fill_in())))
+        }))
+        .into_element();
+    accordion(
+        nav_row("Start from colours", "3 seeds", false, expanded, move || ed.open.update(|o| *o = if *o == "Seeds" { "" } else { "Seeds" })),
+        expanded,
+        Some(content),
+    )
+    .hide_if(move || !ed.filter.get().trim().is_empty())
 }
 
 /// One token: its label (a dot when this theme sets it), a control for its kind, the
@@ -838,5 +1079,6 @@ fn token_row(ed: Ed, token: &'static str, label: String, kind: Option<Kind>, gro
         .hide_if(move || !ed.matches(token, &label, group))
         .child(row)
         .child(suggestions.unwrap_or_else(view))
+        .child(contrast_line(ed, token))
         .child(when(move || matches!(kind, Kind::Color) && ed.picking.get().as_deref() == Some(token), move || picker(ed, token)))
 }

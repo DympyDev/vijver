@@ -420,7 +420,7 @@ pub fn save(draft: &Draft) -> Result<String, String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     std::fs::write(dir.join(format!("{id}.json")), to_json(draft, Some(&id)) + "\n").map_err(|e| e.to_string())?;
     log::info!("theme editor: saved {id}");
-    crate::config::set_string(&crate::hub::AppHandle, "theme", &id)?;
+    crate::config::use_theme(&crate::hub::AppHandle, &id)?;
     Ok(id)
 }
 
@@ -436,8 +436,12 @@ pub fn delete(id: &str) -> Result<(), String> {
         .unwrap_or_else(|| FALLBACK.into());
     std::fs::remove_file(user_dir().ok_or("no %APPDATA%")?.join(format!("{id}.json"))).map_err(|e| e.to_string())?;
     log::info!("theme editor: deleted {id}");
-    if crate::config::current(&crate::hub::AppHandle).theme == id {
-        crate::config::set_string(&crate::hub::AppHandle, "theme", &fallback)?;
+    // Every place that names it: the single theme and both of the light/dark slots.
+    let cfg = crate::config::current(&crate::hub::AppHandle);
+    for (key, used) in [("theme", &cfg.theme), ("appearance.light", &cfg.appearance.light), ("appearance.dark", &cfg.appearance.dark)] {
+        if used == id {
+            crate::config::set_string(&crate::hub::AppHandle, key, &fallback)?;
+        }
     }
     Ok(())
 }

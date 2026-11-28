@@ -6,11 +6,11 @@ Status markers: **next** (being worked on or up next), **planned**, **idea** (wo
 
 ## Done so far
 
-The shell: sidebar on every screen (or the main one) with clock/calendar/battery, LeopardWM minimap with window drag-and-drop, media, notifications (card, center, toasts), installs and updates via winget, screenshot preview, Wi-Fi/Sound/Bluetooth panels, volume/brightness/keyboard feedback, launcher, settings overlay, config file with live reload, IPC, a log file. Themes: format 2 with semantic tokens, font and shape tokens, glass and solid, light themes, six bundled themes, a theme editor with font suggestions; glass cards blur the windows behind them, or Pond's blurred wallpaper. Widgets: shortcuts, stopwatch and timer, system monitor, weather, Docker, Claude Code (with hooks for exact states), per-widget settings, top and bottom stacks; third-party widgets in TSX with permissions, programs and backends, installs from a .zip, removal and update checks. Details per part: [docs/rust-experiment.md](docs/rust-experiment.md).
+The shell: sidebar on every screen (or the main one) with clock/calendar/battery, LeopardWM minimap with window drag-and-drop, media, notifications (card, center, toasts), installs and updates via winget, screenshot preview, Wi-Fi/Sound/Bluetooth panels, volume/brightness/keyboard feedback, launcher, settings overlay, config file with live reload, IPC, a log file. Themes: format 2 with semantic tokens, font and shape tokens, glass and solid, light themes, six bundled themes, following Windows light/dark with a theme per mode, a theme editor with font suggestions, undo/redo, a contrast warning and a palette filled in from seed colours; glass cards blur the windows behind them, or Pond's blurred wallpaper. Widgets: shortcuts, stopwatch and timer, system monitor, weather, Docker, Claude Code (with hooks for exact states), per-widget settings, top and bottom stacks; third-party widgets in TSX with permissions, programs and backends, installs from a .zip, removal and update checks. Details per part: [docs/rust-experiment.md](docs/rust-experiment.md).
 
 ## Next
 
-- **next**: Hands-on checks still open: Bluetooth pairing with a real device, a successful widget update download, `ipc notifications clear`, the toast's hover/dismiss/click, Enter on the launcher's calculator, a widget backend's crash back-off.
+- **next**: Hands-on checks still open: the theme switching when Windows' app mode switches (the setting, slots and editor were checked on a scratch config), Bluetooth pairing with a real device, a successful widget update download, `ipc notifications clear`, the toast's hover/dismiss/click, Enter on the launcher's calculator, a widget backend's crash back-off.
 - **planned**: Honour the per-element theme tokens as overrides on top of the semantic ones, so a theme can style single parts (the native app draws from the semantic tokens only, though the format and the editor's Advanced section still offer them).
 - **planned**: Restart a widget's backend when the widget's files change (the Tauri app did).
 
@@ -20,8 +20,6 @@ The shell: sidebar on every screen (or the main one) with clock/calendar/battery
 
 ## Themes
 
-- **planned**: Follow the Windows light/dark setting: a light and a dark theme to pick, switched when Windows switches.
-- **planned**: Editor extras: undo, a contrast warning for text on its background, and a few seed colours that fill in the rest of a palette.
 - **planned**: More bundled themes.
 - **idea**: Theme follows the Windows accent colour; per-theme wallpaper suggestions.
 

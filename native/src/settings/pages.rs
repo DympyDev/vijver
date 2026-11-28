@@ -61,14 +61,30 @@ pub(super) fn preview(t: Theme, selected: bool) -> View {
 /// The theme grid: a tile per theme (bundled and the user's), drawn with its own tokens;
 /// click one to use it. Hovering shows Edit (your themes) or Customize (bundled ones,
 /// saved as a new theme of yours); the last tile starts a new theme from the current one.
-fn theme_grid(edit: impl Fn(Option<String>, String) + Copy + 'static) -> View {
+/// While the theme follows Windows, a click sets the slot `light_slot` names (light or
+/// dark), and the tiles in either slot are marked.
+fn theme_grid(config: ReadSignal<Option<Config>>, light_slot: Signal<bool>, edit: impl Fn(Option<String>, String) + Copy + 'static) -> View {
     let mut grid = view().flex_row().flex_wrap().gap(px(14.0)).px(px(30.0));
     let tile_name = |label: SharedString| ui(label, 13.0).font_weight(FontWeight::MEDIUM);
+    let following = move || config.get().is_some_and(|c| c.appearance.follow_windows);
     for s in crate::theme::summaries() {
         let t = crate::theme::from_draft(&s.id, &s.label, s.glass, &s.tokens);
-        let (id, id2, id3) = (s.id.clone(), s.id.clone(), s.id.clone());
+        let (id, id2, id3, id4) = (s.id.clone(), s.id.clone(), s.id.clone(), s.id.clone());
         let user = s.user;
-        let current = move || theme().id == id2;
+        // Following Windows: the theme in the slot being chosen; otherwise the one on screen.
+        let current = move || match config.get().filter(|c| c.appearance.follow_windows) {
+            Some(c) => (if light_slot.get() { &c.appearance.light } else { &c.appearance.dark }) == &id2,
+            None => theme().id == id2,
+        };
+        let slots = move || {
+            let Some(c) = config.get().filter(|c| c.appearance.follow_windows) else { return String::new() };
+            match (c.appearance.light == id4, c.appearance.dark == id4) {
+                (true, true) => "Light · Dark".into(),
+                (true, false) => "Light".into(),
+                (false, true) => "Dark".into(),
+                _ => String::new(),
+            }
+        };
         let hovered = signal(false);
         grid = grid.child(
             view()
@@ -79,8 +95,14 @@ fn theme_grid(edit: impl Fn(Option<String>, String) + Copy + 'static) -> View {
                 .child(
                     view()
                         .on_press(move || {
-                            let id = id.clone();
-                            set_config("theme", toml_edit::value(id));
+                            let key = if !following() {
+                                "theme"
+                            } else if light_slot.get_untracked() {
+                                "appearance.light"
+                            } else {
+                                "appearance.dark"
+                            };
+                            set_config(key, toml_edit::value(id.clone()));
                         })
                         .child(when(current.clone(), {
                             let t = t.clone();
@@ -95,6 +117,7 @@ fn theme_grid(edit: impl Fn(Option<String>, String) + Copy + 'static) -> View {
                         .gap(px(6.0))
                         .child(tile_name(s.label.clone().into()))
                         .child(ui("Yours", 11.0).opacity(0.5).hide_if(move || !user))
+                        .child(ui(move || SharedString::from(slots()), 11.0).text_color(tok(|t| t.accent)))
                         .child(view().flex_1())
                         .child(
                             ui(if user { "Edit" } else { "Customize" }, 12.0)
@@ -139,9 +162,55 @@ pub fn appearance(open_page: impl Fn(&'static str) + Copy + 'static, navigate: i
         names.dedup();
         names.len()
     };
+    let windows_light = hub::subscribe::<bool>("windows-light");
+    let is_light = move || windows_light.get().unwrap_or(true);
+    // Which slot a click on a tile sets while following Windows: the current mode's at first.
+    let light_slot = signal(crate::config::windows_light());
+    let following = move || config.get().is_some_and(|c| c.appearance.follow_windows);
+    let follow = move |on: bool| {
+        let current = theme();
+        std::thread::spawn(move || {
+            let app = AppHandle;
+            // The theme on screen goes into the slot that suits it, so turning this on
+            // keeps it whenever Windows is in that mode.
+            if on {
+                let key = if current.light { "appearance.light" } else { "appearance.dark" };
+                if let Err(e) = crate::config::set_string(&app, key, &current.id) {
+                    log::warn!("settings: {key}: {e}");
+                }
+            }
+            if let Err(e) = crate::config::set_value(&app, "appearance.follow_windows", toml_edit::value(on)) {
+                log::warn!("settings: appearance.follow_windows: {e}");
+            }
+        });
+        light_slot.set(crate::config::windows_light());
+    };
     view()
         .gap(px(10.0))
-        .child(theme_grid(edit))
+        .child(
+            view()
+                .px(px(30.0))
+                .pb(px(8.0))
+                .gap(px(6.0))
+                .child(row(control_row(
+                    "Follow Windows light and dark",
+                    move || SharedString::from(if is_light() { "Windows is light" } else { "Windows is dark" }),
+                    toggle(following, || false, 0.12, follow),
+                )))
+                .child(
+                    row(control_row(
+                        "Choose the theme for",
+                        "",
+                        choice(
+                            vec![("light".into(), "Light mode".into()), ("dark".into(), "Dark mode".into())],
+                            move || if light_slot.get() { "light".into() } else { "dark".into() },
+                            move |v| light_slot.set(v == "light"),
+                        ),
+                    ))
+                    .hide_if(move || !following()),
+                ),
+        )
+        .child(theme_grid(config, light_slot, edit))
         .child(
             view()
                 .px(px(30.0))

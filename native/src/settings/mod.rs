@@ -11,6 +11,7 @@ mod controls;
 mod derive;
 mod editor;
 mod pages;
+mod palette;
 mod sidebar;
 pub mod widgets;
 

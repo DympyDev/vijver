@@ -3,6 +3,7 @@
 //! are plain functions the UI calls (on a background thread when they block).
 
 pub mod apps;
+pub mod appmode;
 pub mod audio;
 pub mod bluetooth;
 pub mod brightness;

@@ -10,8 +10,10 @@ use std::time::Duration;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Theme id: a bundled one (unthemed, daylight, hazel, wisteria, north) or a file in themes\.
+    /// Theme id: a bundled one (daylight, hazel, wisteria, north, linen, unthemed) or a
+    /// file in themes\. Used unless `[appearance] follow_windows` is on.
     pub theme: String,
+    pub appearance: AppearanceConfig,
     pub sidebar: SidebarConfig,
     pub launcher: LauncherConfig,
     pub notifications: NotificationsConfig,
@@ -43,6 +45,62 @@ impl SidebarConfig {
     pub fn shows(&self, name: &str) -> bool {
         self.cards.iter().chain(&self.bottom).any(|c| c == name)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppearanceConfig {
+    /// Switch between `light` and `dark` with Windows' app mode instead of using `theme`.
+    pub follow_windows: bool,
+    /// The theme while Windows' apps are light, and while they're dark.
+    pub light: String,
+    pub dark: String,
+}
+
+impl Default for AppearanceConfig {
+    fn default() -> Self {
+        Self { follow_windows: false, light: "linen".into(), dark: "daylight".into() }
+    }
+}
+
+impl Config {
+    /// The theme to show, given Windows' app mode.
+    pub fn active_theme(&self, windows_light: bool) -> &str {
+        let a = &self.appearance;
+        if !a.follow_windows {
+            &self.theme
+        } else if windows_light {
+            &a.light
+        } else {
+            &a.dark
+        }
+    }
+
+    /// The key that picking a theme writes: `theme`, or the slot of Windows' current
+    /// mode while following it (so what's on screen is what was picked).
+    pub fn theme_key(&self, windows_light: bool) -> &'static str {
+        match (self.appearance.follow_windows, windows_light) {
+            (false, _) => "theme",
+            (true, true) => "appearance.light",
+            (true, false) => "appearance.dark",
+        }
+    }
+}
+
+/// Windows' app mode as last published (light when unknown).
+pub fn windows_light() -> bool {
+    hub::get::<bool>("windows-light").unwrap_or(true)
+}
+
+/// The theme on screen now.
+pub fn active_theme(app: &AppHandle) -> String {
+    current(app).active_theme(windows_light()).to_string()
+}
+
+/// Use theme `id` (the editor saving it) in place of whichever theme is on screen.
+pub fn use_theme(app: &AppHandle, id: &str) -> Result<(), String> {
+    let key = current(app).theme_key(windows_light());
+    set_string(app, key, id)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -90,6 +148,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme: "daylight".into(),
+            appearance: AppearanceConfig::default(),
             sidebar: SidebarConfig::default(),
             launcher: LauncherConfig::default(),
             notifications: NotificationsConfig::default(),
@@ -226,4 +285,21 @@ pub fn set_value(app: &AppHandle, key: &str, value: toml_edit::Item) -> Result<(
     std::fs::write(&path, doc.to_string()).map_err(|e| e.to_string())?;
     hub::publish(app, "config", &load());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_the_theme_for_windows_mode() {
+        let mut c: Config = toml::from_str("theme = \"hazel\"").unwrap();
+        assert_eq!(c.active_theme(true), "hazel");
+        assert_eq!(c.theme_key(false), "theme");
+        c = toml::from_str("theme = \"hazel\"\n[appearance]\nfollow_windows = true\ndark = \"north\"").unwrap();
+        assert_eq!(c.active_theme(true), "linen");
+        assert_eq!(c.active_theme(false), "north");
+        assert_eq!(c.theme_key(true), "appearance.light");
+        assert_eq!(c.theme_key(false), "appearance.dark");
+    }
 }
