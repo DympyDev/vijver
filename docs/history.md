@@ -15,4 +15,4 @@ On 2026-11-27 an experiment started on the `feature/rust-experiment` branch: the
 
 Left behind with Tauri: HTML-only third-party widgets (they need a TSX version) and `user.css` (there's no CSS to add it to).
 
-The details of the native port, part by part with what was checked and measured, are in [rust-experiment.md](rust-experiment.md). The Tauri app itself is in the git history: up to commit `b7446d9` on `feature/rust-experiment`, and on `main` until this branch is merged.
+The details of the native port, part by part with what was checked and measured, are in [rust-experiment.md](rust-experiment.md). The Tauri app itself is in the git history: the last commit that still has it is `b7446d9`.
