@@ -11,7 +11,7 @@ mod notifications;
 mod placeholder;
 mod shortcuts;
 mod stopwatch;
-mod system;
+pub mod system;
 mod weather;
 mod workspaces;
 

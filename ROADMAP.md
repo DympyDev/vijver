@@ -6,7 +6,7 @@ Status markers: **next** (being worked on or up next), **planned**, **idea** (wo
 
 ## Done so far
 
-The shell: sidebar on every screen (or the main one) with clock/calendar/battery, LeopardWM minimap with window drag-and-drop, media, notifications (card, center, toasts), installs and updates via winget, screenshot preview, Wi-Fi/Sound/Bluetooth panels, volume/brightness/keyboard feedback, launcher, settings overlay, config file with live reload, IPC, a log file. Themes: format 2 with semantic tokens, font and shape tokens, glass and solid, light themes, five bundled themes (Unthemed as the default and base, Light and Dark close to Windows 11, Sepia, Grayscale; Pond's glass themes moved to `examples/themes`), following Windows light/dark with a theme per mode, the Windows accent colour as a theme colour (`"windows"`, used by Light and Dark), 34 per-element tokens for styling single parts, a suggested wallpaper per theme (an image or a rendered gradient), a theme editor with font suggestions, undo/redo, a contrast warning and a palette filled in from seed colours; glass cards blur the windows behind them, or Pond's blurred wallpaper. Widgets: shortcuts, stopwatch and timer, system monitor, weather, Docker, Claude Code (with hooks for exact states), per-widget settings, top and bottom stacks; third-party widgets in TSX with permissions, programs and backends, installs from a .zip, removal and update checks, live reload of a widget (its card and backend) when its files change. Launcher: removing an item from Recent, hiding apps (still found under Hidden). Notifications: ignoring chosen apps (no card, toast or count), toasts that stay while hovered. Details per part: [docs/rust-experiment.md](docs/rust-experiment.md).
+The shell: sidebar on every screen (or the main one) with clock/calendar/battery, LeopardWM minimap with window drag-and-drop, media, notifications (card, center, toasts), installs and updates via winget, screenshot preview, Wi-Fi/Sound/Bluetooth panels, volume/brightness/keyboard feedback, launcher, settings overlay, config file with live reload, IPC, a log file. Themes: format 2 with semantic tokens, font and shape tokens, glass and solid, light themes, five bundled themes (Unthemed as the default and base, Light and Dark close to Windows 11, Sepia, Grayscale; Pond's glass themes moved to `examples/themes`), following Windows light/dark with a theme per mode, the Windows accent colour as a theme colour (`"windows"`, used by Light and Dark), 34 per-element tokens for styling single parts, a suggested wallpaper per theme (an image or a rendered gradient), a theme editor with font suggestions, undo/redo, a contrast warning and a palette filled in from seed colours; glass cards blur the windows behind them, or Pond's blurred wallpaper. Widgets: shortcuts, stopwatch and timer, system monitor, weather, Docker, Claude Code (with hooks for exact states), per-widget settings, top and bottom stacks; third-party widgets in TSX with permissions, programs and backends, installs from a .zip, removal and update checks, live reload of a widget (its card and backend) when its files change. Launcher: an action panel per result (Ctrl+K or a right click: run as administrator, open file location, pin to Shortcuts, remove from recent, hide, uninstall). Network rates on the Wi-Fi button's hover. Notifications: ignoring chosen apps (no card, toast or count), toasts that stay while hovered. Details per part: [docs/rust-experiment.md](docs/rust-experiment.md).
 
 ## Next
 
@@ -30,13 +30,11 @@ The shell: sidebar on every screen (or the main one) with clock/calendar/battery
 
 - **planned**: Sidebar profiles (which widgets, in which stacks, and their settings) with a proper switcher.
 - **idea**: Switch the sidebar profile with the active LeopardWM workspace.
-- **planned**: Wi-Fi hover in the bottom controls shows upload/download rates (Pond does).
 - **idea**: Brightness for external monitors (DDC/CI); only the built-in panel is supported now. The UX needs thought first: a first pass could set only the monitor whose sidebar opened the slider, or open a slider on every monitor that each controls its own screen.
 
 ## Launcher
 
 - **planned**: File search (Windows Search index or Everything).
-- **planned**: Action panel per result (open, open folder, run as admin, uninstall…).
 - **idea**: Extensions.
 
 ## Distribution

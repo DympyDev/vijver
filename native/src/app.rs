@@ -240,20 +240,71 @@ fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
     };
     // Pond: a volume change reveals the slider above the buttons (expanded only).
     let volume_feedback = move || crate::osd::inline_on(cx.monitor.get().as_deref()) == Some("volume");
+    // Pond: resting on the network button reveals the download and upload rates there
+    // (expanded and connected only), after a moment so passing over it doesn't.
+    let rates = hub::subscribe::<Option<crate::services::sysmon::NetRates>>("net-rates");
+    let network_hovered = signal(false);
+    let show_rates = signal(false);
+    let connected = move || wifi.get().is_some_and(|w| w.wired.is_some() || w.connected.is_some());
+    let rates_shown = move || show_rates.get() && !collapsed() && !volume_feedback() && connected();
+    let rate_text = move |down: bool| {
+        let r = rates.get().flatten();
+        let arrow = if down { "↓" } else { "↑" };
+        SharedString::from(match r {
+            Some(r) => format!("{arrow} {}", crate::cards::system::rate(if down { r.down } else { r.up })),
+            None => format!("{arrow} …"),
+        })
+    };
+    let rate_label = move |down: bool| {
+        text(move || rate_text(down))
+            .font_family(move || SharedString::from(theme().font))
+            .text_size(px(12.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(tok(|t| t.card_text))
+            .opacity(0.8)
+    };
     card()
-        .h(move || px(lerp(48.0, 168.0, collapse_height(progress())) + if volume_feedback() { 32.0 } else { 0.0 }))
+        .h(move || px(lerp(48.0, 168.0, collapse_height(progress())) + if volume_feedback() || rates_shown() { 32.0 } else { 0.0 }))
         .p(px(4.0))
         .flex_row()
         .flex_wrap()
         .content_end()
         .items_center()
         .child(view().w(px(148.0)).h(px(32.0)).pl(px(8.0)).justify_center().hide_if(move || !volume_feedback()).child(crate::osd::volume(132.0)))
-        .child(segment(
-            0,
-            Box::new(move || open_here("wifi")),
-            Box::new(move || crate::popup::toggle("wifi", cx)),
-            view().child(glyph(Box::new(network_icon), Box::new(move || if network_icon() == "wifi" { (13.9972, 10.2141) } else { (14.0, 14.0) }))),
-        ))
+        .child(
+            view()
+                .w(px(148.0))
+                .h(px(32.0))
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(14.0))
+                .hide_if(move || !rates_shown())
+                .child(rate_label(true))
+                .child(rate_label(false)),
+        )
+        .child(
+            segment(
+                0,
+                Box::new(move || open_here("wifi")),
+                Box::new(move || crate::popup::toggle("wifi", cx)),
+                view().child(glyph(Box::new(network_icon), Box::new(move || if network_icon() == "wifi" { (13.9972, 10.2141) } else { (14.0, 14.0) }))),
+            )
+            .on_mouse_enter(move |_: &MouseEvent| {
+                network_hovered.set(true);
+                crate::services::sysmon::want_rates(true);
+                set_timeout(std::time::Duration::from_millis(400), move || {
+                    if network_hovered.get_untracked() {
+                        show_rates.set(true);
+                    }
+                });
+            })
+            .on_mouse_leave(move |_: &MouseEvent| {
+                network_hovered.set(false);
+                show_rates.set(false);
+                crate::services::sysmon::want_rates(false);
+            }),
+        )
         .child(segment(
             1,
             Box::new(move || open_here("audio")),

@@ -216,3 +216,52 @@ pub fn system_action(action: String) -> Result<(), String> {
         _ => Err(format!("unknown action {action}")),
     }
 }
+
+// ---------- the launcher's action panel ----------
+
+/// Executable behind a Start-menu shortcut (its app id), for "Run as administrator" and
+/// "Open file location", and to match running Win32 windows. None for Store apps and
+/// shortcuts to something else. Needs COM on the calling thread.
+pub fn target_exe(id: &str) -> Option<String> {
+    use windows::Win32::Storage::EnhancedStorage::PKEY_Link_TargetParsingPath;
+    use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
+    unsafe {
+        let item: IShellItem2 = SHCreateItemFromParsingName(&windows::core::HSTRING::from(format!("shell:AppsFolder\\{id}")), None).ok()?;
+        let p = item.GetString(&PKEY_Link_TargetParsingPath).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const _));
+        s.filter(|s| s.to_ascii_lowercase().ends_with(".exe") && std::path::Path::new(s).is_file())
+    }
+}
+
+/// [`target_exe`] from any thread (blocking: run it off the UI thread).
+pub fn launcher_target(id: &str) -> Option<String> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    target_exe(id)
+}
+
+/// Start an app's executable elevated (Windows asks first), and count it as a launch.
+pub fn launcher_run_as_admin(id: String, exe: String) -> Result<(), String> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let r = unsafe { ShellExecuteW(None, &windows::core::HSTRING::from("runas"), &windows::core::HSTRING::from(exe.as_str()), None, None, SW_SHOWNORMAL) };
+    // 5 (access denied): the UAC prompt was declined.
+    if r.0 as isize > 32 {
+        record(&id);
+        Ok(())
+    } else if r.0 as isize == 5 {
+        Ok(())
+    } else {
+        Err(format!("couldn't start {exe} as administrator"))
+    }
+}
+
+/// Show a file selected in Explorer.
+pub fn reveal(path: String) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    // Explorer wants `/select,"C:\Program Files\…"`: quoting the whole argument (what
+    // `arg` does for a path with spaces) opens Documents instead.
+    std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn().map(|_| ()).map_err(|e| e.to_string())
+}

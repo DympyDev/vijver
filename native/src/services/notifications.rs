@@ -29,7 +29,6 @@ use windows::UI::Notifications::{
     KnownNotificationBindings, NotificationKinds, UserNotification, UserNotificationChangedEventArgs,
     UserNotificationChangedKind,
 };
-use windows::Win32::Storage::EnhancedStorage::PKEY_Link_TargetParsingPath;
 use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
@@ -244,18 +243,6 @@ fn sender_icon(n: &UserNotification, item: &Item) -> SenderIcon {
     SenderIcon { key, url }
 }
 
-/// Executable behind a Start-menu shortcut AUMID, to match running Win32 windows.
-fn target_exe(aumid: &str) -> Option<String> {
-    unsafe {
-        let item: IShellItem2 =
-            SHCreateItemFromParsingName(&HSTRING::from(format!("shell:AppsFolder\\{aumid}")), None).ok()?;
-        let p = item.GetString(&PKEY_Link_TargetParsingPath).ok()?;
-        let s = p.to_string().ok();
-        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
-        s.filter(|s| s.to_ascii_lowercase().ends_with(".exe"))
-    }
-}
-
 fn refresh(app: &AppHandle, listener: &UserNotificationListener, logos: &mut HashMap<String, SenderIcon>) {
     let list = match listener.GetNotificationsAsync(NotificationKinds::Toast).and_then(|op| op.join()) {
         Ok(l) => l,
@@ -459,7 +446,7 @@ pub fn notifications_activate(app: AppHandle, id: u32) -> Result<(), String> {
     let (tx, rx) = channel();
     let aumid = item.aumid.clone();
     with_listener(move |_| {
-        let _ = tx.send(target_exe(&aumid));
+        let _ = tx.send(super::apps::target_exe(&aumid));
     })?;
     let exe = rx.recv_timeout(Duration::from_secs(2)).ok().flatten();
     crate::shell::popup::close(&app);

@@ -14,9 +14,9 @@ Vijver started as a port of [Butterfly Pond](https://github.com/bflycomputer/pon
 - installs and app updates (winget), screenshot preview
 - shortcuts, stopwatch and timer, system monitor, weather, Docker and Claude Code widgets ([docs/widgets.md](docs/widgets.md))
 - third-party widgets in TSX, sandboxed ([docs/widget-api.md](docs/widget-api.md))
-- Wi-Fi, Sound and Bluetooth panels; volume, brightness and keyboard-layout indicators
+- Wi-Fi, Sound and Bluetooth panels (resting on the network button shows download and upload rates); volume, brightness and keyboard-layout indicators
 
-**Launcher** (Alt+Space): Start-menu apps with fuzzy search and recents, calculator, lock/sleep/restart/shut down, themes, web search. Ctrl+Del removes the selected recent, Ctrl+H hides an app (a search still finds it under Hidden; unhide it there or in Settings → System).
+**Launcher** (Alt+Space): Start-menu apps with fuzzy search and recents, calculator, lock/sleep/restart/shut down, themes, web search. Ctrl+K (or a right click) opens a result's actions: run as administrator (Ctrl+Shift+Enter), open file location, add to the Shortcuts widget, remove from recent (Ctrl+Del), hide (Ctrl+H; a search still finds it under Hidden, unhide it there or in Settings → System), uninstall.
 
 **Settings** (the sidebar's settings button): theme picker and editor ([docs/themes.md](docs/themes.md)), sidebar widgets, their order and settings, brightness, Vijver's options, system information, session buttons, app updates.
 

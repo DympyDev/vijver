@@ -160,3 +160,49 @@ pub fn init(app: &AppHandle) {
         }
     });
 }
+
+// ---------- rates for the Wi-Fi button's hover ----------
+
+/// Download and upload in bytes per second, published as `net-rates` (None until the
+/// first second's sample).
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct NetRates {
+    pub down: f64,
+    pub up: f64,
+}
+
+static RATES_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The Wi-Fi button is hovered (`true`) or not: rates are sampled every second only
+/// while it is.
+pub fn want_rates(on: bool) {
+    RATES_WANTED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn init_rates(app: &AppHandle) {
+    state::publish(app, "net-rates", &None::<NetRates>);
+    let app = *app;
+    std::thread::spawn(move || {
+        let mut last: Option<(Instant, (u64, u64))> = None;
+        loop {
+            if !RATES_WANTED.load(std::sync::atomic::Ordering::Relaxed) {
+                if last.take().is_some() {
+                    state::publish(&app, "net-rates", &None::<NetRates>);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            let now = Instant::now();
+            if let Some(octets) = network_octets() {
+                if let Some((then, before)) = last {
+                    let secs = now.duration_since(then).as_secs_f64().max(0.001);
+                    let rates = NetRates { down: octets.0.saturating_sub(before.0) as f64 / secs, up: octets.1.saturating_sub(before.1) as f64 / secs };
+                    state::publish(&app, "net-rates", &Some(rates));
+                }
+                last = Some((now, octets));
+            }
+            // Short at first, so the first rates show within half a second.
+            std::thread::sleep(Duration::from_millis(if last.is_some() && state::get::<Option<NetRates>>("net-rates").flatten().is_none() { 500 } else { 1000 }));
+        }
+    });
+}

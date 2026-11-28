@@ -7,6 +7,11 @@
 //! focused window, a little above the middle; made fresh each time it opens (NSH
 //! windows open fast enough that the Tauri app's warm hidden window isn't needed), and
 //! it gives the focus back on Escape.
+//!
+//! Each result has an action panel (Ctrl+K, a right click, or Actions in the footer):
+//! its own action, then run as administrator (Ctrl+Shift+Enter) and open file location
+//! for desktop apps, pin to the Shortcuts widget, remove from recent (Ctrl+Del), hide
+//! (Ctrl+H) and uninstall. Ctrl+N / Ctrl+P (and Ctrl+J) move through the list.
 
 pub mod search;
 
@@ -396,6 +401,92 @@ fn sections(query: &str, src: &Sources) -> Vec<(&'static str, Vec<Item>)> {
     out
 }
 
+// ---------- the action panel ----------
+
+/// What an action panel entry does.
+#[derive(Clone, PartialEq, Debug)]
+enum Act {
+    /// The item's own action (Enter).
+    Run,
+    /// Start the app's executable elevated.
+    RunAsAdmin(String),
+    /// Show the app's executable in Explorer.
+    Reveal(String),
+    /// Pin to (true) or unpin from the Shortcuts widget.
+    Pin(bool),
+    /// Hide (true) or unhide the app.
+    Hide(bool),
+    Forget,
+    /// Installed apps in Windows Settings.
+    Uninstall,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+struct Entry {
+    label: String,
+    keys: &'static str,
+    act: Act,
+}
+
+/// The panel open over the list: for which row, and its selected entry.
+#[derive(Clone, PartialEq)]
+struct Panel {
+    section: &'static str,
+    item: Item,
+    selected: usize,
+}
+
+/// An item's actions, its own first. `exe`: the app's executable once known (Store apps
+/// have none); `pinned`: whether it's on the Shortcuts widget, None while that widget
+/// isn't in the sidebar.
+fn actions(section: &str, item: &Item, exe: Option<&str>, pinned: Option<bool>) -> Vec<Entry> {
+    let entry = |label: &str, keys: &'static str, act: Act| Entry { label: label.into(), keys, act };
+    let mut out = vec![entry(item.kind.verb(), "↵", Act::Run)];
+    let app = matches!(item.action, Action::App(_));
+    if app {
+        if let Some(exe) = exe {
+            out.push(entry("Run as administrator", "Ctrl+Shift+↵", Act::RunAsAdmin(exe.into())));
+            out.push(entry("Open file location", "", Act::Reveal(exe.into())));
+        }
+        match pinned {
+            Some(true) => out.push(entry("Remove from Shortcuts", "", Act::Pin(false))),
+            Some(false) => out.push(entry("Add to Shortcuts", "", Act::Pin(true))),
+            None => {}
+        }
+    }
+    if section == "Recent" {
+        out.push(entry("Remove from recent", "Ctrl+Del", Act::Forget));
+    }
+    if app {
+        let hidden = section == "Hidden";
+        out.push(entry(if hidden { "Unhide app" } else { "Hide app" }, "Ctrl+H", Act::Hide(!hidden)));
+        out.push(entry("Uninstall…", "", Act::Uninstall));
+    }
+    out
+}
+
+/// The Shortcuts widget's pinned app ids (`[widgets.shortcuts] apps`).
+fn shortcut_pins(config: &Config) -> Vec<String> {
+    config
+        .widgets
+        .get("shortcuts")
+        .and_then(|t| t.get("apps"))
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+fn set_pinned(app_id: String, pin: bool) {
+    blocking(move || {
+        let mut pins = shortcut_pins(&crate::config::current(&AppHandle));
+        pins.retain(|id| *id != app_id);
+        if pin {
+            pins.push(app_id);
+        }
+        crate::config::set_value(&AppHandle, "widgets.shortcuts.apps", toml_edit::value(pins.into_iter().collect::<toml_edit::Array>()))
+    });
+}
+
 /// Hide an app from the launcher, or show it again (`[launcher] hidden`).
 fn set_hidden(app_id: String, hide: bool) {
     blocking(move || {
@@ -523,7 +614,6 @@ fn launcher() -> impl IntoElement {
     };
     let current = move || current_in().map(|(_, i)| i);
     // The selected row's extra actions, for the footer and their shortcuts.
-    let forgettable = move || current_in().is_some_and(|(section, _)| section == "Recent");
     let hideable = move || current_in().and_then(|(section, i)| match i.action {
         Action::App(id) => Some((id, section != "Hidden")),
         _ => None,
@@ -538,11 +628,102 @@ fn launcher() -> impl IntoElement {
             set_hidden(id, hide);
         }
     };
+
+    // The action panel (Ctrl+K, a right click, or Actions in the footer).
+    let panel = signal(None::<Panel>);
+    // App id → its executable, looked up off the UI thread when first needed.
+    let targets = signal(std::collections::HashMap::<String, Option<String>>::new());
+    let look_up = move |id: String, then: Box<dyn FnOnce(Option<String>)>| {
+        if let Some(known) = targets.get_untracked().get(&id).cloned() {
+            return then(known);
+        }
+        spawn(async move {
+            let key = id.clone();
+            let exe = background(async move { apps::launcher_target(&key) }).await.ok().flatten();
+            targets.update(|t| {
+                t.insert(id, exe.clone());
+            });
+            then(exe);
+        });
+    };
+    let entries = move || {
+        let Some(p) = panel.get() else { return Vec::new() };
+        let (exe, pinned) = match &p.item.action {
+            Action::App(id) => {
+                let exe = targets.get().get(id).cloned().flatten();
+                let shown = config.get().is_some_and(|c| c.sidebar.cards.iter().chain(&c.sidebar.bottom).any(|n| n == "shortcuts"));
+                let pinned = shown.then(|| config.get().is_some_and(|c| shortcut_pins(&c).contains(id)));
+                (exe, pinned)
+            }
+            _ => (None, None),
+        };
+        actions(p.section, &p.item, exe.as_deref(), pinned)
+    };
+    let open_panel = move || {
+        let Some((section, item)) = current_in() else { return };
+        if let Action::App(id) = &item.action {
+            look_up(id.clone(), Box::new(|_| {}));
+        }
+        confirming.set(None);
+        panel.set(Some(Panel { section, item, selected: 0 }));
+    };
+    let toggle_panel = move || if panel.get_untracked().is_some() { panel.set(None) } else { open_panel() };
+    let run_as_admin = move |id: String| {
+        look_up(
+            id.clone(),
+            Box::new(move |exe| match exe {
+                Some(exe) => {
+                    blocking(move || apps::launcher_run_as_admin(id, exe));
+                    hide(false);
+                }
+                None => log::info!("launcher: {id} has no executable to run as administrator"),
+            }),
+        );
+    };
+    let perform = move |entry: Entry| {
+        let Some(p) = panel.get_untracked() else { return };
+        panel.set(None);
+        let app_id = match &p.item.action {
+            Action::App(id) => Some(id.clone()),
+            _ => None,
+        };
+        match (entry.act, app_id) {
+            (Act::Run, _) => {
+                // As Enter would (a restart still asks once more); the row is still selected.
+                if p.item.confirm.is_some() {
+                    confirming.set(Some(p.item.id.clone()));
+                } else {
+                    run(&p.item);
+                }
+            }
+            (Act::RunAsAdmin(exe), Some(id)) => {
+                blocking(move || apps::launcher_run_as_admin(id, exe));
+                hide(false);
+            }
+            (Act::Reveal(exe), _) => {
+                blocking(move || apps::reveal(exe));
+                hide(false);
+            }
+            (Act::Pin(pin), Some(id)) => set_pinned(id, pin),
+            (Act::Hide(h), Some(id)) => set_hidden(id, h),
+            (Act::Forget, _) => {
+                apps::launcher_forget(p.item.id.strip_prefix("app:").unwrap_or(&p.item.id));
+                history.set(apps::launcher_history());
+            }
+            (Act::Uninstall, _) => {
+                blocking(|| crate::services::open_uri("ms-settings:appsfeatures"));
+                hide(false);
+            }
+            _ => {}
+        }
+        field.focus();
+    };
     // A new query selects the first result again.
     effect(move || {
         let _ = query.get();
         selected.set(0);
         confirming.set(None);
+        panel.set(None);
     });
 
     // Keep the selected row in view: rows have fixed heights, so its offset is known.
@@ -568,6 +749,13 @@ fn launcher() -> impl IntoElement {
         }
     };
     let step = move |delta: i64| {
+        if let Some(p) = panel.get_untracked() {
+            let n = entries().len() as i64;
+            if n > 0 {
+                panel.set(Some(Panel { selected: ((p.selected as i64 + delta.signum()).rem_euclid(n)) as usize, ..p }));
+            }
+            return;
+        }
         let n = flat().len() as i64;
         if n == 0 {
             return;
@@ -577,6 +765,12 @@ fn launcher() -> impl IntoElement {
         reveal();
     };
     let activate = move || {
+        if let Some(p) = panel.get_untracked() {
+            if let Some(entry) = entries().get(p.selected).cloned() {
+                perform(entry);
+            }
+            return;
+        }
         let Some(item) = current() else { return };
         if item.action == Action::ShowHidden {
             // The first hidden app takes the folded row's place, selected.
@@ -597,16 +791,28 @@ fn launcher() -> impl IntoElement {
     on_key_with("ctrl+j", always(), move |_| step(1));
     on_key_with("up", always(), move |_| step(-1));
     on_key_with("ctrl+p", always(), move |_| step(-1));
-    on_key_with("ctrl+k", always(), move |_| step(-1));
     on_key_with("pagedown", always(), move |_| step(8));
     on_key_with("pageup", always(), move |_| step(-8));
     on_key_with("enter", KeyOptions { when: When::Always, ..Default::default() }, move |_| activate());
+    on_key_with("ctrl+k", KeyOptions { when: When::Always, ..Default::default() }, move |_| toggle_panel());
+    on_key_with("ctrl+shift+enter", KeyOptions { when: When::Always, ..Default::default() }, move |_| {
+        if let Some(Action::App(id)) = current().map(|i| i.action) {
+            panel.set(None);
+            run_as_admin(id);
+        }
+    });
     // Recent shows only with an empty query, so the field loses nothing to Ctrl+Delete
     // here; elsewhere the key goes on to it.
     on_key_with("ctrl+delete", KeyOptions { when: When::Always, pass_through: true, ..Default::default() }, move |_| forget());
     on_key_with("ctrl+h", KeyOptions { when: When::Always, ..Default::default() }, move |_| toggle_hidden());
     on_key_with("escape", KeyOptions { when: When::Always, ..Default::default() }, move |_| {
-        if query.get_untracked().is_empty() { hide(true) } else { query.set(String::new()) }
+        if panel.get_untracked().is_some() {
+            panel.set(None);
+        } else if query.get_untracked().is_empty() {
+            hide(true)
+        } else {
+            query.set(String::new())
+        }
     });
 
     let row_view = move |row: ReadSignal<Row>| -> AnyElement {
@@ -649,6 +855,11 @@ fn launcher() -> impl IntoElement {
                     .on_press(move || {
                         selected.set(index());
                         activate();
+                    })
+                    // A right click opens the row's actions.
+                    .on_context_menu(move |_: &ContextMenuEvent| {
+                        selected.set(index());
+                        open_panel();
                     })
                     .child(
                         view()
@@ -768,12 +979,8 @@ fn launcher() -> impl IntoElement {
                         .opacity(0.6),
                 )
                 .child(view().flex_1())
-                .child(hint(|| "Remove from recent".into(), "Ctrl+Del", move || !forgettable(), move || {
-                    forget();
-                    field.focus();
-                }))
-                .child(hint(move || if hideable().is_some_and(|(_, hide)| !hide) { "Unhide".into() } else { "Hide".into() }, "Ctrl+H", move || hideable().is_none(), move || {
-                    toggle_hidden();
+                .child(hint(|| "Actions".into(), "Ctrl+K", move || current().is_none(), move || {
+                    toggle_panel();
                     field.focus();
                 }))
                 .child(
@@ -792,6 +999,69 @@ fn launcher() -> impl IntoElement {
                     .opacity(0.8),
                 ),
         )
+        // The action panel over the list: a click outside it closes it.
+        .child(view().absolute().inset_0().on_press(move || panel.set(None)).hide_if(move || panel.get().is_none()))
+        .child(action_panel(panel, entries, perform))
+}
+
+/// Raycast's action panel: the row's name, then its actions with their shortcuts, above
+/// the footer's right end.
+fn action_panel(panel: Signal<Option<Panel>>, entries: impl Fn() -> Vec<Entry> + Copy + 'static, perform: impl Fn(Entry) + Copy + 'static) -> View {
+    let font = |t: Text, size: f32, weight: FontWeight| t.font_family(move || SharedString::from(theme().font)).text_size(px(size)).font_weight(weight).text_color(tok(|t| t.text));
+    let rows = move || entries().into_iter().enumerate().collect::<Vec<_>>();
+    view()
+        .absolute()
+        .right(px(10.0))
+        .bottom(px(46.0))
+        .w(px(300.0))
+        .p(px(6.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(tok(|t| t.panel_outline))
+        .bg(move || {
+            let t = theme();
+            // Opaque over the list, whatever the panel's own alpha.
+            let base = if t.panel_gradient.is_empty() { t.panel_fill } else { t.panel_gradient[t.panel_gradient.len() / 2] };
+            Rgba { a: 1.0, ..base }
+        })
+        .hide_if(move || panel.get().is_none())
+        .child(
+            font(text(move || SharedString::from(panel.get().map(|p| p.item.title).unwrap_or_default())), 12.0, FontWeight::MEDIUM)
+                .number_of_lines(1)
+                .px(px(10.0))
+                .pt(px(4.0))
+                .pb(px(6.0))
+                .opacity(0.5),
+        )
+        .child(each(
+            rows,
+            |(_, e): &(usize, Entry)| e.label.clone(),
+            move |row, _| {
+                let index = move || row.get().0;
+                let entry = move || row.get().1;
+                let on = move || panel.get().is_some_and(|p| p.selected == index());
+                view()
+                    .h(px(34.0))
+                    .px(px(10.0))
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .rounded(px(6.0))
+                    .bg(move || if on() { theme().el.launcher_selected } else { Rgba { a: 0.0, ..theme().panel_text } })
+                    .on_mouse_move(move |_: &MouseEvent| {
+                        if !on() {
+                            panel.update(|p| {
+                                if let Some(p) = p {
+                                    p.selected = index();
+                                }
+                            });
+                        }
+                    })
+                    .on_press(move || perform(entry()))
+                    .child(font(text(move || SharedString::from(entry().label)), 13.0, FontWeight::MEDIUM).flex_1().number_of_lines(1))
+                    .child(font(text(move || SharedString::from(entry().keys)), 11.0, FontWeight::NORMAL).opacity(0.45))
+            },
+        ))
 }
 
 /// A footer action for the selected row: its name and shortcut, pressable.
@@ -841,5 +1111,20 @@ mod tests {
         assert_eq!(titles(&sections("pho", &src(false)))[0], ("Hidden", vec!["1 hidden app matches".to_string()]));
         assert_eq!(titles(&sections("pho", &src(true)))[0], ("Hidden", vec!["Photos".to_string()]));
         assert!(titles(&sections("paint", &src(false))).iter().all(|(t, _)| *t != "Hidden"));
+    }
+
+    #[test]
+    fn actions_fit_the_row() {
+        let app = |id: &str| Item { id: format!("app:{id}"), title: id.into(), subtitle: None, kind: Kind::Application, icon_key: None, glyph: None, keywords: "", confirm: None, action: Action::App(id.into()) };
+        let labels = |v: Vec<Entry>| v.into_iter().map(|e| e.label).collect::<Vec<_>>();
+        assert_eq!(
+            labels(actions("Recent", &app("code"), Some(r"C:\Code.exe"), Some(false))),
+            ["Open", "Run as administrator", "Open file location", "Add to Shortcuts", "Remove from recent", "Hide app", "Uninstall…"]
+        );
+        // A Store app (no executable), hidden, with no Shortcuts widget in the sidebar.
+        assert_eq!(labels(actions("Hidden", &app("photos"), None, None)), ["Open", "Unhide app", "Uninstall…"]);
+        assert_eq!(labels(actions("Results", &app("code"), None, Some(true))), ["Open", "Remove from Shortcuts", "Hide app", "Uninstall…"]);
+        let lock = commands("").into_iter().find(|i| i.id == "cmd:lock").unwrap();
+        assert_eq!(labels(actions("Recent", &lock, None, None)), ["Run", "Remove from recent"]);
     }
 }

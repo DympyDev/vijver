@@ -95,6 +95,7 @@ fn main() -> impl std::process::Termination {
         services::power::init(&app);
         services::audio::init(&app);
         services::sysmon::init(&app);
+        services::sysmon::init_rates(&app);
         services::wifi::init(&app);
         services::bluetooth::init(&app);
         services::notifications::init(&app);

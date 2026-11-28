@@ -36,7 +36,7 @@ fn push(q: &mut VecDeque<f32>, v: f32) {
     q.push_back(v);
 }
 
-fn rate(b: f64) -> String {
+pub fn rate(b: f64) -> String {
     let m = 1024.0 * 1024.0;
     if b >= m { if b >= 10.0 * m { format!("{:.0} MB/s", b / m) } else { format!("{:.1} MB/s", b / m) } } else { format!("{:.0} KB/s", (b / 1024.0).round()) }
 }
