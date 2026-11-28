@@ -332,43 +332,88 @@ pub fn apply_autostart(on: bool) {
     }
 }
 
-/// `[launcher] hidden`: the apps hidden with Ctrl+H in the launcher, each with Show.
-fn hidden_apps(c: impl Fn() -> Config + Copy + 'static, open: Signal<Option<&'static str>>) -> View {
-    let hidden = move || c().launcher.hidden;
-    let expanded = move || open.get() == Some("hidden");
-    let summary = move || match hidden().len() {
+/// A config list of apps as an expandable row: each app by name with a button that
+/// takes it off the list (`[launcher] hidden`, `[notifications] ignore`).
+struct AppList {
+    title: &'static str,
+    /// The accordion's id in `open`.
+    id: &'static str,
+    list: fn(&Config) -> Vec<String>,
+    key: &'static str,
+    /// How an entry reads (an app id becomes its Start-menu name).
+    name: fn(&str) -> String,
+    button: &'static str,
+    hint: &'static str,
+}
+
+fn app_list(spec: AppList, c: impl Fn() -> Config + Copy + 'static, open: Signal<Option<&'static str>>) -> View {
+    let AppList { title, id: row, list, key, name, button, hint } = spec;
+    let entries = move || list(&c());
+    let expanded = move || open.get() == Some(row);
+    let summary = move || match entries().len() {
         0 => "None".to_string(),
         1 => "1 app".to_string(),
         n => format!("{n} apps"),
     };
-    let unhide = move |id: String| {
-        let mut list = hidden();
-        list.retain(|h| *h != id);
-        set_config("launcher.hidden", toml_edit::value(list.into_iter().collect::<toml_edit::Array>()));
+    let remove = move |entry: String| {
+        let mut all = entries();
+        all.retain(|e| *e != entry);
+        set_config(key, toml_edit::value(all.into_iter().collect::<toml_edit::Array>()));
     };
     accordion(
-        nav_row("Hidden apps", move || SharedString::from(summary()), false, expanded, move || open.update(|o| *o = if *o == Some("hidden") { None } else { Some("hidden") })),
+        nav_row(title, move || SharedString::from(summary()), false, expanded, move || open.update(|o| *o = if *o == Some(row) { None } else { Some(row) })),
         expanded,
         Some(
             view()
                 .gap(px(8.0))
                 .child(each(
-                    hidden,
-                    |id: &String| id.clone(),
-                    move |id, _| {
-                        let id = id.get_untracked();
-                        let name = crate::services::apps::name_by_id(&id).unwrap_or_else(|| id.clone());
+                    entries,
+                    |e: &String| e.clone(),
+                    move |entry, _| {
+                        let entry = entry.get_untracked();
                         view()
                             .flex_row()
                             .items_center()
                             .gap(px(12.0))
-                            .child(ui(name, 14.0).flex_1().number_of_lines(1).opacity(0.8))
-                            .child(pill("Show", false, move || unhide(id.clone())))
+                            .child(ui(name(&entry), 14.0).flex_1().number_of_lines(1).opacity(0.8))
+                            .child(pill(button, false, move || remove(entry.clone())))
                     },
                 ))
-                .child(ui("Hide an app with Ctrl+H in the launcher. A search still finds it, folded away under Hidden.", 12.0).opacity(0.6))
+                .child(ui(hint, 12.0).opacity(0.6))
                 .into_element(),
         ),
+    )
+}
+
+fn hidden_apps(c: impl Fn() -> Config + Copy + 'static, open: Signal<Option<&'static str>>) -> View {
+    app_list(
+        AppList {
+            title: "Hidden apps",
+            id: "hidden",
+            list: |c| c.launcher.hidden.clone(),
+            key: "launcher.hidden",
+            name: |id| crate::services::apps::name_by_id(id).unwrap_or_else(|| id.to_string()),
+            button: "Show",
+            hint: "Hide an app with Ctrl+H in the launcher. A search still finds it, folded away under Hidden.",
+        },
+        c,
+        open,
+    )
+}
+
+fn ignored_notifications(c: impl Fn() -> Config + Copy + 'static, open: Signal<Option<&'static str>>) -> View {
+    app_list(
+        AppList {
+            title: "Ignored notifications",
+            id: "ignored",
+            list: |c| c.notifications.ignore.clone(),
+            key: "notifications.ignore",
+            name: |entry| crate::services::apps::name_by_id(entry).unwrap_or_else(|| entry.to_string()),
+            button: "Allow",
+            hint: "Hover a notification and choose Ignore app. Vijver then shows no card, toast or count for that app; Windows still keeps its notifications.",
+        },
+        c,
+        open,
     )
 }
 
@@ -439,6 +484,7 @@ pub fn system(navigate: impl Fn(&'static str) + Copy + 'static) -> View {
         ))
         .child(hidden_apps(c, open))
         .child(toggle_row("Notification toasts", |c| c.notifications.toasts, "notifications.toasts"))
+        .child(ignored_notifications(c, open))
         .child(row(nav_row("Notification access", move || SharedString::from(access()), true, || false, move || navigate("ms-settings:privacy-notifications"))))
         .child(toggle_row("Volume and brightness indicators", |c| c.feedback.enabled, "feedback.enabled"))
         .child(heading("Windows"))

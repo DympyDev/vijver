@@ -5,7 +5,8 @@
 //! A window that never takes the focus, 10 px right of the collapsed strip at the top of
 //! the screen the notification arrived on, while there's a new notification (the
 //! service's 8 s "transient") for a collapsed sidebar, no fullscreen app on that screen
-//! and the notification center closed. It sizes itself to its card (`sizeToContent`),
+//! and the notification center closed. It stays while the pointer is on it, and goes
+//! 3 s after the pointer leaves. It sizes itself to its card (`sizeToContent`),
 //! where the WebView page reported its height.
 
 use nsh_core::desktop::{SizeToContent, WindowAttributes, WindowKind, WindowLevel, WindowPosition};
@@ -77,6 +78,9 @@ pub fn toasts() -> impl IntoElement {
                     // window's corner radius; the system blur behind it on glass themes.
                     view()
                         .w(px(WIDTH))
+                        // It stays while the pointer is on it, and goes a moment after.
+                        .on_mouse_enter(|_: &MouseEvent| crate::services::notifications::hold_transient(true))
+                        .on_mouse_leave(|_: &MouseEvent| crate::services::notifications::hold_transient(false))
                         .rounded(move || px(theme().panel_radius.min(8.0)))
                         .overflow_hidden()
                         .border_1()

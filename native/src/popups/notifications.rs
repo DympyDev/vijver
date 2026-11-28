@@ -43,6 +43,11 @@ fn dismiss(id: u32) {
     act(move || notifications::notifications_dismiss(AppHandle, id));
 }
 
+/// Leave this app's notifications out from now on (undo in Settings → System).
+fn ignore(id: u32) {
+    act(move || notifications::notifications_ignore(AppHandle, id));
+}
+
 fn ui(content: impl IntoReactive<SharedString>) -> Text {
     text(content)
         .font_family(move || SharedString::from(theme().font))
@@ -99,12 +104,19 @@ pub fn card(item: ReadSignal<Item>, state: ReadSignal<Option<NotificationsState>
                 ))
                 .child(view().w(px(16.0)).h(px(16.0)).rounded(px(4.0)).bg(tok(|t| fade(t.panel_text, 0.15))).hide_if(move || sender().is_some()))
                 .child(ui(move || SharedString::from(title_of(&n()))).flex_1().number_of_lines(1).opacity(0.5))
+                // On hover the time makes way for Ignore app (and the dismiss button).
                 .child(
-                    ui(move || SharedString::from(crate::win::time_label(n().time)))
+                    ui("Ignore app")
                         .ml(px(4.0))
-                        .opacity(move || if hovered.get() { 0.0f32 } else { 0.5 })
-                        .transition_opacity(),
-                ),
+                        .mr(px(28.0))
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .opacity(0.6)
+                        .hover(|s| s.opacity(1.0))
+                        .hide_if(move || !hovered.get())
+                        .on_press(move || ignore(n().id)),
+                )
+                .child(ui(move || SharedString::from(crate::win::time_label(n().time))).ml(px(4.0)).opacity(0.5).hide_if(move || hovered.get())),
         )
         .child(
             ui(move || SharedString::from(message_of(&n())))

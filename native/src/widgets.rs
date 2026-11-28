@@ -758,7 +758,8 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
         computed(move || backends.with(|b| b.as_ref().and_then(|b| b.0.get(&name)).filter(|s| s.status == "failed").map(|s| s.error.clone())))
     };
     let backend_failed = move || failed.get();
-    let banner = move || if pending() { 28.0 } else { 0.0 };
+    // The widget's view makes room for the permission banner or the backend line under it.
+    let banner = move || if pending() { 28.0 } else if backend_failed().is_some() { 22.0 } else { 0.0 };
     // While the widget's view shows, it paints the card's fill itself. On glass themes
     // the sidebar draws above its child windows (NSH moves its content up for the
     // blur under the cards), so the card's own tint would wash the widget out.
@@ -801,16 +802,34 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
                 ),
         )
         // Its backend gave up (5 quick crashes): why, until it changes or you allow it again.
+        // On a strip of the card's fill under the widget's view (the card itself is
+        // clear while the view shows).
         .child(
-            label(move || SharedString::from(format!("Backend stopped: {}", backend_failed().unwrap_or_default())))
+            view()
                 .absolute()
-                .left(px(10.0))
-                .right(px(10.0))
-                .bottom(px(6.0))
-                .number_of_lines(1)
-                .text_size(px(11.0))
-                .text_color(tok(|t| t.status_danger))
-                .hide_if(move || backend_failed().is_none() || progress() >= 0.25),
+                .left(px(1.0))
+                .right(px(1.0))
+                .bottom(px(1.0))
+                .h(px(21.0))
+                .px(px(9.0))
+                .justify_center()
+                .bg(tok(|t| t.card_fill))
+                .rounded_b(move || px((theme().card_radius - 1.0).max(0.0)))
+                .hide_if(move || backend_failed().is_none() || progress() >= 0.25)
+                .child(
+                    label(move || {
+                        // Short enough for the card: "stopped with exit code 3" → "Backend
+                        // stopped (exit 3)".
+                        let why = backend_failed().unwrap_or_default();
+                        SharedString::from(match why.strip_prefix("stopped with exit code ") {
+                            Some(code) => format!("Backend stopped (exit {code})"),
+                            None => format!("Backend stopped: {why}"),
+                        })
+                    })
+                        .number_of_lines(1)
+                        .text_size(px(11.0))
+                        .text_color(tok(|t| t.status_danger)),
+                ),
         )
         .child(
             // Collapsed: the icon (or the name's first letter) and the badge.

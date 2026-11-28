@@ -38,6 +38,10 @@ use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
 const TRANSIENT_MS: u64 = 8000;
 /// Arrivals older than this (e.g. replayed at startup) don't pop up.
 const FRESH_MS: i64 = 60_000;
+/// After the pointer leaves a held toast, it stays this much longer.
+const LINGER_MS: u64 = 3000;
+/// The pointer is on the toast: it doesn't expire.
+static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Serialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -260,10 +264,14 @@ fn refresh(app: &AppHandle, listener: &UserNotificationListener, logos: &mut Has
             return;
         }
     };
+    let filter = config::current(app).notifications;
     let mut items = Vec::new();
     for n in &list {
         match read(&n) {
             Ok(item) => {
+                if filter.ignores(&item.app, &item.aumid) {
+                    continue;
+                }
                 if let Some(icon) = logos.get_mut(&item.aumid) {
                     // The Start-menu index may not have been ready the first time.
                     if icon.key.is_none() {
@@ -308,6 +316,7 @@ fn arrived(app: &AppHandle, id: u32) {
         return;
     }
     log::info!("notifications: new from {}", item.app);
+    HELD.store(false, std::sync::atomic::Ordering::Relaxed);
     update(app, |s| {
         s.transient = Some(id);
         s.transient_monitor = Some(sidebar.label().to_string());
@@ -367,7 +376,21 @@ pub fn init(app: &AppHandle) {
         log::info!("notifications: mirroring the Action Center");
         let mut logos: HashMap<String, SenderIcon> = HashMap::new();
         refresh(&app, &listener, &mut logos);
-        while let Ok(first) = rx.recv() {
+        // The ignore list, to notice a change (from Settings or a hand edit) within a second.
+        let ignore_list = || config::current(&app).notifications.ignore;
+        let mut ignoring = ignore_list();
+        loop {
+            let first = match rx.recv_timeout(Duration::from_secs(1)) {
+                Ok(m) => m,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if ignore_list() != ignoring {
+                        ignoring = ignore_list();
+                        refresh(&app, &listener, &mut logos);
+                    }
+                    continue;
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            };
             // Coalesce bursts (an app replacing a toast fires Removed + Added).
             std::thread::sleep(Duration::from_millis(30));
             let mut added = Vec::new();
@@ -381,7 +404,7 @@ pub fn init(app: &AppHandle) {
                         }
                     }
                     Msg::Expire(id) => {
-                        if snapshot().transient == Some(id) {
+                        if snapshot().transient == Some(id) && !HELD.load(std::sync::atomic::Ordering::Relaxed) {
                             clear_transient(&app);
                         }
                     }
@@ -456,3 +479,38 @@ pub fn notifications_activate(app: AppHandle, id: u32) -> Result<(), String> {
     notifications_dismiss(app, id)
 }
 
+
+/// Leave out an app's notifications from now on (`[notifications] ignore`), by the name
+/// notifications show (readable in config.toml), else its AUMID. Its notifications go
+/// at once; the Action Center keeps them.
+pub fn notifications_ignore(app: AppHandle, id: u32) -> Result<(), String> {
+    let Some(item) = snapshot().items.into_iter().find(|i| i.id == id) else { return Ok(()) };
+    let entry = if item.app.trim().is_empty() { item.aumid.clone() } else { item.app.trim().to_string() };
+    let mut list = config::current(&app).notifications.ignore;
+    if !list.iter().any(|i| i.eq_ignore_ascii_case(&entry)) {
+        list.push(entry.clone());
+    }
+    update(&app, |s| {
+        s.items.retain(|i| !(i.app == item.app && i.aumid == item.aumid));
+        if s.transient.is_some_and(|t| !s.items.iter().any(|i| i.id == t)) {
+            s.transient = None;
+            s.transient_monitor = None;
+        }
+    });
+    log::info!("notifications: ignoring {entry}");
+    config::set_value(&app, "notifications.ignore", toml_edit::value(list.into_iter().collect::<toml_edit::Array>()))
+}
+
+/// The pointer entered (`true`) or left the toast: a held toast stays; one left goes
+/// `LINGER_MS` later.
+pub fn hold_transient(held: bool) {
+    HELD.store(held, std::sync::atomic::Ordering::Relaxed);
+    if held {
+        return;
+    }
+    let Some(id) = snapshot().transient else { return };
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(LINGER_MS));
+        send(Msg::Expire(id));
+    });
+}

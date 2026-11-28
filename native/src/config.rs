@@ -120,11 +120,25 @@ pub struct NotificationsConfig {
     /// Show new notifications in Vijver (inline in the expanded sidebar, as a toast
     /// beside the collapsed one). Windows still shows its own banners unless they're off.
     pub toasts: bool,
+    /// Apps whose notifications Vijver leaves out (no card, toast or count): each an
+    /// app's name as notifications show it ("Discord") or its AUMID. Windows still
+    /// keeps them in its own notification center.
+    pub ignore: Vec<String>,
+}
+
+impl NotificationsConfig {
+    /// Whether a notification from this app (display name, AUMID) is left out.
+    pub fn ignores(&self, app: &str, aumid: &str) -> bool {
+        self.ignore.iter().any(|i| {
+            let i = i.trim();
+            !i.is_empty() && (i.eq_ignore_ascii_case(app.trim()) || i.eq_ignore_ascii_case(aumid))
+        })
+    }
 }
 
 impl Default for NotificationsConfig {
     fn default() -> Self {
-        Self { toasts: true }
+        Self { toasts: true, ignore: Vec::new() }
     }
 }
 
@@ -293,6 +307,17 @@ pub fn set_value(app: &AppHandle, key: &str, value: toml_edit::Item) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignores_apps_by_name_or_aumid() {
+        let c: Config = toml::from_str("[notifications]\nignore = [\"Discord\", \"Microsoft.Office.OUTLOOK.EXE.15\", \"\"]").unwrap();
+        let n = c.notifications;
+        assert!(n.ignores("discord", "com.squirrel.Discord.Discord"));
+        assert!(n.ignores("Outlook", "Microsoft.Office.OUTLOOK.EXE.15"));
+        assert!(!n.ignores("Teams", "MSTeams_8wekyb3d8bbwe!MSTeams"));
+        assert!(!n.ignores("", ""));
+        assert!(n.toasts);
+    }
 
     #[test]
     fn picks_the_theme_for_windows_mode() {
