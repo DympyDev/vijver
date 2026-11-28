@@ -235,8 +235,9 @@ Start-menu apps with fuzzy matching and frecency (the same `launcher-history.jso
 calculator (with the decimal comma), lock / sleep / restart / shut down / sign out with a second Enter for the
 destructive ones, toggle sidebar, open config, Windows Settings, a command per theme (bundled and the user's; it
 writes `theme` into config.toml with `toml_edit`, keeping comments), and web search. The search logic is Rust with
-unit tests (`cargo test search`). The hotkey is `[launcher] hotkey` through NSH's global shortcuts; with the Tauri
-app running it holds Alt+Space, so the native one opens with `vijver-rs ipc launcher toggle` for now.
+unit tests (`cargo test search`). The hotkey is `[launcher] hotkey` through NSH's global shortcuts; while the Tauri
+app ran it held Alt+Space, so the native one opened with `vijver-rs ipc launcher toggle` until the Tauri app was
+removed.
 
 Compared with the WebView version: the window is made fresh each time it opens instead of kept warm and hidden (no
 visible delay); keys go through NSH's keymap (`When::Always`, so arrows and Enter work while the field has the focus);

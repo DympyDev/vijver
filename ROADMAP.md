@@ -11,39 +11,49 @@ The shell: sidebar on every screen (or the main one) with clock/calendar/battery
 ## Next
 
 - **next**: Hands-on checks still open: Bluetooth pairing with a real device, a successful widget update download, `ipc notifications clear`, the toast's hover/dismiss/click, Enter on the launcher's calculator, a widget backend's crash back-off.
-- **planned**: Install a widget by dropping its .zip on the sidebar or Settings (the Tauri app had it; native has *Install from .zip…* only).
+- **planned**: Honour the per-element theme tokens as overrides on top of the semantic ones, so a theme can style single parts (the native app draws from the semantic tokens only, though the format and the editor's Advanced section still offer them).
 - **planned**: Restart a widget's backend when the widget's files change (the Tauri app did).
-- **planned**: Per-element theme tokens: honour them as overrides, or drop them from the format and the editor's Advanced section (the native app draws from the semantic tokens only).
+
+## Identity
+
+- **idea**: Work out what makes Vijver its own shell rather than a Pond port: where it should look or behave differently, and what that means for its name, icons, bundled themes and defaults.
 
 ## Themes
 
+- **planned**: Follow the Windows light/dark setting: a light and a dark theme to pick, switched when Windows switches.
 - **planned**: Editor extras: undo, a contrast warning for text on its background, and a few seed colours that fill in the rest of a palette.
 - **planned**: More bundled themes.
-- **idea**: Theme follows the Windows light/dark setting or the accent colour; per-theme wallpaper suggestions.
+- **idea**: Theme follows the Windows accent colour; per-theme wallpaper suggestions.
 
 ## Widgets
 
-- **idea**: Jump to the exact Claude desktop session once the app documents a link for it.
-- **idea**: More widgets: calendar agenda (upcoming events), quick toggles (Wi-Fi, Bluetooth, Do Not Disturb, night light), clipboard history.
+- **planned**: A widget manager in Settings that scales past a handful of widgets (browse, search, add, order, per-widget settings) instead of one long list. Needed before adding more widgets.
+- **idea**: More widgets: calendar agenda (upcoming events), quick toggles (Wi-Fi, Bluetooth, Do Not Disturb, night light).
 - **idea**: More `vijver/ui` components for third-party widgets (rows, toggles, lists), and more TSX examples (a containers widget, a backend example).
-- **idea**: Built-in widgets on the widget API (Docker first).
 
 ## Shell
 
+- **planned**: Sidebar profiles (which widgets, in which stacks, and their settings) with a proper switcher.
+- **idea**: Switch the sidebar profile with the active LeopardWM workspace.
+- **planned**: Ignore chosen apps in notifications (no card, toast or count for them).
 - **planned**: Wi-Fi hover in the bottom controls shows upload/download rates (Pond does).
-- **idea**: Brightness for external monitors (DDC/CI); only the built-in panel is supported now.
-- **idea**: Wi-Fi: enterprise networks and "add a network" in Vijver instead of Windows Settings; connecting classic Bluetooth devices without Windows Settings.
+- **idea**: Brightness for external monitors (DDC/CI); only the built-in panel is supported now. The UX needs thought first: a first pass could set only the monitor whose sidebar opened the slider, or open a slider on every monitor that each controls its own screen.
 
 ## Launcher
 
+- **planned**: Remove an app from the recent list (an app opened by mistake stays near the top for a while).
+- **planned**: Hide apps from the launcher (default apps nobody uses, say). A search that matches hidden apps lists them in a Hidden section below the results, collapsed by default.
 - **planned**: File search (Windows Search index or Everything).
 - **planned**: Action panel per result (open, open folder, run as admin, uninstall…).
-- **idea**: Clipboard history, extensions.
+- **idea**: Extensions.
 
 ## Distribution
 
-- **planned**: Installer with a signed sparse package, so notifications work without Developer Mode and the identity script.
-- **planned**: Updates for Vijver itself.
+Builds are meant to ship as GitHub releases so others can use Vijver.
+
+- **planned**: Release builds on GitHub.
+- **planned**: Updates for Vijver itself, checking the GitHub releases.
+- **planned**: An installer with a signed sparse package, so notifications work without Developer Mode and the identity script. Without signing the releases still run, but Windows SmartScreen warns on first launch and the notification features need the manual setup.
 - **planned**: Pick a licence for Vijver's own code (the Pond-derived design, icons and palettes stay BSD-3-Clause, see `third_party/pond-interface/LICENSE`).
 - **idea**: A smaller exe (NSH features off, `opt-level = "s"`, widgets compiled at install time instead of shipping the bundler).
 - **idea**: Get the NSH patches (`native/patches/`) upstream, so Vijver builds against NSH as released.
@@ -55,6 +65,16 @@ Drafted requests: [docs/leopardwm-requests.md](docs/leopardwm-requests.md).
 - **blocked**: Reorder workspaces in the minimap (needs `move-workspace`).
 - **blocked**: Live window drag preview and moves without focus hops (need focus/move by HWND).
 - **blocked**: A "launch app" binding in LeopardWM for things like Pond's Super+Enter terminal.
+
+## Dismissed
+
+Considered and dropped, so they don't come back by accident:
+
+- Installing a widget by dropping its .zip on the sidebar or Settings: *Install from .zip…* covers it, and dropping is error-prone.
+- Built-in widgets on the widget API: each TSX widget runs in its own sandboxed view, while the built-in Rust cards cost next to nothing.
+- Jumping to the exact Claude desktop session: the Claude app has no link for it. Worth another look if it gets one.
+- Enterprise Wi-Fi, "add a network" and connecting classic Bluetooth devices inside Vijver: Windows Settings handles these.
+- Clipboard history (in the launcher or as a widget): PowerToys covers it.
 
 ## Known Windows limitations
 
