@@ -44,14 +44,14 @@ pub struct Widget {
 }
 
 /// Where widgets are, in order: the user's installed widgets (the folder the Tauri app
-/// installs into too), the earlier native-only folder, then the repo's examples
-/// (development).
+/// installs into too), the earlier native-only folder, then, in a debug build, the
+/// repo's examples (a release build runs without the repo).
 fn search_dirs() -> Vec<PathBuf> {
-    vec![
-        crate::paths::widgets_dir(),
-        crate::paths::config_dir().join("widgets-native"),
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/native-widgets"),
-    ]
+    let mut dirs = vec![crate::paths::widgets_dir(), crate::paths::config_dir().join("widgets-native")];
+    if cfg!(debug_assertions) {
+        dirs.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/native-widgets"));
+    }
+    dirs
 }
 
 /// The UI sets widgets may import: NSH's and `vijver/ui`.

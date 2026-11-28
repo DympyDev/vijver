@@ -12,6 +12,7 @@ mod config;
 mod hub;
 mod ipc;
 mod launcher;
+mod logging;
 mod osd;
 mod paths;
 mod popup;
@@ -66,10 +67,17 @@ fn main() -> impl std::process::Termination {
     if args.get(1).map(String::as_str) == Some("hook") {
         std::process::exit(services::claude_hooks::hook_main());
     }
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // Only the launch that runs the shell writes the log file.
+    logging::init(!ipc::running() && ipc::parse(std::env::args()).is_none());
     // `vijver-rs ipc …` with no instance running: say so instead of starting a shell.
     // (With one running, NSH forwards the whole command line to it and exits.)
     if ipc::parse(std::env::args()).is_some() && !ipc::running() {
+        // A release build has no console of its own: write to the one it was run from.
+        #[cfg(not(debug_assertions))]
+        // SAFETY: a plain call; failing (no parent console) only leaves the message unseen.
+        unsafe {
+            let _ = windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS);
+        }
         eprintln!("vijver-rs is not running");
         std::process::exit(1);
     }

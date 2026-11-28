@@ -19,6 +19,10 @@ cargo run                                              # debug, logs in the term
 cargo build --release                                  # target\release\vijver-rs.exe
 ```
 
+The release build is one self-contained `vijver-rs.exe` (themes, icons and fonts compiled in) that runs from any
+folder. Both builds also log to `%LOCALAPPDATA%\vijver\logs\vijver-native.log` (`RUST_LOG` filters, `info` by
+default); the repo's example widgets show only in debug builds.
+
 It runs next to the Tauri Vijver (each reserves its own AppBar strip). `VIJVER_START_COLLAPSED=1` starts collapsed;
 `VIJVER_OPEN_POPUP=calendar` (or `battery`, `audio`, `wifi`, `bluetooth`) opens that popup once the first sidebar is up;
 `VIJVER_LAUNCHER_PRIMARY=1` opens the launcher on the primary screen whichever screen has the focus.
@@ -60,6 +64,7 @@ pwsh scripts/identity.ps1 -Release   # against target\release
 
 ```
 src/main.rs        services start, NSH app with the shell's capabilities, `vijver/ui` registry
+src/logging.rs     the log: console and %LOCALAPPDATA%\vijver\logs\vijver-native.log, panics included
 src/app.rs         root: a sidebar window per display, card stacks from config.toml, bottom controls, collapse
 src/hub.rs         the service pattern: `state::publish` from any thread -> typed signals on the UI thread
 src/ui.rs          theme signal, card(), icons, fonts, Pond motion (collapse progress)

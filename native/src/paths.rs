@@ -23,6 +23,19 @@ pub fn widgets_dir() -> PathBuf {
     config_dir().join("widgets")
 }
 
+/// Machine-local files the user doesn't edit: `%LOCALAPPDATA%\vijver` (the log, the
+/// widget staging folder).
+pub fn local_dir() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    base.join("vijver")
+}
+
+/// The log: `%LOCALAPPDATA%\vijver\logs\vijver-native.log` (the Tauri app's is
+/// `%LOCALAPPDATA%\dev.vijver.shell\logs\vijver.log`).
+pub fn log_file() -> PathBuf {
+    local_dir().join("logs").join("vijver-native.log")
+}
+
 pub fn user_css() -> PathBuf {
     config_dir().join("user.css")
 }

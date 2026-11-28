@@ -450,8 +450,15 @@ against 541 for `MinimapCard.svelte`).
   Escape doesn't, and both times the focus returns to the window that had it. Fields inside third-party
   widgets use it too (the widget platform's part 5). Small gap: the field doesn't select
   its text on focus (`select_text_on_focus` has no effect here), so typing appends; Ctrl+A works
-- [ ] A log file, a release build that runs from anywhere (assets are compiled in already). (Autostart at sign-in
-  came with Settings: the "Vijver (native)" Run key)
+- [x] A log file and a release build that runs from anywhere (`logging.rs`). The instance that runs the shell
+  logs to `%LOCALAPPDATA%\vijver\logs\vijver-native.log` as well as the console (past 2 MB at start, it starts
+  over and keeps the previous one as `vijver-native.old.log`; panics are logged); `RUST_LOG` filters as
+  before. A release build has no console, so `ipc` with nothing running writes its error to the console it
+  was started from. Themes, icons and fonts were compiled in already; the repo's example widgets are now
+  read only by debug builds. Checked with a copy of `vijver-rs.exe` in an unrelated folder, started from
+  elsewhere: the sidebar, the services (notifications included) and the log file, `ipc app quit` from that
+  copy, and its "not running" message and exit code 1 after. (Autostart at sign-in came with Settings: the
+  "Vijver (native)" Run key)
 
 **Known issues**
 - [x] The second screen (resolved): it drew an empty sidebar and the launcher at the wrong scale and place
