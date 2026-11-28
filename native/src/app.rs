@@ -186,6 +186,8 @@ fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
     // Pond's segmented buttons: 38/36/36/38 wide in a row (joined, the outer corners
     // round), 40 wide in a column while collapsed (the top and bottom ones round).
     let segment = move |slot: usize, selected: Box<dyn Fn() -> bool>, on_press: Box<dyn Fn()>, glyph: View| {
+        let selected = std::rc::Rc::new(selected);
+        let lit = selected.clone();
         let corner = move |expanded: f32, folded: f32| move || px(lerp(expanded, folded, progress()) * theme().control_roundness.max(0.25).min(1.0));
         let (tl, tr, br, bl) = match slot {
             0 => ((12.0, 12.0), (4.0, 12.0), (4.0, 4.0), (12.0, 4.0)),
@@ -207,10 +209,17 @@ fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
             .bg(move || if selected() { theme().card_control_selected } else { theme().card_control })
             .transition_colors()
             .hover(|s| s.bg(tok(|t| t.card_control_hover)))
+            .group()
             .on_press(move || on_press())
-            .child(glyph)
+            // Pond: the glyph at 60 % on solid themes until hovered or selected.
+            .child(glyph.opacity(move || if lit() || theme().glass { 1.0f32 } else { 0.6 }).group_hover(|s| s.opacity(1.0)))
     };
-    let glyph = |name: Box<dyn Fn() -> &'static str>, w: f32, h: f32| image(move || SharedString::from(icon_path(name()))).w(px(w)).h(px(h)).tint_color(tok(|t| t.card_text));
+    // Pond's glyph sizes (BottomControls.qml), not squares.
+    let glyph = |name: Box<dyn Fn() -> &'static str>, size: Box<dyn Fn() -> (f32, f32)>| {
+        let size = std::rc::Rc::new(size);
+        let h = size.clone();
+        image(move || SharedString::from(icon_path(name()))).w(move || px(size().0)).h(move || px(h().1)).tint_color(tok(|t| t.card_text))
+    };
     // Pond: a volume change reveals the slider above the buttons (expanded only).
     let volume_feedback = move || crate::osd::inline_on(cx.monitor.get().as_deref()) == Some("volume");
     card()
@@ -221,19 +230,29 @@ fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
         .content_end()
         .items_center()
         .child(view().w(px(148.0)).h(px(32.0)).pl(px(8.0)).justify_center().hide_if(move || !volume_feedback()).child(crate::osd::volume(132.0)))
-        .child(segment(0, Box::new(move || open_here("wifi")), Box::new(move || crate::popup::toggle("wifi", cx)), view().child(glyph(Box::new(network_icon), 16.0, 16.0))))
+        .child(segment(
+            0,
+            Box::new(move || open_here("wifi")),
+            Box::new(move || crate::popup::toggle("wifi", cx)),
+            view().child(glyph(Box::new(network_icon), Box::new(move || if network_icon() == "wifi" { (13.9972, 10.2141) } else { (14.0, 14.0) }))),
+        ))
         .child(segment(
             1,
             Box::new(move || open_here("audio")),
             Box::new(move || crate::popup::toggle("audio", cx)),
-            view().child(glyph(Box::new(move || if muted() { "volume-mute" } else { "sound" }), 18.0, 18.0)),
+            view().child(glyph(Box::new(move || if muted() { "volume-mute" } else { "sound" }), Box::new(|| (14.0, 14.0)))),
         ))
-        .child(segment(2, Box::new(move || crate::settings::is_open_on(cx.display)), Box::new(move || crate::settings::toggle(cx)), view().child(glyph(Box::new(|| "settings"), 13.6667, 11.9167))))
+        .child(segment(
+            2,
+            Box::new(move || crate::settings::is_open_on(cx.display)),
+            Box::new(move || crate::settings::toggle(cx)),
+            view().child(glyph(Box::new(|| "settings"), Box::new(|| (13.6667, 11.9167)))),
+        ))
         .child(segment(
             3,
             Box::new(|| false),
             Box::new(toggle_collapse),
-            view().child(icon("collapse", 12.0, tok(|t| t.card_text)).rotate(move || nsh_core::geometry::deg(if collapsed() { -90.0 } else { 90.0 }))),
+            view().child(glyph(Box::new(|| "collapse"), Box::new(|| (10.1572, 12.3327))).rotate(move || nsh_core::geometry::deg(if collapsed() { -90.0 } else { 90.0 }))),
         ))
 }
 

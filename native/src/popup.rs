@@ -8,6 +8,7 @@
 //! box (`windows_backdrop`) instead of DWM acrylic over the whole window.
 
 use std::cell::Cell;
+use std::time::Duration;
 
 use nsh_core::desktop::{SizeToContent, WindowAttributes, WindowCloseCause, WindowKind, WindowLevel, WindowPosition};
 use nsh_core::desktop::WindowFrame;
@@ -141,8 +142,31 @@ pub fn toggle_at(name: &'static str, cx: SidebarCx, center: Option<f32>) {
             let (at, anchor) = position(name, cx, center);
             s.set(Some(Open { name, display: cx.display, at, previous, anchor }));
             *OPEN_NAME.lock().unwrap() = Some(name);
+            take_focus(0);
         }
     }
+}
+
+/// Give the new popup the focus, as the Tauri app does: the sidebar never has it, so
+/// Windows refuses the window's own activation, and a popup without the focus never
+/// loses it either, so a click elsewhere wouldn't close it. Retried for a moment until
+/// the window shows.
+fn take_focus(attempt: u32) {
+    spawn(async move {
+        let done = run_on_main_thread(|| {
+            let Some(h) = crate::win::find_own_window("Vijver popup") else { return false };
+            // SAFETY: a plain query of a window of this process.
+            if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(h) }.as_bool() {
+                return false;
+            }
+            crate::services::win::foreground(h.0 as isize)
+        })
+        .await
+        .unwrap_or(false);
+        if !done && attempt < 10 && state().get_untracked().is_some() {
+            set_timeout(Duration::from_millis(30), move || take_focus(attempt + 1));
+        }
+    });
 }
 
 /// Close the open popup; `give_back` returns the focus to the window that had it

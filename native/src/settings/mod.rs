@@ -532,8 +532,6 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         .w(px(if page == "theme-editor" { 900.0 } else { 580.0 }))
         .max_h(px((height - 70.0).max(200.0)))
         .rounded(move || px(theme().panel_radius * 4.0))
-        .border_1()
-        .border_color(tok(|t| t.panel_outline))
         .windows_backdrop(move || theme().glass.then(nsh_core::WindowsBackdrop::default))
         .bg(move || {
             let t = theme();
@@ -553,6 +551,17 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
                 .text_color(tok(|t| t.text)),
         )
         .child(scroll().element_ref(&scroller).flex_shrink(1.0).child(view().pb(px(30.0)).child(content)))
+        // The outline, a layer of its own under the close button (a view's own border
+        // draws over its children, so it ran through the button).
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .rounded(move || px(theme().panel_radius * 4.0))
+                .border_1()
+                .border_color(tok(|t| t.panel_outline))
+                .pointer_events(PointerEvents::None),
+        )
         .child(
             view()
                 .absolute()

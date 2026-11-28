@@ -17,7 +17,8 @@ fn ring(progress: f32, color: Rgba) -> String {
     let rgb = |c: Rgba, a: f32| format!("rgba({},{},{},{})", (c.r * 255.0) as u8, (c.g * 255.0) as u8, (c.b * 255.0) as u8, a);
     let r = 6.75f32;
     let circumference = 2.0 * std::f32::consts::PI * r;
-    let p = progress.clamp(0.0, 1.0);
+    // Unknown progress (winget often reports none): a quarter arc, turned by the card.
+    let p = if progress < 0.0 { 0.25 } else { progress.clamp(0.0, 1.0) };
     let arc = if p > 0.0 {
         format!(
             r#"<circle cx="8" cy="8" r="{r}" fill="none" stroke="{}" stroke-width="2.5" stroke-dasharray="{} {circumference}" transform="rotate(-90 8 8)"/>"#,
@@ -44,7 +45,7 @@ fn summary(j: &Job) -> String {
     }
 }
 
-fn row(job: ReadSignal<Job>, index: ReadSignal<usize>) -> View {
+fn row(job: ReadSignal<Job>, index: ReadSignal<usize>, turn: Signal<u32>) -> View {
     let hovered = signal(false);
     let j = move || job.get();
     let can_launch = move || j().status == "installed" && j().icon_key.as_deref().is_some_and(|k| k.starts_with("aumid:"));
@@ -84,7 +85,16 @@ fn row(job: ReadSignal<Job>, index: ReadSignal<usize>) -> View {
                     }
                 })
                 .child(when(move || icon_url().is_some(), move || image(move || SharedString::from(icon_url().unwrap_or_default())).w(px(16.0)).h(px(16.0))))
-                .child(label(move || SharedString::from(j().name)).text_size(px(13.0)).font_weight(FontWeight::MEDIUM).number_of_lines(1).text_color(tok(|t| t.text))),
+                // Shrinks to the row, so a long name ends in "…" before the state.
+                .child(
+                    label(move || SharedString::from(j().name))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .number_of_lines(1)
+                        .text_color(tok(|t| t.text)),
+                ),
         )
         .child(
             // The state at the end: progress, done or failed; dismiss on hover when finished.
@@ -100,6 +110,7 @@ fn row(job: ReadSignal<Job>, index: ReadSignal<usize>) -> View {
                     image(move || SharedString::from(ring(j().progress, theme().card_text)))
                         .w(px(16.0))
                         .h(px(16.0))
+                        .rotate(move || nsh_core::geometry::deg(if j().progress < 0.0 { turn.get() as f32 * 45.0 } else { 0.0 }))
                         .hide_if(move || j().status != "installing"),
                 )
                 .child(icon("install-check", 16.0, tok(|t| t.card_text)).hide_if(move || j().status != "installed" || hovered.get()))
@@ -131,8 +142,16 @@ fn row(job: ReadSignal<Job>, index: ReadSignal<usize>) -> View {
 pub fn installs_card() -> impl IntoElement {
     let state = hub::subscribe::<InstallsState>("installs");
     let jobs = move || state.get().map(|s| s.jobs).unwrap_or_default();
+    // The arc of an install without progress turns in 45° steps, 8 a second, only
+    // while one runs: a smooth spin would redraw the sidebar every frame.
+    let turn = signal(0u32);
+    set_interval(std::time::Duration::from_millis(125), move || {
+        if untracked(|| jobs().iter().any(|j| j.status == "installing" && j.progress < 0.0)) {
+            turn.update(|t| *t = (*t + 1) % 8);
+        }
+    });
     card()
         .h(move || px(8.0 + jobs().len() as f32 * ROW))
         .hide_if(move || jobs().is_empty())
-        .child(each(jobs, |j: &Job| j.id.clone(), |j, i| row(j, i)))
+        .child(each(jobs, |j: &Job| j.id.clone(), move |j, i| row(j, i, turn)))
 }

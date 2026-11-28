@@ -245,9 +245,38 @@ the selection, the restart confirmation (one Enter only). Not checked: launching
 ## Not done
 
 - A successful widget update download (only a failed check was tried).
-- Click-through was configured (`box-none`) but not tested with the real pointer.
 - `ipc notifications clear` is in (the IPC now takes everything the Tauri app's does) but wasn't run: it
   clears every Windows notification.
+- Bluetooth pairing with a real device.
+- Opening a Claude Code session only brings the Claude app forward, not that chat, in both apps (the
+  same code): the app has no known way to be told which chat to open. Terminal sessions with the hooks
+  focus their own terminal.
+
+## Checked by hand (2026-11-28)
+
+On the real desktop, with the mouse: click-through between the cards; the notification center's dismiss
+and Clear all; switching Wi-Fi; launching an app from the launcher (Alt+Space); the stopwatch's timer
+counting down and pulsing the card in the accent when done; app updates through the updates badge.
+Fixed from that round:
+- Settings' close button had the page's outline running through it: a view's border draws over its
+  children, so the outline is now a layer of its own under the button.
+- The bottom controls' glyphs were larger than Pond's and at full strength: now Pond's sizes (Wi-Fi 14 ×
+  10.2, sound 14, settings 13.7 × 11.9, collapse 10.2 × 12.3) and 60 % on solid themes until hovered or
+  selected, as in the Tauri app.
+- Popups (calendar, battery, sound, Wi-Fi, notifications…) didn't close on a click outside: Windows
+  refused their activation (the sidebar never has the focus), and a popup without the focus never loses
+  it. The popup now takes the focus as the Tauri app's does (`services::win::foreground`); checked: the
+  calendar has the focus after a click on the clock and closes when another app takes it.
+- The installs card: a long name ran over the state icon (now cut with "…"), and an install without
+  progress showed a still, empty ring (in the Tauri app too): now a quarter arc turning in 45° steps, 8 a
+  second, only while such an install runs.
+- The system monitor was a simpler card than the Tauri one and ignored its settings: now the Tauri card
+  (CPU, Memory used / total, GPU when on and available, Download and Upload on one scale, filled
+  sparklines unless `graphs` is off; collapsed, short labels with a value and a bar), following
+  `[widgets.system]` live; the rows and values have tests. (The `gpu` setting is off in this config; with
+  it on, the GPU row showed after `ipc config reload`.)
+- Not changed: the screenshot card's "Copy'd" badge sits across the card's border, so the same outline may
+  cross it for the moment it shows.
 
 ## Road to replacing the Tauri app
 
