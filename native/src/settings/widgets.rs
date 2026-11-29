@@ -126,6 +126,7 @@ pub fn builtin() -> Vec<Info> {
                 toggle("gpu", "GPU", Some("3D engine load, as in Task Manager."), true),
                 toggle("network", "Network", Some("Download and upload on your network adapters."), true),
                 toggle("graphs", "Graphs", None, true),
+                choice("click", "A click", "taskmgr", &[("taskmgr", "Opens Task Manager"), ("nothing", "Does nothing")]),
             ],
         ),
         widget(

@@ -22,6 +22,7 @@ mod services;
 mod settings;
 mod shell;
 mod theme;
+mod peek;
 mod toast;
 mod ui;
 mod widget_ui;

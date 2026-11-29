@@ -57,6 +57,7 @@ pub fn App() -> impl IntoElement {
         .child(crate::popup::popups())
         .child(crate::launcher::launcher_window())
         .child(crate::toast::toasts())
+        .child(crate::peek::peek_window())
         .child(crate::osd::osd_window())
         .child(crate::settings::settings_window())
 

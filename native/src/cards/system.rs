@@ -4,7 +4,7 @@
 //! choice; the service samples every `[widgets.system] interval` s). `gpu`, `network`
 //! and `graphs` in `[widgets.system]` choose the rows and the graphs; download and
 //! upload share one scale. Collapsed: short labels with the value and a small bar
-//! (upload left out).
+//! (upload left out). A click opens Task Manager unless `click = "nothing"`.
 
 use std::collections::VecDeque;
 
@@ -68,12 +68,16 @@ struct Opts {
     gpu: bool,
     network: bool,
     graphs: bool,
+    /// A click opens Task Manager (`click = "taskmgr"`, the default) or does nothing
+    /// (`"nothing"`).
+    task_manager: bool,
 }
 
 fn opts(config: Option<Config>) -> Opts {
     let table = config.and_then(|c| c.widgets.get("system").cloned()).unwrap_or_default();
     let flag = |key: &str| table.get(key).and_then(|v| v.as_bool()).unwrap_or(true);
-    Opts { gpu: flag("gpu"), network: flag("network"), graphs: flag("graphs") }
+    let task_manager = table.get("click").and_then(|v| v.as_str()).unwrap_or("taskmgr") == "taskmgr";
+    Opts { gpu: flag("gpu"), network: flag("network"), graphs: flag("graphs"), task_manager }
 }
 
 fn rows(m: &SysMon, h: &History, o: Opts) -> Vec<Row> {
@@ -258,6 +262,11 @@ pub fn system() -> impl IntoElement {
                 .text_color(tok(|t| fade(t.card_text, 0.5)))
                 .hide_if(move || state.get().is_some()),
         )
+        .on_press(move || {
+            if opts.get().task_manager {
+                open_task_manager();
+            }
+        })
         .child(view().absolute().inset_0().hide_if(collapsed).child(each(move || all.get(), |r: &Row| r.key, row)))
         .child(view().absolute().inset_0().hide_if(move || !collapsed()).child(each(move || compact_rows.get(), |r: &Row| r.key, compact)))
 }
@@ -274,20 +283,30 @@ mod tests {
     fn the_settings_choose_the_rows() {
         let h = History::default();
         let keys = |m: &SysMon, o: Opts| rows(m, &h, o).iter().map(|r| r.key).collect::<Vec<_>>();
-        let all = Opts { gpu: true, network: true, graphs: true };
+        let all = Opts { gpu: true, network: true, graphs: true, task_manager: true };
         assert_eq!(keys(&sample(Some(0.1)), all), ["cpu", "mem", "gpu", "net"]);
         // No GPU reading (no counters): no row, as in the Tauri card.
         assert_eq!(keys(&sample(None), all), ["cpu", "mem", "net"]);
-        assert_eq!(keys(&sample(Some(0.1)), Opts { gpu: false, network: false, graphs: true }), ["cpu", "mem"]);
+        assert_eq!(keys(&sample(Some(0.1)), Opts { gpu: false, network: false, graphs: true, task_manager: true }), ["cpu", "mem"]);
     }
 
     #[test]
     fn values_read_as_in_the_tauri_card() {
-        let r = rows(&sample(Some(0.1)), &History::default(), Opts { gpu: true, network: true, graphs: true });
+        let r = rows(&sample(Some(0.1)), &History::default(), Opts { gpu: true, network: true, graphs: true, task_manager: true });
         assert_eq!(r[0].value, "37%");
         assert_eq!(r[1].value, "30 / 56 GB");
         assert_eq!(r[3].value, "2.5 MB/s");
         // The network row is both directions; its hint splits them.
         assert_eq!(r[3].hint, "↓ Download  22 KB/s\n↑ Upload  2.5 MB/s");
     }
+}
+
+/// Task Manager, through the shell: it asks to run elevated, which a plain process start
+/// can't give it (Windows elevates it without asking for administrators).
+fn open_task_manager() {
+    std::thread::spawn(|| {
+        if let Err(e) = crate::services::open_uri("taskmgr.exe") {
+            log::warn!("system monitor: {e}");
+        }
+    });
 }

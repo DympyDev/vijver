@@ -2,7 +2,8 @@
 //! sidebar's screen, each with up to three window icons (the carousel keeps the
 //! last-focused window in view); collapsed, numbered rows. Clicks focus the
 //! workspace or the window. Past the windows each slot has a dot, and the first a "+"
-//! (on hover) that opens the launcher on that workspace.
+//! (on hover) that opens the launcher on that workspace. Resting on a row shows every
+//! window on that workspace beside the sidebar (peek.rs).
 //!
 //! Window icons drag to another slot or workspace (Pond's minimap/DragSession.qml, the
 //! Svelte port's MinimapCard): past 6 px the icon lifts and follows the pointer, the
@@ -81,6 +82,14 @@ fn window_start(carousel: &Carousel, ws: &WorkspaceView) -> usize {
     start = start.min(ids.len().saturating_sub(COLUMNS));
     memory.insert(ws.index, (start, ids.get(start).copied()));
     start
+}
+
+/// The pointer came onto workspace `index`'s row: peek at all its windows (peek.rs). The
+/// row's top in the sidebar window is where the pointer is there, less where it is in the
+/// row.
+fn peek(cx: SidebarCx, index: usize, e: &MouseEvent) {
+    let device = cx.monitor.get_untracked().unwrap_or_default();
+    crate::peek::row_enter(cx, device, index, e.page_position.y.0 - e.position.y.0);
 }
 
 fn focus_workspace(index: usize) {
@@ -289,6 +298,7 @@ fn expanded_row(
     hovered: Signal<Option<usize>>,
     card_hover: Signal<bool>,
     focused_window: impl Fn() -> Option<isize> + Copy + 'static,
+    cx: SidebarCx,
 ) -> View {
     let index = move || row.get().ws.index;
     let lit = move || row.get().active || drag.with(|d| d.as_ref().is_some_and(|d| d.dest.is_some_and(|(r, _)| r == row_pos.get())));
@@ -298,7 +308,13 @@ fn expanded_row(
         .right(px(0.0))
         .top(move || px(PAD + row_pos.get() as f32 * ROW_PITCH))
         .h(px(CONTROL))
-        .on_mouse_enter(move |_: &MouseEvent| hovered.set(Some(index())))
+        .on_mouse_enter(move |e: &MouseEvent| {
+            hovered.set(Some(index()));
+            if drag.with(|d| d.is_none()) && !row.get().creation {
+                peek(cx, index(), e);
+            }
+        })
+        .on_mouse_leave(|_: &MouseEvent| crate::peek::row_leave())
         // The active workspace (or where a drag would land): a soft band under the row.
         .child(
             view()
@@ -460,9 +476,15 @@ fn empty_slot(i: usize, row: Memo<Row>, list: Memo<Vec<Row>>, hovered: Signal<Op
 
 // ---------- collapsed ----------
 
-fn collapsed_row(row: ReadSignal<Row>) -> impl IntoElement {
+fn collapsed_row(row: ReadSignal<Row>, cx: SidebarCx) -> impl IntoElement {
     let index = move || row.get().ws.index;
     view()
+        .on_mouse_enter(move |e: &MouseEvent| {
+            if !row.get().creation {
+                peek(cx, index(), e);
+            }
+        })
+        .on_mouse_leave(|_: &MouseEvent| crate::peek::row_leave())
         .w(px(C_CONTROL))
         .h(px(C_CONTROL))
         .items_center()
@@ -470,7 +492,8 @@ fn collapsed_row(row: ReadSignal<Row>) -> impl IntoElement {
         .rounded(move || px(C_CONTROL / 2.0 * theme().control_roundness.max(0.2)))
         .bg(move || if row.get().active { theme().card_control_selected } else { theme().card_control })
         .on_press(move || focus_workspace(index()))
-        .child(label(move || SharedString::from(row.get().ws.index.to_string())).text_size(px(13.0)).tabular_nums())
+        // LeopardWM numbers workspaces from 1, as the expanded number pills do.
+        .child(label(move || SharedString::from((row.get().ws.index + 1).to_string())).text_size(px(13.0)).tabular_nums())
 }
 
 pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
@@ -496,6 +519,12 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
         lerp(expanded, folded, hp())
     };
     let drag = signal(None::<Drag>);
+    // A drag takes the pointer: no peek over it.
+    effect(move || {
+        if drag.with(|d| d.is_some()) {
+            crate::peek::close();
+        }
+    });
     // The workspace row under the pointer (its "+" shows).
     let hovered = signal(None::<usize>);
     // The pointer is on the minimap (the workspace numbers show).
@@ -538,7 +567,7 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
                     move |item, _| {
                         let row = computed(move || item.get().1);
                         let pos = computed(move || item.get().0);
-                        expanded_row(row, pos, list, drag, press, hovered, card_hover, focused_window)
+                        expanded_row(row, pos, list, drag, press, hovered, card_hover, focused_window, cx)
                     },
                 ))
                 // Filler rows up to `min_rows`: three quiet dots each, so the card keeps its size.
@@ -606,7 +635,7 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
                 .p(px(8.0))
                 .gap(px(C_PITCH - C_CONTROL))
                 .hide_if(move || !collapsed() || !available())
-                .child(each(move || list.get(), |r: &Row| r.ws.index, |r, _| collapsed_row(r))),
+                .child(each(move || list.get(), |r: &Row| r.ws.index, move |r, _| collapsed_row(r, cx))),
         )
         .child(
             label("LeopardWM isn't running")
