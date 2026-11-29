@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-29
+
 The first release.
 
 ### Shell
