@@ -1,3 +1,4 @@
 *.log
 native/target/
 native/.nsh/
+dist/

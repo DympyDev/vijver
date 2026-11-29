@@ -1,0 +1,89 @@
+# Builds Vijver on Windows and publishes it as a GitHub release when a version tag is
+# pushed (v0.2.0, or v0.2.0-beta.1 for a pre-release); the tag must match the version
+# in native/Cargo.toml. Run by hand (Actions > Release > Run workflow) it builds and
+# keeps the zip as a workflow artifact, without a release.
+#
+#   git tag v0.1.0
+#   git push origin v0.1.0
+#
+# Builds are unsigned for now (Windows SmartScreen warns on first launch); the release
+# notes say so.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # QuickJS's bindings need libclang; the Windows runners ship LLVM.
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      CARGO_TERM_COLOR: always
+    steps:
+      # LF as committed (Git on the runners converts to CRLF by default), so the NSH
+      # patches apply to the NSH checkout as they do locally.
+      - name: Line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: version
+        run: |
+          $version = (Select-String -Path native/Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME
+            if ($tag -ne "v$version") { throw "Tag $tag doesn't match native/Cargo.toml's version $version (expected v$version)." }
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$(if ($version -match '-') { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native -> target
+
+      - name: NSH (pinned rev with Vijver's patches)
+        run: pwsh native/scripts/nsh.ps1
+
+      - name: Test
+        working-directory: native
+        run: cargo test --release --locked
+
+      - name: Build
+        working-directory: native
+        run: cargo build --release --locked
+
+      - name: Package
+        run: pwsh native/scripts/package.ps1 -Version ${{ steps.version.outputs.version }}
+
+      - name: Keep the build
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vijver-${{ steps.version.outputs.version }}-windows-x64
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $flags = @()
+          if ('${{ steps.version.outputs.prerelease }}' -eq 'true') { $flags += '--prerelease' }
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist/*.zip, dist/*.zip.sha256).FullName `
+            --title "Vijver $version" --notes-file .github/release-notes.md --generate-notes @flags

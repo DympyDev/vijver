@@ -1,7 +1,8 @@
 [package]
 name = "vijver-native"
 version = "0.1.0"
-description = "Experiment: Vijver as a native Rust app on NSH (no WebView)"
+description = "Vijver: a Pond-inspired desktop shell for Windows"
+license = "MIT"
 edition = "2024"
 publish = false
 

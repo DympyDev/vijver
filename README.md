@@ -26,13 +26,25 @@ What's next is in [ROADMAP.md](ROADMAP.md).
 
 Needs Windows 11. A tiling window manager is optional: Vijver uses LeopardWM, GlazeWM or komorebi when one runs, and Windows' own virtual desktops otherwise (Settings → System → Window manager).
 
-There's no installer yet: build it (below) and start `native\target\release\vijver-rs.exe`, one self-contained exe that runs from any folder. To start it at sign-in, turn on **Settings → System → Start with Windows**.
+Download the zip from the latest GitHub release, unzip it anywhere and start `vijver-rs.exe`, one self-contained exe that runs from any folder (or build it, below). To start it at sign-in, turn on **Settings → System → Start with Windows**. Releases aren't signed yet, so on first launch Windows SmartScreen may say it protected your PC: *More info*, then *Run anyway*.
 
-Reading notifications needs package identity (Windows only lets packaged apps read the notification center). With Developer Mode on, register Vijver's sparse package once against the build you run, then restart it:
+Reading notifications needs package identity (Windows only lets packaged apps read the notification center). With Developer Mode on, register Vijver's sparse package once against the folder you run it from, then restart it:
 
 ```powershell
-pwsh native/scripts/identity.ps1 -Release   # against target\release (no flag: target\debug; -Remove undoes it)
+pwsh .\identity.ps1                         # in an unzipped release (-Remove undoes it)
+pwsh native/scripts/identity.ps1 -Release   # in the repo: against target\release (no flag: target\debug)
 ```
+
+## Releases
+
+`.github/workflows/release.yml` builds on GitHub's Windows runners and publishes a release when a version tag is pushed. The tag must match `version` in `native/Cargo.toml`, and a `-` in it (`v0.2.0-beta.1`) makes a pre-release:
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+It runs the tests, builds the release exe and packs it with `native/scripts/package.ps1` into `vijver-<version>-windows-x64.zip` (the exe, the sparse package and `identity.ps1`, a read-me and the licences) plus a `.sha256`. The release text starts from `.github/release-notes.md`, followed by GitHub's generated list of changes. Run by hand (Actions → Release → Run workflow), it builds without releasing and keeps the zip as a workflow artifact. `pwsh native/scripts/package.ps1` packs a local release build the same way, into `dist\`.
 
 ## Build
 
@@ -94,6 +106,10 @@ examples/widgets/  a third-party widget in TSX (Counter)
 docs/              themes, widgets, widget API, history, the native port log, LeopardWM requests
 ```
 
+## Licence
+
+Vijver's own code is MIT ([LICENSE](LICENSE)). The parts below keep their own licences.
+
 ## Credits
 
-Design, motion and colour schemes come from [pond-interface](https://github.com/bflycomputer/pond-interface) © Butterfly Interaction Inc., BSD-3-Clause ([third_party/pond-interface/LICENSE](third_party/pond-interface/LICENSE)). Vijver is not affiliated with or endorsed by Butterfly. Icons: [Phosphor](https://phosphoricons.com) (MIT, [native/assets/icons/LICENSE](native/assets/icons/LICENSE)). Fonts: Onest, Instrument Serif and Advent Pro (SIL OFL), via Fontsource. Built on [NSH](https://nsh.dev).
+Design, motion and colour schemes come from [pond-interface](https://github.com/bflycomputer/pond-interface) © Butterfly Interaction Inc., BSD-3-Clause ([third_party/pond-interface/LICENSE](third_party/pond-interface/LICENSE)). Vijver is not affiliated with or endorsed by Butterfly. Icons: [Phosphor](https://phosphoricons.com) (MIT, [native/assets/icons/LICENSE](native/assets/icons/LICENSE)). Fonts: Onest, Instrument Serif and Advent Pro (SIL OFL, [native/assets/fonts/OFL.txt](native/assets/fonts/OFL.txt)), via Fontsource. Built on [NSH](https://nsh.dev).
