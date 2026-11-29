@@ -219,89 +219,18 @@ pub fn card_unclipped() -> View {
         )
 }
 
-/// A Pond icon (white SVG) tinted with `color`.
-pub fn icon(name: &str, size: f32, color: impl IntoReactive<AdaptiveColor>) -> nsh_core::element::Image {
-    image(icon_path(name)).w(px(size)).h(px(size)).tint_color(color)
+/// An icon (white SVG) tinted with `color`, in the theme's icon weight.
+pub fn icon(name: &'static str, size: f32, color: impl IntoReactive<AdaptiveColor>) -> nsh_core::element::Image {
+    image(move || SharedString::from(icon_path(name))).w(px(size)).h(px(size)).tint_color(color)
 }
 
-/// A Pond icon as a `data:` URL: compiled in, so a release build needs no files
-/// next to it and no `fs` grant.
+/// An icon as a `data:` URL, in the theme's icon weight (Phosphor's thin to duotone):
+/// compiled in, so a release build needs no files next to it and no `fs` grant. Read
+/// in a reactive closure, it follows a theme change.
 pub fn icon_path(name: &str) -> String {
     use base64::Engine;
-    const ICONS: [(&str, &str); 71] = [
-        ("screenshot-close", include_str!("../assets/icons/screenshot-close.svg")),
-        ("screenshot-copy", include_str!("../assets/icons/screenshot-copy.svg")),
-        ("stopwatch-reset", include_str!("../assets/icons/stopwatch-reset.svg")),
-        ("stopwatch-start", include_str!("../assets/icons/stopwatch-start.svg")),
-        ("stopwatch-pause", include_str!("../assets/icons/stopwatch-pause.svg")),
-        ("stopwatch-cancel", include_str!("../assets/icons/stopwatch-cancel.svg")),
-        ("balanced", include_str!("../assets/icons/balanced.svg")),
-        ("balanced-active", include_str!("../assets/icons/balanced-active.svg")),
-        ("battery-plus", include_str!("../assets/icons/battery-plus.svg")),
-        ("eco", include_str!("../assets/icons/eco.svg")),
-        ("eco-active", include_str!("../assets/icons/eco-active.svg")),
-        ("performance", include_str!("../assets/icons/performance.svg")),
-        ("performance-active", include_str!("../assets/icons/performance-active.svg")),
-        ("add", include_str!("../assets/icons/add.svg")),
-        ("lock", include_str!("../assets/icons/lock.svg")),
-        ("signal-1", include_str!("../assets/icons/signal-1.svg")),
-        ("signal-2", include_str!("../assets/icons/signal-2.svg")),
-        ("ethernet-no-internet", include_str!("../assets/icons/ethernet-no-internet.svg")),
-        ("no-internet", include_str!("../assets/icons/no-internet.svg")),
-        ("wifi", include_str!("../assets/icons/wifi.svg")),
-        ("search", include_str!("../assets/icons/search.svg")),
-        ("session-appearance", include_str!("../assets/icons/session-appearance.svg")),
-        ("session-sidebar", include_str!("../assets/icons/session-sidebar.svg")),
-        ("session-lock", include_str!("../assets/icons/session-lock.svg")),
-        ("session-power", include_str!("../assets/icons/session-power.svg")),
-        ("session-restart", include_str!("../assets/icons/session-restart.svg")),
-        ("session-sleep", include_str!("../assets/icons/session-sleep.svg")),
-        ("session-system", include_str!("../assets/icons/session-system.svg")),
-        ("install-check", include_str!("../assets/icons/install-check.svg")),
-        ("install-cross", include_str!("../assets/icons/install-cross.svg")),
-        ("accordion-chevron", include_str!("../assets/icons/accordion-chevron.svg")),
-        ("settings-bluetooth", include_str!("../assets/icons/settings-bluetooth.svg")),
-        ("settings-information", include_str!("../assets/icons/settings-information.svg")),
-        ("updates-available", include_str!("../assets/icons/updates-available.svg")),
-        ("updates-complete", include_str!("../assets/icons/updates-complete.svg")),
-        ("updates-restart", include_str!("../assets/icons/updates-restart.svg")),
-        ("bell", include_str!("../assets/icons/bell.svg")),
-        ("brightness", include_str!("../assets/icons/brightness.svg")),
-        ("bt-bluetooth", include_str!("../assets/icons/bt-bluetooth.svg")),
-        ("bt-search", include_str!("../assets/icons/bt-search.svg")),
-        ("bt-info", include_str!("../assets/icons/bt-info.svg")),
-        ("bt-check", include_str!("../assets/icons/bt-check.svg")),
-        ("bt-failed", include_str!("../assets/icons/bt-failed.svg")),
-        ("bt-connecting-1", include_str!("../assets/icons/bt-connecting-1.svg")),
-        ("bt-connecting-2", include_str!("../assets/icons/bt-connecting-2.svg")),
-        ("bt-searching-1", include_str!("../assets/icons/bt-searching-1.svg")),
-        ("bt-searching-2", include_str!("../assets/icons/bt-searching-2.svg")),
-        ("bt-headphone", include_str!("../assets/icons/bt-headphone.svg")),
-        ("bt-speaker", include_str!("../assets/icons/bt-speaker.svg")),
-        ("bt-keyboard", include_str!("../assets/icons/bt-keyboard.svg")),
-        ("bt-mouse", include_str!("../assets/icons/bt-mouse.svg")),
-        ("bt-phone", include_str!("../assets/icons/bt-phone.svg")),
-        ("check", include_str!("../assets/icons/check.svg")),
-        ("close", include_str!("../assets/icons/close.svg")),
-        ("chevron-down", include_str!("../assets/icons/chevron-down.svg")),
-        ("chevron-up", include_str!("../assets/icons/chevron-up.svg")),
-        ("return", include_str!("../assets/icons/return.svg")),
-        ("bolt", include_str!("../assets/icons/bolt.svg")),
-        ("collapse", include_str!("../assets/icons/collapse.svg")),
-        ("disconnected", include_str!("../assets/icons/disconnected.svg")),
-        ("ethernet", include_str!("../assets/icons/ethernet.svg")),
-        ("next", include_str!("../assets/icons/next.svg")),
-        ("outline", include_str!("../assets/icons/outline.svg")),
-        ("pause", include_str!("../assets/icons/pause.svg")),
-        ("play", include_str!("../assets/icons/play.svg")),
-        ("plus", include_str!("../assets/icons/plus.svg")),
-        ("previous", include_str!("../assets/icons/previous.svg")),
-        ("settings", include_str!("../assets/icons/settings.svg")),
-        ("signal-3", include_str!("../assets/icons/signal-3.svg")),
-        ("sound", include_str!("../assets/icons/sound.svg")),
-        ("volume-mute", include_str!("../assets/icons/volume-mute.svg")),
-    ];
-    let svg = ICONS.iter().find(|(n, _)| *n == name).map(|(_, s)| *s).unwrap_or("");
+    let weight = theme().icon_weight.min(crate::icons::WEIGHTS.len() - 1);
+    let svg = crate::icons::ICONS.iter().find(|(n, _)| *n == name).map(|(_, s)| s[weight]).unwrap_or("");
     format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg))
 }
 

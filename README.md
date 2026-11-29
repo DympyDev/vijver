@@ -96,4 +96,4 @@ docs/              themes, widgets, widget API, history, the native port log, Le
 
 ## Credits
 
-Design, motion, icons and colour schemes come from [pond-interface](https://github.com/bflycomputer/pond-interface) © Butterfly Interaction Inc., BSD-3-Clause ([third_party/pond-interface/LICENSE](third_party/pond-interface/LICENSE)). Vijver is not affiliated with or endorsed by Butterfly. Fonts: Onest, Instrument Serif and Advent Pro (SIL OFL), via Fontsource. Built on [NSH](https://nsh.dev).
+Design, motion and colour schemes come from [pond-interface](https://github.com/bflycomputer/pond-interface) © Butterfly Interaction Inc., BSD-3-Clause ([third_party/pond-interface/LICENSE](third_party/pond-interface/LICENSE)). Vijver is not affiliated with or endorsed by Butterfly. Icons: [Phosphor](https://phosphoricons.com) (MIT, [native/assets/icons/LICENSE](native/assets/icons/LICENSE)). Fonts: Onest, Instrument Serif and Advent Pro (SIL OFL), via Fontsource. Built on [NSH](https://nsh.dev).

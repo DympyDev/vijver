@@ -10,6 +10,7 @@ mod appbar;
 mod cards;
 mod config;
 mod hub;
+mod icons;
 mod ipc;
 mod launcher;
 mod logging;

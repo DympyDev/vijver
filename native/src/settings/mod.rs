@@ -327,7 +327,7 @@ fn category(name: &'static str, glyph: &'static str, size: (f32, f32), half: boo
                     .items_center()
                     .justify_center()
                     // Pond's illustrations are white; on light themes they're dark.
-                    .child(image(icon_path(glyph)).w(px(size.0 * scale)).h(px(size.1 * scale)).tint_color(tok(|t| if t.light { Rgba { r: 0.1, g: 0.1, b: 0.1, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }))),
+                    .child(image(move || SharedString::from(icon_path(glyph))).w(px(size.0.max(size.1) * scale)).h(px(size.0.max(size.1) * scale)).tint_color(tok(|t| if t.light { Rgba { r: 0.1, g: 0.1, b: 0.1, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }))),
             )
             .child(
                 text(name)
@@ -381,7 +381,7 @@ fn session_button(name: &'static str, glyph: &'static str, color: fn(&crate::the
                                 let t = theme();
                                 if hovered.get() { deep(color(&t)) } else { fade(t.panel_text, if t.light { 0.07 } else { 0.15 }) }
                             })
-                            .child(image(icon_path(glyph)).w(px(32.0)).h(px(32.0)).tint_color(move || {
+                            .child(image(move || SharedString::from(icon_path(glyph))).w(px(32.0)).h(px(32.0)).tint_color(move || {
                                 let t = theme();
                                 if hovered.get() {
                                     if crate::theme::luminance(deep(t.status_good)) > 0.4 { Rgba { r: 0.11, g: 0.11, b: 0.1, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } }
@@ -594,7 +594,7 @@ fn updates_badge() -> View {
             _ => {}
         })
         .child(icon("updates-complete", 16.0, tok(|t| t.status_good)).hide_if(move || status() != "complete"))
-        .child(image(icon_path("updates-restart")).w(px(16.0)).h(px(16.0)).tint_color(move || if restart_hovered() { theme().on_accent } else { accent() }).hide_if(move || status() != "restart"))
+        .child(image(|| SharedString::from(icon_path("updates-restart"))).w(px(16.0)).h(px(16.0)).tint_color(move || if restart_hovered() { theme().on_accent } else { accent() }).hide_if(move || status() != "restart"))
         .child(dots)
         .child(ui(label, 14.0).font_weight(FontWeight::MEDIUM).text_color(move || if restart_hovered() { theme().on_accent } else { accent() }))
         .child(icon("updates-available", 16.0, tok(|t| t.el.update_available)).hide_if(move || status() != "available"))

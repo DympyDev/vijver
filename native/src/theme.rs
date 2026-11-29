@@ -65,6 +65,8 @@ pub struct Theme {
     pub control_fill: Rgba,
     pub control_track: Rgba,
     pub control_roundness: f32,
+    /// The icons' Phosphor weight, an index into `icons::WEIGHTS` (`icon-weight`, regular by default).
+    pub icon_weight: usize,
     pub status_good: Rgba,
     pub status_warning: Rgba,
     pub status_caution: Rgba,
@@ -217,6 +219,7 @@ fn from_tokens(id: &str, label: String, glass: bool, t: &Tokens) -> Theme {
         control_fill: c("control-fill"),
         control_track: c("control-track"),
         control_roundness: n("control-roundness", 1.0),
+        icon_weight: s("icon-weight").and_then(|w| crate::icons::WEIGHTS.iter().position(|k| *k == w)).unwrap_or(2),
         status_good: c("status-good"),
         status_warning: c("status-warning"),
         status_caution: c("status-caution"),

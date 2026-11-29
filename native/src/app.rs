@@ -233,12 +233,7 @@ fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
             // Pond: the glyph at 60 % on solid themes until hovered or selected.
             .child(glyph.opacity(move || if lit() || theme().glass { 1.0f32 } else { 0.6 }).group_hover(|s| s.opacity(1.0)))
     };
-    // Pond's glyph sizes (BottomControls.qml), not squares.
-    let glyph = |name: Box<dyn Fn() -> &'static str>, size: Box<dyn Fn() -> (f32, f32)>| {
-        let size = std::rc::Rc::new(size);
-        let h = size.clone();
-        image(move || SharedString::from(icon_path(name()))).w(move || px(size().0)).h(move || px(h().1)).tint_color(tok(|t| t.card_text))
-    };
+    let glyph = |name: Box<dyn Fn() -> &'static str>| image(move || SharedString::from(icon_path(name()))).w(px(16.0)).h(px(16.0)).tint_color(tok(|t| t.card_text));
     // Pond: a volume change reveals the slider above the buttons (expanded only).
     let volume_feedback = move || crate::osd::inline_on(cx.monitor.get().as_deref()) == Some("volume");
     // Pond: resting on the network button reveals the download and upload rates there
@@ -289,7 +284,7 @@ fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
                 0,
                 Box::new(move || open_here("wifi")),
                 Box::new(move || crate::popup::toggle("wifi", cx)),
-                view().child(glyph(Box::new(network_icon), Box::new(move || if network_icon() == "wifi" { (13.9972, 10.2141) } else { (14.0, 14.0) }))),
+                view().child(glyph(Box::new(network_icon))),
             )
             .on_mouse_enter(move |_: &MouseEvent| {
                 network_hovered.set(true);
@@ -310,19 +305,19 @@ fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
             1,
             Box::new(move || open_here("audio")),
             Box::new(move || crate::popup::toggle("audio", cx)),
-            view().child(glyph(Box::new(move || if muted() { "volume-mute" } else { "sound" }), Box::new(|| (14.0, 14.0)))),
+            view().child(glyph(Box::new(move || if muted() { "volume-mute" } else { "sound" }))),
         ))
         .child(segment(
             2,
             Box::new(move || crate::settings::is_open_on(cx.display)),
             Box::new(move || crate::settings::toggle(cx)),
-            view().child(glyph(Box::new(|| "settings"), Box::new(|| (13.6667, 11.9167)))),
+            view().child(glyph(Box::new(|| "settings"))),
         ))
         .child(segment(
             3,
             Box::new(|| false),
             Box::new(toggle_collapse),
-            view().child(glyph(Box::new(|| "collapse"), Box::new(|| (10.1572, 12.3327))).rotate(move || nsh_core::geometry::deg(if collapsed() { -90.0 } else { 90.0 }))),
+            view().child(glyph(Box::new(|| "collapse")).rotate(move || nsh_core::geometry::deg(if collapsed() { -90.0 } else { 90.0 }))),
         ))
 }
 

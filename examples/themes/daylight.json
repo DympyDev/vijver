@@ -12,6 +12,7 @@
     "font": "Onest",
     "font-display": "Instrument Serif",
     "font-clock": "Advent Pro",
+    "icon-weight": "fill",
     "card-fill": "rgba(24, 22, 28, 0.82)",
     "card-hover-fill": "rgba(34, 31, 40, 0.86)",
     "card-outline": "rgba(249, 239, 255, 0.1)",

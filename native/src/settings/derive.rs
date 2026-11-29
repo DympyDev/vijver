@@ -92,11 +92,12 @@ pub const SEMANTIC: &[Group] = &[
     },
     Group {
         name: "Type",
-        note: "Typefaces: any installed font or one Vijver bundles. A face that isn't installed falls back to Segoe UI.",
+        note: "Typefaces (any installed font or one Vijver bundles; a face that isn't installed falls back to Segoe UI) and the icons' weight.",
         tokens: &[
             Meta { token: "font", label: "Text", kind: Kind::Font },
             Meta { token: "font-display", label: "Headings", kind: Kind::Font },
             Meta { token: "font-clock", label: "Clock", kind: Kind::Font },
+            Meta { token: "icon-weight", label: "Icons", kind: Kind::Choice(&[("thin", "Thin"), ("light", "Light"), ("regular", "Regular"), ("bold", "Bold"), ("fill", "Fill"), ("duotone", "Duotone")]) },
         ],
     },
     Group {

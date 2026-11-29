@@ -76,7 +76,7 @@ pub fn battery() -> impl IntoElement {
                 .items_center()
                 .gap(px(7.0))
                 .hide_if(move || !plugged())
-                .child(icon("bolt", 6.0, tok(|t| t.el.battery_charging)).h(px(12.0)))
+                .child(icon("bolt", 12.0, tok(|t| t.el.battery_charging)))
                 .child(ui_text(move || SharedString::from(if charging() { "Charging" } else { "Charged" })).text_color(tok(|t| t.el.battery_charging))),
         )
         .child(
@@ -106,7 +106,7 @@ pub fn battery() -> impl IntoElement {
                         .gap(px(2.0))
                         .hide_if(move || rate().is_none())
                         .opacity(move || if charging() { 1.0f32 } else { 0.4 })
-                        .child(icon("battery-plus", 9.0, tok(|t| t.el.battery_charging)).hide_if(move || !charging()))
+                        .child(icon("battery-plus", 10.0, tok(|t| t.el.battery_charging)).hide_if(move || !charging()))
                         .child(
                             ui_text(move || SharedString::from(rate().unwrap_or_default()))
                                 .text_color(move || if charging() { theme().el.battery_charging } else { theme().card_text }),

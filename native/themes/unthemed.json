@@ -13,6 +13,7 @@
     "font": "Onest",
     "font-display": "Instrument Serif",
     "font-clock": "Advent Pro",
+    "icon-weight": "regular",
     "card-fill": "#1D1D1D",
     "card-hover-fill": "#242424",
     "card-outline": "rgba(255, 255, 255, 0.1)",

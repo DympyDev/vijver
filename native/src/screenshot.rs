@@ -37,7 +37,7 @@ fn action(glyph: &'static str, hovered: Signal<bool>, on_press: impl Fn() + 'sta
         .duration(120.0)
         .hover(|s| s.scale(1.133))
         .on_press(on_press)
-        .child(image(icon_path(glyph)).w(px(14.0)).h(px(14.0)))
+        .child(image(move || SharedString::from(icon_path(glyph))).w(px(14.0)).h(px(14.0)).tint_color(Rgba { r: 0.1, g: 0.1, b: 0.1, a: 1.0 }))
 }
 
 pub fn preview(cx: SidebarCx) -> impl IntoElement {

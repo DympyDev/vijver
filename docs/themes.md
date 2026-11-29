@@ -69,7 +69,7 @@ A theme sets a small set of semantic tokens; everything else follows from them. 
 | Section | Tokens | Used by |
 |---|---|---|
 | Base | `text`, `accent`, `on-accent` (text on the accent), `outline` | everywhere |
-| Type | `font` (text), `font-display` (headings and serif labels), `font-clock` (the sidebar clock) | every window |
+| Type | `font` (text), `font-display` (headings and serif labels), `font-clock` (the sidebar clock), `icon-weight` (`thin`, `light`, `regular`, `bold`, `fill` or `duotone`) | every window |
 | Cards | `card-fill`, `card-hover-fill`, `card-outline`, `card-text`, `card-control`, `card-control-hover`, `card-control-selected`, `card-radius`, `card-sheen`, `card-backdrop`, `card-blur`, `card-saturation` | everything in the sidebar: clock, minimap, media, notifications, bottom controls |
 | Panels | `panel-fill`, `panel-gradient` (replaces the fill when not `none`), `panel-outline`, `panel-text`, `panel-row`, `panel-row-hover`, `panel-control`, `panel-radius` | popups (calendar, battery, Wi-Fi, sound, Bluetooth, notification center), the launcher, toasts, feedback and the settings pages |
 | Overlay | `overlay-dim` (0–1) | the settings overlay's backdrop |
@@ -82,11 +82,13 @@ A theme sets a small set of semantic tokens; everything else follows from them. 
 
 **Type.** Font tokens are family names, e.g. `"font": "Bahnschrift"`, or a list with fallbacks (`"Bahnschrift, Segoe UI"`); Vijver quotes each name. Use any installed font (the editor suggests them) or one Vijver bundles: Onest, Instrument Serif, Advent Pro. A family that isn't installed falls back to Segoe UI, so a theme shared with someone who lacks the font still works. Unthemed, Sepia and Grayscale use Onest, Instrument Serif and Advent Pro; Light and Dark use Segoe UI Variable Text and Display, as Windows 11 does. Code-like values (the editor's fields) use Consolas.
 
+**Icons.** Vijver's icons are [Phosphor](https://phosphoricons.com) (MIT), in the weight `icon-weight` names: `"regular"` by default (Unthemed, Light, Dark, Sepia, Grayscale), `"fill"` in the Pond example themes (closest to Pond's solid glyphs). A few tiny glyphs keep one weight whatever the theme says (the battery's bolt and plus, the checkmarks), and the selected power mode is always filled.
+
 **Shape.** `card-radius` (0–28 px, Unthemed 16, Light and Dark 8) rounds the sidebar cards and the buttons on them in proportion. `panel-radius` (0–16 px, Unthemed 8) rounds rows, fields and cards inside panels and settings. `control-roundness` runs from `0` (square toggles, sliders and icons) to `1` (round, as in Pond).
 
 Popups draw their own rounded panel (and the blur under it on glass themes), so `panel-radius` rounds them exactly, at any value.
 
-**Light themes.** A theme is light when its `panel-fill` is (relative luminance above 0.4); nothing else needs setting. Shades derived from the text then mix towards white instead of black, the settings overlay dims to a pale tint, and Pond's white glyphs turn dark. Give a light theme deeper status colours than a dark one's (Light uses `#0F7B0F` for good, `#C42B1C` for danger) so they read on light cards; glyphs and text on them follow automatically. [`light.json`](../native/themes/light.json) is a complete example.
+**Light themes.** A theme is light when its `panel-fill` is (relative luminance above 0.4); nothing else needs setting. Shades derived from the text then mix towards white instead of black, the settings overlay dims to a pale tint, and the white icons turn dark. Give a light theme deeper status colours than a dark one's (Light uses `#0F7B0F` for good, `#C42B1C` for danger) so they read on light cards; glyphs and text on them follow automatically. [`light.json`](../native/themes/light.json) is a complete example.
 
 A new feature should draw from the semantic tokens (`card_fill`, `panel_row`, `card_radius`, … on `crate::theme::Theme`), so every theme covers it without new tokens. Give it a per-element token (a line in `elements!`, read as `theme().el.<field>`) only when it's a part themes will want to style on its own.
 
