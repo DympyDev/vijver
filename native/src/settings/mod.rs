@@ -824,7 +824,7 @@ fn pick_widget_zip() {
     // one of its own.
     Owner::detached().run(|| {
         spawn(async move {
-            let _ = background(async move { rx.recv() }).await;
+            let _ = crate::ui::off_thread(async move { rx.recv() }).await;
             SCROLL_END.with(|s| s.set(true));
             open(cx, "sidebar");
         })

@@ -87,7 +87,7 @@ pub fn claude_card() -> impl IntoElement {
 
     let open = move |id: String| {
         spawn(async move {
-            let result = background(async move { claude::claude_open(AppHandle, id) }).await.map_err(|e| e.to_string()).and_then(|r| r);
+            let result = crate::ui::off_thread(async move { claude::claude_open(AppHandle, id) }).await.map_err(|e| e.to_string()).and_then(|r| r);
             match result {
                 Ok(_) => error.set(String::new()),
                 Err(e) => {

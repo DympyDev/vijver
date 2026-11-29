@@ -19,7 +19,7 @@ pub fn height(state: Option<&AudioState>, input: bool) -> f32 {
 
 /// Run an audio command off the UI thread (they wait on the audio service's thread).
 fn act(f: impl FnOnce() -> Result<(), String> + Send + 'static) {
-    background(async move {
+    crate::ui::off_thread(async move {
         if let Err(e) = f() {
             log::warn!("audio: {e}");
         }

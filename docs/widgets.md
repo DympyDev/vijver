@@ -72,7 +72,16 @@ New widgets start hidden: add them in Settings → Sidebar (or add their names t
 - **Shortcuts** launches pinned apps the way the launcher does. Pin them in the widget's settings (search, then Enter or click); an app that's no longer installed shows faded.
 - **Stopwatch** keeps running across restarts (`stopwatch.json` in the config folder). Every stretch between start and pause (or reset, or a label change) is appended to `stopwatch-log.csv` there: start and end in UTC, hours, and the label you typed ("What are you working on?"). The card's "Today" total counts today's stretches. The timer beeps and flashes when it's done; click it to dismiss. Both can be driven from a hotkey: `vijver-rs.exe ipc stopwatch toggle|reset|label <text>` and `vijver-rs.exe ipc timer start [minutes]|cancel`.
 - **System monitor** samples CPU (system times), memory, the GPU's 3D engine (the performance counter Task Manager uses) and network throughput on physical adapters, only while the widget is in the sidebar. A click opens Task Manager (`click = "nothing"` turns that off).
-- **Workspaces** (the minimap) shows up to three windows per workspace; rest the pointer on a workspace (expanded or collapsed) to see every window on it beside the sidebar, with its title and app, and click one to focus it.
+- **Workspaces** (the minimap) shows up to three windows per workspace; rest the pointer on a workspace (expanded or collapsed) to see every window on it beside the sidebar, with its title and app, and click one to focus it. It works with the window manager in **Settings → System → Window manager** (`window_manager` in `config.toml`). *Auto* picks LeopardWM, GlazeWM or komorebi, whichever is running, and otherwise Windows' own virtual desktops:
+
+  | Window manager | Workspaces | Drag windows | How Vijver talks to it |
+  |---|---|---|---|
+  | LeopardWM | the nine workspaces, those in use | yes | `lwm query` / `lwm subscribe` |
+  | GlazeWM | its active workspaces, in its order; the spare row is the next free number | yes | the `glazewm` CLI (`query monitors`, `sub`, `command`) |
+  | komorebi | every workspace on each screen, empty ones too | yes | `komorebic state`, and a named pipe it writes changes to (`komorebic subscribe-pipe`) |
+  | Windows desktops | every desktop, on every screen with that screen's windows; the spare row starts a new desktop | no: Windows has no documented way to move another app's window to a desktop | the registry (desktops and names) and `IVirtualDesktopManager` |
+
+  The spare row (`spare_row`) is the empty workspace after the ones in use, to start a new one from.
 - **Docker** uses the `docker` CLI (on PATH, or Docker Desktop's own copy): `docker ps -a` while the widget is shown, and `docker start`/`stop` from the row's hover button. When the CLI can't reach an engine the card says Docker isn't running and offers to start Docker Desktop.
 - **Claude Code** reads Claude Code's own session files (`%USERPROFILE%\.claude\projects\*\*.jsonl`), only the last 256 KB of each recently changed one, every 3 seconds while shown. It shows the session's title (or last prompt), project and branch, and its state from the newest message: *Working* (Claude is replying or a tool is running), *Tool or approval* (a tool call has been quiet for 25 seconds: a long-running tool, or Claude Code waiting for you to allow it), *Your turn* (Claude finished) or *Idle* (quiet for 15 minutes without finishing). Nothing is sent anywhere. The state is inferred, so a slow tool can read as *Tool or approval*.
 

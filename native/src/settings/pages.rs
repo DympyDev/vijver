@@ -286,7 +286,7 @@ fn suggested_wallpaper() -> View {
                 }
                 busy.set(true);
                 spawn(async move {
-                    match background(async move { wallpaper::apply(&AppHandle, &s) }).await {
+                    match crate::ui::off_thread(async move { wallpaper::apply(&AppHandle, &s) }).await {
                         Ok(Err(e)) => log::warn!("wallpaper: {e}"),
                         Err(e) => log::warn!("wallpaper: {e:?}"),
                         _ => {}
@@ -449,10 +449,44 @@ pub fn system(navigate: impl Fn(&'static str) + Copy + 'static) -> View {
             ),
         )
     };
+    // The window manager the minimap works with; the summary names the one in use.
+    let workspaces = hub::subscribe::<crate::services::wm::WorkspacesState>("workspaces");
+    let manager_summary = move || {
+        let s = workspaces.get().unwrap_or_default();
+        let name = if s.manager_name.is_empty() { "…".to_string() } else { s.manager_name.clone() };
+        let state = if s.available { name } else { format!("{name}, not running") };
+        if c().window_manager == "auto" { format!("Auto: {state}") } else { state }
+    };
+    let window_manager = accordion(
+        nav_row("Window manager", move || SharedString::from(manager_summary()), false, move || open.get() == Some("wm"), move || {
+            open.update(|o| *o = if *o == Some("wm") { None } else { Some("wm") })
+        }),
+        move || open.get() == Some("wm"),
+        Some(
+            view()
+                .gap(px(8.0))
+                .child(choice(
+                    [("auto", "Auto"), ("leopardwm", "LeopardWM"), ("glazewm", "GlazeWM"), ("komorebi", "komorebi"), ("windows", "Windows")]
+                        .map(|(v, l)| (v.to_string(), l.to_string()))
+                        .to_vec(),
+                    move || c().window_manager,
+                    |v| set_config("window_manager", toml_edit::value(v)),
+                ))
+                .child(
+                    ui(
+                        "What the minimap and its peek work with. Auto uses LeopardWM, GlazeWM or komorebi, whichever runs, and otherwise Windows' own desktops (where windows can't be dragged between desktops).",
+                        12.0,
+                    )
+                    .opacity(0.6),
+                )
+                .into_element(),
+        ),
+    );
     view()
         .px(px(30.0))
         .gap(px(6.0))
         .child(toggle_row("Start with Windows", |c| c.startup.autostart, "startup.autostart"))
+        .child(window_manager)
         .child(edit_row(
             "Launcher shortcut",
             Box::new(move || c().launcher.hotkey),
@@ -493,7 +527,7 @@ pub fn system(navigate: impl Fn(&'static str) + Copy + 'static) -> View {
 pub fn information() -> View {
     let info = signal(None::<SystemInfo>);
     spawn(async move {
-        if let Ok(i) = background(async { crate::services::sysinfo::system_info() }).await {
+        if let Ok(i) = crate::ui::off_thread(async { crate::services::sysinfo::system_info() }).await {
             info.set(i);
         }
     });

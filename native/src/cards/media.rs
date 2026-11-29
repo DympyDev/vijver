@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 
 fn act(f: fn() -> Result<(), String>) {
     // Media session calls are WinRT requests: off the engine thread.
-    background(async move {
+    crate::ui::off_thread(async move {
         if let Err(e) = f() {
             log::warn!("media: {e}");
         }

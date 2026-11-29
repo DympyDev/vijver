@@ -92,7 +92,7 @@ fn main() -> impl std::process::Termination {
         let app = hub::AppHandle;
         config::init(&app);
         services::appmode::init(&app);
-        services::leopard::init(&app);
+        services::wm::init(&app);
         services::media::init(&app);
         services::power::init(&app);
         services::audio::init(&app);

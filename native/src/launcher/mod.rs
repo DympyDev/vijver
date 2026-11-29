@@ -584,7 +584,7 @@ fn launcher() -> impl IntoElement {
     let history = signal(apps::launcher_history());
     // The app index waits for its first scan: off the UI thread.
     spawn(async move {
-        if let Ok(list) = background(async { apps::launcher_apps() }).await {
+        if let Ok(list) = crate::ui::off_thread(async { apps::launcher_apps() }).await {
             apps_list.set(list);
         }
     });
@@ -661,7 +661,7 @@ fn launcher() -> impl IntoElement {
         }
         spawn(async move {
             let key = id.clone();
-            let exe = background(async move { apps::launcher_target(&key) }).await.ok().flatten();
+            let exe = crate::ui::off_thread(async move { apps::launcher_target(&key) }).await.ok().flatten();
             targets.update(|t| {
                 t.insert(id, exe.clone());
             });

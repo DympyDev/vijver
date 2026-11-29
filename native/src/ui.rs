@@ -506,7 +506,7 @@ pub fn app_icon(key: &str) -> Option<String> {
         let key = key.to_string();
         Owner::detached().run(|| spawn(async move {
             let k = key.clone();
-            if let Ok(Some(url)) = background(async move { crate::services::icons::app_icon(k) }).await {
+            if let Ok(Some(url)) = off_thread(async move { crate::services::icons::app_icon(k) }).await {
                 map.update(|m| {
                     m.insert(key, url);
                 });
@@ -514,4 +514,30 @@ pub fn app_icon(key: &str) -> Option<String> {
         }));
     }
     None
+}
+
+/// Runs `future` on a Tokio runtime's threads, as NSH's `background` does, but from
+/// anywhere: on NSH's runtime when this thread is in its context (inside a task), else on
+/// a small one of Vijver's own. NSH enters its runtime only while it polls tasks, so
+/// `background` called straight from a handler panicked ("no reactor running") whenever
+/// the event came outside that, as a click on the minimap with the peek open did.
+pub fn off_thread<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => handle.spawn(future),
+        Err(_) => RUNTIME
+            .get_or_init(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .thread_name("vijver-tasks")
+                    .enable_time()
+                    .build()
+                    .expect("tokio runtime")
+            })
+            .spawn(future),
+    }
 }

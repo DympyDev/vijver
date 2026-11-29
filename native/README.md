@@ -56,9 +56,9 @@ src/screenshot.rs  the newest screenshot above the bottom controls (Pond's previ
 src/backdrop.rs    glass cards over the blurred wallpaper (`card-backdrop: "wallpaper"`)
 src/ipc.rs         `vijver-rs ipc …` from a second launch (NSH single instance)
 src/shell.rs       shell state the services need from any thread (open popup, focused sidebar, keyboard)
-src/cards/         clock, workspaces (LeopardWM), media, system monitor, notifications, shortcuts, installs, claude,
+src/cards/         clock, workspaces (the minimap, any window manager), media, system monitor, notifications, shortcuts, installs, claude,
                    docker, stopwatch, weather, placeholder
-src/services/      one file per integration (LeopardWM, audio, Wi-Fi, notifications, winget, …); widget_backend.rs
+src/services/      one file per integration (wm/: an adapter per window manager; audio, Wi-Fi, notifications, winget, …); widget_backend.rs
                    (widget programs and backends), widget_install.rs (installs from a .zip via
                    %LOCALAPPDATA%\vijver\widget-staging-native, removal, update checks)
 src/widgets.rs     third-party widgets: compile TSX in-process, run each in a sandboxed AppView (from

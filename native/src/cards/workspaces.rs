@@ -1,6 +1,6 @@
-//! Pond's minimap/Map.qml for LeopardWM: one row per workspace in use on this
-//! sidebar's screen, each with up to three window icons (the carousel keeps the
-//! last-focused window in view); collapsed, numbered rows. Clicks focus the
+//! Pond's minimap/Map.qml, for whichever window manager runs (services/wm): one row per
+//! workspace in use on this sidebar's screen, each with up to three window icons (the
+//! carousel keeps the last-focused window in view); collapsed, numbered rows. Clicks focus the
 //! workspace or the window. Past the windows each slot has a dot, and the first a "+"
 //! (on hover) that opens the launcher on that workspace. Resting on a row shows every
 //! window on that workspace beside the sidebar (peek.rs).
@@ -8,13 +8,14 @@
 //! Window icons drag to another slot or workspace (Pond's minimap/DragSession.qml, the
 //! Svelte port's MinimapCard): past 6 px the icon lifts and follows the pointer, the
 //! rows make room where it would land and a circle marks the spot; on release Vijver
-//! asks LeopardWM to move it there (`leopard::wm_move_window`), as LeopardWM can't move
-//! windows live while dragging. `VIJVER_DRY_MOVES=1` logs moves instead (testing).
+//! asks the window manager to move it there (`wm::move_window`), as none can move
+//! windows live while dragging. Windows desktops can't move another app's window, so there
+//! the icons don't drag. `VIJVER_DRY_MOVES=1` logs moves instead (testing).
 
 use super::SidebarCx;
 use crate::hub;
-use crate::services::leopard;
-use crate::services::leopard::{WindowView, WorkspaceView, WorkspacesState};
+use crate::services::wm;
+use crate::services::wm::{WindowView, WorkspaceView, WorkspacesState};
 use crate::ui::*;
 use nsh_core::prelude::*;
 use nsh_core::{TouchEvent, TouchPhase};
@@ -34,6 +35,8 @@ const DRAG_START: f32 = 6.0;
 #[derive(Clone, PartialEq)]
 struct Row {
     ws: WorkspaceView,
+    /// Its screen (the window manager's device name).
+    device: String,
     active: bool,
     /// The carousel's first visible slot.
     start: usize,
@@ -45,20 +48,20 @@ struct Row {
 /// row keeps showing the same windows as others come and go.
 type Carousel = std::rc::Rc<std::cell::RefCell<std::collections::HashMap<usize, (usize, Option<isize>)>>>;
 
-/// LeopardWM has nine fixed workspaces: the rows are the ones in use (windows, a name, or
-/// active), plus with `spare` the first unused one, like niri's trailing empty workspace
-/// in Pond.
+/// The rows are the workspaces in use (windows, a name, active, or one the window manager
+/// keeps while empty, as Windows desktops), plus with `spare` the first unused one (a new
+/// workspace there), like niri's trailing empty workspace in Pond.
 fn rows(state: &WorkspacesState, monitor: Option<&str>, carousel: &Carousel, spare: bool) -> Vec<Row> {
     let Some(m) = state.monitors.iter().find(|m| Some(m.device.as_str()) == monitor).or(state.monitors.first()) else {
         return Vec::new();
     };
-    let used = |w: &WorkspaceView| !w.windows.is_empty() || w.name.is_some() || w.index == m.active;
+    let used = |w: &WorkspaceView| !w.windows.is_empty() || w.name.is_some() || w.kept || w.index == m.active;
     let spare_index = if spare { m.workspaces.iter().find(|w| !used(w)).map(|w| w.index) } else { None };
     let mut rows: Vec<Row> = m
         .workspaces
         .iter()
         .filter(|w| used(w) || Some(w.index) == spare_index)
-        .map(|w| Row { ws: w.clone(), active: w.index == m.active, start: window_start(carousel, w), creation: Some(w.index) == spare_index })
+        .map(|w| Row { ws: w.clone(), device: m.device.clone(), active: w.index == m.active, start: window_start(carousel, w), creation: Some(w.index) == spare_index })
         .collect();
     rows.sort_by_key(|r| r.ws.index);
     rows
@@ -92,17 +95,17 @@ fn peek(cx: SidebarCx, index: usize, e: &MouseEvent) {
     crate::peek::row_enter(cx, device, index, e.page_position.y.0 - e.position.y.0);
 }
 
-fn focus_workspace(index: usize) {
-    background(async move {
-        if let Err(e) = leopard::wm_focus_workspace(index) {
+fn focus_workspace(device: String, index: usize) {
+    crate::ui::off_thread(async move {
+        if let Err(e) = wm::focus_workspace(&device, index) {
             log::warn!("workspace {index}: {e}");
         }
     });
 }
 
 fn focus_window(hwnd: isize) {
-    background(async move {
-        if let Err(e) = leopard::wm_focus_window(hwnd).await {
+    crate::ui::off_thread(async move {
+        if let Err(e) = wm::focus_window(hwnd).await {
             log::warn!("window {hwnd}: {e}");
         }
     });
@@ -187,7 +190,7 @@ fn move_window(hwnd: isize, workspace: usize, slot: usize, drag: Signal<Option<D
         return;
     }
     spawn(async move {
-        let result = background(async move { leopard::wm_move_window(hwnd, workspace, slot).await }).await;
+        let result = crate::ui::off_thread(async move { wm::move_window(hwnd, workspace, slot).await }).await;
         match result {
             Ok(Err(e)) => log::warn!("minimap: {e}"),
             Err(e) => log::warn!("minimap: {e}"),
@@ -244,7 +247,8 @@ fn slot_view(
                     if current.as_ref().is_some_and(|d| d.settling) {
                         return;
                     }
-                    if current.is_none() && (x - pr.at.0).hypot(y - pr.at.1) < DRAG_START {
+                    // Only where the window manager can move windows (not Windows desktops).
+                    if current.is_none() && ((x - pr.at.0).hypot(y - pr.at.1) < DRAG_START || !wm::caps().moves) {
                         return;
                     }
                     let rows = list.get_untracked();
@@ -326,7 +330,7 @@ fn expanded_row(
                 .rounded(px(10.0))
                 .bg(move || fade(theme().card_text, if lit() { 0.05 } else { 0.0 }))
                 .transition_colors()
-                .on_press(move || focus_workspace(index())),
+                .on_press(move || focus_workspace(row.get().device, index())),
         )
         .child(
             view()
@@ -363,12 +367,13 @@ fn expanded_row(
                         )),
                 ),
         )
-        .child(number(index, card_hover))
+        .child(number(row, card_hover))
 }
 
 /// Pond's workspace number: a small pill in the gutter left of the card, shown while
 /// the pointer is on the minimap; it switches to that workspace.
-fn number(index: impl Fn() -> usize + Copy + 'static, card_hover: Signal<bool>) -> View {
+fn number(row: Memo<Row>, card_hover: Signal<bool>) -> View {
+    let index = move || row.get().ws.index;
     view()
         .absolute()
         .left(px(-7.0))
@@ -384,7 +389,7 @@ fn number(index: impl Fn() -> usize + Copy + 'static, card_hover: Signal<bool>) 
         // 0.47 of the way from the ground to the text, by default (0.36 at rest).
         .hover(move |s| s.bg(move || mix(theme().el.number_fill, theme().card_text, 0.172)))
         .hide_if(move || !card_hover.get() || progress() > 0.0)
-        .on_press(move || focus_workspace(index()))
+        .on_press(move || focus_workspace(row.get().device, index()))
         .child(
             label(move || SharedString::from((index() + 1).to_string()))
                 .font_family("Cascadia Mono")
@@ -398,9 +403,9 @@ fn number(index: impl Fn() -> usize + Copy + 'static, card_hover: Signal<bool>) 
 
 /// Pond's PlusButton: go to that workspace and open the launcher there, so what gets
 /// launched opens on it (LeopardWM places new windows on the active workspace).
-fn add_on(index: usize) {
+fn add_on(device: String, index: usize) {
     spawn(async move {
-        let switched = background(async move { leopard::wm_focus_workspace(index) }).await;
+        let switched = crate::ui::off_thread(async move { wm::focus_workspace(&device, index) }).await;
         match switched {
             Ok(Ok(())) => crate::launcher::show(),
             Ok(Err(e)) => log::warn!("workspace {index}: {e}"),
@@ -468,7 +473,7 @@ fn empty_slot(i: usize, row: Memo<Row>, list: Memo<Vec<Row>>, hovered: Signal<Op
                 .transition()
                 .pointer_events(move || if plus() { PointerEvents::Auto } else { PointerEvents::None })
                 .hover(|s| s.bg(tok(|t| t.card_control_hover)).border_color(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }))
-                .on_press(move || add_on(index()))
+                .on_press(move || add_on(row.get().device, index()))
                 .hide_if(move || !is_add())
                 .child(icon("plus", 16.0, tok(|t| t.card_text))),
         )
@@ -491,7 +496,7 @@ fn collapsed_row(row: ReadSignal<Row>, cx: SidebarCx) -> impl IntoElement {
         .justify_center()
         .rounded(move || px(C_CONTROL / 2.0 * theme().control_roundness.max(0.2)))
         .bg(move || if row.get().active { theme().card_control_selected } else { theme().card_control })
-        .on_press(move || focus_workspace(index()))
+        .on_press(move || focus_workspace(row.get().device, index()))
         // LeopardWM numbers workspaces from 1, as the expanded number pills do.
         .child(label(move || SharedString::from((row.get().ws.index + 1).to_string())).text_size(px(13.0)).tabular_nums())
 }
@@ -638,7 +643,7 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
                 .child(each(move || list.get(), |r: &Row| r.ws.index, move |r, _| collapsed_row(r, cx))),
         )
         .child(
-            label("LeopardWM isn't running")
+            label(move || SharedString::from(format!("{} isn't running", state.get().map(|s| s.manager_name).filter(|n| !n.is_empty()).unwrap_or_else(|| "The window manager".into()))))
                 .p(px(PAD))
                 .text_size(px(12.0))
                 .text_color(tok(|t| fade(t.card_text, 0.55)))
@@ -666,7 +671,7 @@ mod tests {
     #[test]
     fn carousel_keeps_its_place_and_follows_focus() {
         let carousel = Carousel::default();
-        let mut ws = WorkspaceView { index: 0, name: None, windows: (1..=5).map(win).collect(), active_window: Some(1) };
+        let mut ws = WorkspaceView { index: 0, name: None, windows: (1..=5).map(win).collect(), active_window: Some(1), kept: false };
         assert_eq!(window_start(&carousel, &ws), 0);
         // Focus past the third: it scrolls just far enough.
         ws.active_window = Some(4);
@@ -684,8 +689,8 @@ mod tests {
 
     #[test]
     fn adds_the_first_unused_workspace_as_the_spare_row() {
-        let ws = |index, n: isize| WorkspaceView { index, name: None, windows: (0..n).map(|h| win(index as isize * 10 + h)).collect(), active_window: None };
-        let monitor = crate::services::leopard::MonitorView { device: "D".into(), active: 0, workspaces: vec![ws(0, 1), ws(1, 0), ws(2, 2), ws(3, 0)] };
+        let ws = |index, n: isize| WorkspaceView { index, name: None, windows: (0..n).map(|h| win(index as isize * 10 + h)).collect(), active_window: None, kept: false };
+        let monitor = crate::services::wm::MonitorView { device: "D".into(), active: 0, workspaces: vec![ws(0, 1), ws(1, 0), ws(2, 2), ws(3, 0)] };
         let state = WorkspacesState { available: true, monitors: vec![monitor], ..Default::default() };
         let carousel = Carousel::default();
         let indexes = |spare| rows(&state, Some("D"), &carousel, spare).iter().map(|r| (r.ws.index, r.creation)).collect::<Vec<_>>();
@@ -696,8 +701,8 @@ mod tests {
 
     #[test]
     fn finds_the_slot_under_the_pointer() {
-        let ws = |index, n: isize| WorkspaceView { index, name: None, windows: (0..n).map(|h| win(index as isize * 10 + h)).collect(), active_window: None };
-        let rows = vec![Row { ws: ws(0, 2), active: true, start: 0, creation: false }, Row { ws: ws(1, 1), active: false, start: 0, creation: false }];
+        let ws = |index, n: isize| WorkspaceView { index, name: None, windows: (0..n).map(|h| win(index as isize * 10 + h)).collect(), active_window: None, kept: false };
+        let rows = vec![Row { ws: ws(0, 2), device: "D".into(), active: true, start: 0, creation: false }, Row { ws: ws(1, 1), device: "D".into(), active: false, start: 0, creation: false }];
         // Over row 2's second slot (past its one window: clamped to the end).
         assert_eq!(destination(&rows, 0, PAD + PITCH * 2.0, PAD + ROW_PITCH + 20.0), Some((1, 1)));
         assert_eq!(destination(&rows, 0, PAD + 5.0, PAD + 5.0), Some((0, 0)));

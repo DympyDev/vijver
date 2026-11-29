@@ -85,7 +85,7 @@ fn row(c: ReadSignal<Container>, index: ReadSignal<usize>, busy: Signal<Vec<Stri
         let id = c.id.clone();
         spawn(async move {
             let id2 = id.clone();
-            let result = background(async move { docker::docker_action(id2, action.to_string()) }).await.map_err(|e| e.to_string()).and_then(|r| r);
+            let result = crate::ui::off_thread(async move { docker::docker_action(id2, action.to_string()) }).await.map_err(|e| e.to_string()).and_then(|r| r);
             busy.update(|b| b.retain(|x| *x != id));
             if let Err(e) = result {
                 error.set(e.clone());

@@ -15,7 +15,7 @@ pub mod fonts;
 pub mod icons;
 pub mod installs;
 pub mod keyboard;
-pub mod leopard;
+pub mod wm;
 pub mod media;
 pub mod notifications;
 pub mod power;

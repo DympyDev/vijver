@@ -84,7 +84,7 @@ fn apps_field(widget: String, max: usize, current: impl Fn() -> Vec<String> + 's
     };
     let index = signal(Vec::<App>::new());
     spawn(async move {
-        if let Ok(list) = background(async { apps::launcher_apps() }).await {
+        if let Ok(list) = crate::ui::off_thread(async { apps::launcher_apps() }).await {
             index.set(list);
         }
     });
@@ -180,14 +180,14 @@ fn claude_hooks_field() -> View {
     let status = signal(None::<Result<(bool, bool), String>>);
     let refresh = move || {
         spawn(async move {
-            let r = background(async { crate::services::claude_hooks::claude_hooks_status().map(|s| (s.installed, s.current)) }).await;
+            let r = crate::ui::off_thread(async { crate::services::claude_hooks::claude_hooks_status().map(|s| (s.installed, s.current)) }).await;
             status.set(Some(r.unwrap_or_else(|e| Err(e.to_string()))));
         });
     };
     refresh();
     let act = move |install: bool| {
         spawn(async move {
-            let r = background(async move {
+            let r = crate::ui::off_thread(async move {
                 if install { crate::services::claude_hooks::claude_hooks_install() } else { crate::services::claude_hooks::claude_hooks_uninstall() }
             })
             .await;
@@ -400,7 +400,7 @@ fn update_block(id: String, version: String) -> View {
                     downloading.set(true);
                     let id = id3.clone();
                     spawn(async move {
-                        let _ = background(async move { crate::services::widget_install::download_update(&id) }).await;
+                        let _ = crate::ui::off_thread(async move { crate::services::widget_install::download_update(&id) }).await;
                         downloading.set(false);
                     });
                 })),
@@ -529,7 +529,7 @@ fn install_section() -> View {
                             }
                             installing.set(true);
                             spawn(async move {
-                                let _ = background(async { install::install_offer() }).await;
+                                let _ = crate::ui::off_thread(async { install::install_offer() }).await;
                                 installing.set(false);
                             });
                         }))

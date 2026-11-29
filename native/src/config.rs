@@ -13,6 +13,10 @@ pub struct Config {
     /// Theme id: a bundled one (unthemed, light, dark, sepia, grayscale) or a
     /// file in themes\. Used unless `[appearance] follow_windows` is on.
     pub theme: String,
+    /// The window manager the minimap works with: "auto" (LeopardWM, GlazeWM or komorebi,
+    /// whichever runs, else Windows desktops), or one of "leopardwm", "glazewm", "komorebi",
+    /// "windows".
+    pub window_manager: String,
     pub appearance: AppearanceConfig,
     pub sidebar: SidebarConfig,
     pub launcher: LauncherConfig,
@@ -278,6 +282,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme: "unthemed".into(),
+            window_manager: "auto".into(),
             appearance: AppearanceConfig::default(),
             sidebar: SidebarConfig::default(),
             launcher: LauncherConfig::default(),

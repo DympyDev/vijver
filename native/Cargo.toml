@@ -28,7 +28,7 @@ notify = "8"
 base64 = "0.22"
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 png = "0.18"
-tokio = { version = "1", features = ["sync", "time", "rt"] }
+tokio = { version = "1", features = ["sync", "time", "rt", "rt-multi-thread"] }
 windows-core = "0.62"
 windows-collections = "0.3"
 
@@ -77,6 +77,8 @@ features = [
   "Win32_System_Rpc",
   "Win32_System_Shutdown",
   "Win32_System_Performance",
+  "Win32_System_Pipes",
+  "Win32_System_IO",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
   "Win32_System_Time",

@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 
 use crate::cards::SidebarCx;
 use crate::hub;
-use crate::services::leopard::{self, WindowView, WorkspacesState};
+use crate::services::wm::{self, WindowView, WorkspacesState};
 use crate::ui::*;
 
 const WIDTH: f32 = 300.0;
@@ -126,17 +126,11 @@ fn text_in(size: f32, weight: FontWeight) -> impl Fn(Text) -> Text {
     move |t: Text| t.font_family(move || SharedString::from(theme().font)).text_size(px(size)).font_weight(weight).text_color(tok(|t| t.panel_text))
 }
 
-/// Focus a window through LeopardWM, on a thread of its own with a small Tokio runtime
-/// for the focus's timers (as the notification center does): this window's handlers
-/// don't run inside the engine's runtime, where `background` would panic.
+/// Focus a window through the window manager (`off_thread`: this window's handlers don't
+/// run inside the engine's runtime).
 fn focus(hwnd: isize) {
-    std::thread::spawn(move || {
-        let result = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .map_err(|e| e.to_string())
-            .and_then(|rt| rt.block_on(leopard::wm_focus_window(hwnd)));
-        if let Err(e) = result {
+    off_thread(async move {
+        if let Err(e) = wm::focus_window(hwnd).await {
             log::warn!("window {hwnd}: {e}");
         }
     });
@@ -199,7 +193,8 @@ pub fn peek_window() -> impl IntoElement {
             let title = move || {
                 let w = ws();
                 let n = windows().len();
-                let name = w.as_ref().and_then(|w| w.name.clone()).unwrap_or_else(|| format!("Workspace {}", p.get().index + 1));
+                let noun = if workspaces.get().is_some_and(|s| s.manager == "windows") { "Desktop" } else { "Workspace" };
+                let name = w.as_ref().and_then(|w| w.name.clone()).unwrap_or_else(|| format!("{noun} {}", p.get().index + 1));
                 SharedString::from(if n == 1 { format!("{name} · 1 window") } else { format!("{name} · {n} windows") })
             };
             window()
