@@ -15,6 +15,7 @@ pub mod fonts;
 pub mod icons;
 pub mod installs;
 pub mod keyboard;
+pub mod self_update;
 pub mod wm;
 pub mod media;
 pub mod notifications;

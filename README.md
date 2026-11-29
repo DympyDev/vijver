@@ -37,14 +37,17 @@ pwsh native/scripts/identity.ps1 -Release   # in the repo: against target\releas
 
 ## Releases
 
-`.github/workflows/release.yml` builds on GitHub's Windows runners and publishes a release when a version tag is pushed. The tag must match `version` in `native/Cargo.toml`, and a `-` in it (`v0.2.0-beta.1`) makes a pre-release:
+Versions follow [semantic versioning](https://semver.org), below 1.0 for now: a minor version (0.2.0) brings features and may change config or behaviour, a patch version (0.2.1) only fixes, and a `-` makes a pre-release (`0.3.0-beta.1`). What changed goes under *Unreleased* in [CHANGELOG.md](CHANGELOG.md) as it's made. To cut a release:
 
 ```powershell
-git tag v0.1.0
-git push origin v0.1.0
+pwsh native/scripts/release.ps1 0.2.0   # version in Cargo.toml, Cargo.lock and the package manifest, CHANGELOG, commit, tag v0.2.0
+git push
+git push origin v0.2.0
 ```
 
-It runs the tests, builds the release exe and packs it with `native/scripts/package.ps1` into `vijver-<version>-windows-x64.zip` (the exe, the sparse package and `identity.ps1`, a read-me and the licences) plus a `.sha256`. The release text starts from `.github/release-notes.md`, followed by GitHub's generated list of changes. Run by hand (Actions → Release → Run workflow), it builds without releasing and keeps the zip as a workflow artifact. `pwsh native/scripts/package.ps1` packs a local release build the same way, into `dist\`.
+The script pushes nothing. The pushed tag starts `.github/workflows/release.yml` on GitHub's Windows runners: it checks the tag against `native/Cargo.toml`, runs the tests, builds the release exe and packs it with `native/scripts/package.ps1` into `vijver-<version>-windows-x64.zip` (the exe, the sparse package and `identity.ps1`, a read-me and the licences) plus a `.sha256`. The release's notes are the version's CHANGELOG section followed by `.github/release-notes.md`. Run by hand (Actions → Release → Run workflow), it builds without releasing and keeps the zip as a workflow artifact. `pwsh native/scripts/package.ps1` packs a local release build the same way, into `dist\`.
+
+Vijver updates itself from these releases: it checks GitHub shortly after starting and every six hours, shows a new version on Settings → Information (and an *Update* badge on its card), and with *Update* downloads the zip, checks it against the `.sha256`, swaps in the new exe and restarts. A build run from a Cargo `target` folder only checks; it updates with git and cargo. `[updates] check = false` turns checking off, `prerelease = true` offers pre-releases.
 
 ## Build
 
@@ -66,7 +69,7 @@ Everything lives in `%APPDATA%\vijver` and applies as soon as you save. The Sett
 
 | File | What |
 |---|---|
-| `config.toml` | theme, window manager (`window_manager`: `"auto"`, `"leopardwm"`, `"glazewm"`, `"komorebi"` or `"windows"`), sidebar widgets and order, per-widget settings ([docs/widgets.md](docs/widgets.md)), launcher hotkey, web-search URL and hidden apps, notification toasts and ignored apps, feedback indicators, autostart (created with comments on first run) |
+| `config.toml` | theme, window manager (`window_manager`: `"auto"`, `"leopardwm"`, `"glazewm"`, `"komorebi"` or `"windows"`), sidebar widgets and order, per-widget settings ([docs/widgets.md](docs/widgets.md)), launcher hotkey, web-search URL and hidden apps, notification toasts and ignored apps, feedback indicators, autostart, update checks (`[updates] check`, `prerelease`) (created with comments on first run) |
 | `themes\*.json` | your own themes, e.g. `{ "format": 2, "label": "Mine", "extends": "sepia", "tokens": { "accent": "#FFB86C" } }` ([docs/themes.md](docs/themes.md)) |
 | `widgets\<folder>\` | third-party widgets ([docs/widget-api.md](docs/widget-api.md)); `widget-consent.json` holds what you allowed them, `widget-data\` their storage |
 | `launcher-history.json` | launch counts used to rank the launcher (safe to delete) |

@@ -69,6 +69,14 @@ fn main() -> impl std::process::Termination {
     if args.get(1).map(String::as_str) == Some("hook") {
         std::process::exit(services::claude_hooks::hook_main());
     }
+    // `vijver-rs after-update <pid>`: the new exe a self-update put in place, started by
+    // the old one (services/self_update.rs). It waits for that one to quit, then starts
+    // the shell as usual.
+    if args.get(1).map(String::as_str) == Some("after-update") {
+        if let Some(pid) = args.get(2).and_then(|p| p.parse().ok()) {
+            services::self_update::wait_for(pid);
+        }
+    }
     // Only the launch that runs the shell writes the log file.
     logging::init(!ipc::running() && ipc::parse(std::env::args()).is_none());
     // `vijver-rs ipc …` with no instance running: say so instead of starting a shell.
@@ -114,6 +122,7 @@ fn main() -> impl std::process::Termination {
         services::widget_install::init(&app);
         services::brightness::init(&app);
         services::keyboard::init(&app);
+        services::self_update::init(&app);
     }
     // The UI sets every widget engine serves: NSH's and Vijver's own `vijver/ui`.
     platform::set_ui_sets(widgets::ui_sets());

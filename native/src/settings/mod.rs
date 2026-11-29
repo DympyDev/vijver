@@ -299,6 +299,7 @@ fn reveal_style(v: View, shown: impl Fn() -> bool + Copy + 'static) -> View {
 /// Appearance and Sidebar are), with the glyph at the top left and the name below.
 fn category(name: &'static str, glyph: &'static str, size: (f32, f32), half: bool, shown: impl Fn() -> bool + Copy + 'static, on_press: impl Fn() + 'static) -> View {
     let hovered = signal(false);
+    let updates = crate::hub::subscribe::<crate::services::self_update::SelfUpdate>("self-update");
     // The half card's glyph and name a little smaller, so both fit its 127 px.
     let (inset, glyph_box, scale, name_size, name_bottom) = if half { (24.0, 36.0, 0.75, 28.0, 18.0) } else { (30.0, 48.0, 1.0, 32.0, 26.0) };
     reveal_style(
@@ -338,6 +339,20 @@ fn category(name: &'static str, glyph: &'static str, size: (f32, f32), half: boo
                     .text_size(px(name_size))
                     .letter_spacing(px(-name_size * 0.02))
                     .text_color(tok(|t| t.text)),
+            )
+            // Information holds Vijver's own updates: a new version shows on its card.
+            .child(
+                view()
+                    .absolute()
+                    .right(px(inset))
+                    .top(px(inset))
+                    .h(px(26.0))
+                    .px(px(10.0))
+                    .justify_center()
+                    .rounded(px(13.0))
+                    .bg(tok(|t| t.accent))
+                    .child(ui("Update", 12.0).font_weight(FontWeight::MEDIUM).text_color(tok(|t| t.on_accent)))
+                    .hide_if(move || name != "Information" || !updates.get().is_some_and(|s| s.status == "available" && s.latest.is_some())),
             ),
         shown,
     )

@@ -3,6 +3,7 @@ name = "vijver-native"
 version = "0.1.0"
 description = "Vijver: a Pond-inspired desktop shell for Windows"
 license = "MIT"
+repository = "https://github.com/DympyDev/vijver"
 edition = "2024"
 publish = false
 
@@ -62,6 +63,7 @@ features = [
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_JobObjects",
   "Win32_Security",
+  "Win32_Security_Cryptography",
   "Win32_Globalization",
   "Win32_Graphics_Gdi",
   "Win32_Storage_EnhancedStorage",

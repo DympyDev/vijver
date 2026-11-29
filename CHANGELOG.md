@@ -1,0 +1,23 @@
+# Changelog
+
+What changed in each release of Vijver. Versions follow [semantic versioning](https://semver.org): below 1.0, a minor version (0.2.0) brings features and may change config or behaviour, and a patch version (0.2.1) only fixes. A release is cut with `native/scripts/release.ps1` (see the README's Releases section), which turns *Unreleased* into the new version; its section becomes the GitHub release's notes.
+
+## [Unreleased]
+
+The first release.
+
+### Shell
+- A sidebar on every screen (or the main one) that reserves the screen's left edge and collapses to a slim column: clock with calendar and battery and power-mode popups, Wi-Fi, sound and Bluetooth panels, volume, brightness and keyboard-layout feedback.
+- A workspace minimap for LeopardWM, GlazeWM, komorebi or Windows' own virtual desktops (*Auto* picks whichever runs): app icons per workspace, a peek at every window on one, and drag and drop between workspaces where the window manager can move windows.
+- Notifications from Windows' notification center: a card, the notification center and toasts, with apps you choose ignored.
+- A launcher (Alt+Space) for apps, settings, commands and web search, with an action panel per result (run as administrator, open file location, pin, hide, uninstall).
+- Installs and updates through winget, the screenshot preview, sidebar profiles, a settings overlay, `config.toml` with live reload, and IPC for scripts and hotkeys.
+- Updates for Vijver itself: it checks the GitHub releases, shows a new version in Settings → Information, and installs it (download, checksum, swap, restart).
+
+### Look
+- Themes with semantic and per-element tokens, glass and solid, light and dark (following Windows), Windows' accent colour, suggested wallpapers and a theme editor. Five bundled themes, Pond's glass themes as examples.
+- Phosphor icons in six weights, chosen by the theme.
+
+### Widgets
+- Built-in widgets: clock, workspaces, media, notifications, installs, shortcuts, stopwatch and timer, system monitor, weather, Docker, Claude Code, profiles.
+- Third-party widgets in TSX with permissions, programs and backends, installed from a .zip, with update checks and live reload.

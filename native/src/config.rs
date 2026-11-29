@@ -23,6 +23,7 @@ pub struct Config {
     pub notifications: NotificationsConfig,
     pub feedback: FeedbackConfig,
     pub startup: StartupConfig,
+    pub updates: UpdatesConfig,
     /// Per-widget settings, `[widgets.<name>]`. Each widget declares its own (with
     /// defaults) in src/lib/cards/widgets.ts; Vijver stores them without knowing them, so
     /// a new widget needs no change here.
@@ -278,6 +279,22 @@ pub struct StartupConfig {
     pub autostart: bool,
 }
 
+/// Updates for Vijver itself (services/self_update.rs).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdatesConfig {
+    /// Look for a new release on GitHub at start and every few hours.
+    pub check: bool,
+    /// Offer pre-releases (0.3.0-beta.1) too.
+    pub prerelease: bool,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self { check: true, prerelease: false }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -289,6 +306,7 @@ impl Default for Config {
             notifications: NotificationsConfig::default(),
             feedback: FeedbackConfig::default(),
             startup: StartupConfig::default(),
+            updates: UpdatesConfig::default(),
             widgets: BTreeMap::new(),
         }
     }

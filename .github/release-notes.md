@@ -6,4 +6,6 @@ Download `vijver-<version>-windows-x64.zip`, unzip it anywhere and start `vijver
 
 **Notifications** (the card, the notification center and toasts) need package identity. Turn on Developer Mode (Windows Settings → System → For developers), run `pwsh .\identity.ps1` in the unzipped folder, and restart Vijver. Everything else works without it.
 
+**Updates:** later versions show up in Settings → Information, which downloads, checks and installs them.
+
 **Window managers:** Vijver's minimap works with LeopardWM, GlazeWM or komorebi, and with Windows' own virtual desktops when none of them runs.

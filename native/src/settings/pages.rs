@@ -565,18 +565,128 @@ pub fn information() -> View {
     view()
         .gap(px(20.0))
         .child(list)
+        .child(updates())
+        .child(
+            view().px(px(30.0)).gap(px(6.0)).child(
+                ui(
+                    "A Pond-inspired desktop shell for Windows, MIT-licensed. Design, motion and colour schemes come from pond-interface, © Butterfly Interaction Inc., BSD-3-Clause; not affiliated with or endorsed by Butterfly. Icons: Phosphor (MIT). Drawn with Native Shell (NSH, Apache-2.0).",
+                    13.0,
+                )
+                .line_height(px(19.0))
+                .opacity(0.6),
+            ),
+        )
+}
+
+/// The part of a release's notes about what changed (the install text after it is for
+/// people downloading the zip), its Markdown as plain text: headings without their #,
+/// list items with a bullet.
+fn changes_of(notes: &str) -> String {
+    notes
+        .replace("\r\n", "\n")
+        .split("\n## Install")
+        .next()
+        .unwrap_or_default()
+        .lines()
+        .map(|l| {
+            let t = l.trim_start();
+            if t.starts_with('#') {
+                t.trim_start_matches('#').trim().to_string()
+            } else if let Some(item) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+                format!("• {item}")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+/// Vijver's own version and updates (services/self_update.rs): the state, check now, the
+/// new version's notes and Update, and whether to check and offer pre-releases.
+fn updates() -> View {
+    use crate::services::self_update::SelfUpdate;
+    let state = hub::subscribe::<SelfUpdate>("self-update");
+    let config = hub::subscribe::<Config>("config");
+    let s = move || state.get().unwrap_or_default();
+    let c = move || config.get().unwrap_or_default();
+    let latest = move || s().latest.map(|r| r.version).unwrap_or_default();
+    let status = move || {
+        let s = s();
+        match s.status.as_str() {
+            "checking" => "Checking for updates…".to_string(),
+            "current" => "Up to date".to_string(),
+            "available" if s.from_source => format!("Vijver {} is out. This is a build from source: update it with git pull and cargo build.", latest()),
+            "available" => format!("Vijver {} is available", latest()),
+            "downloading" => format!("Downloading Vijver {}…", latest()),
+            "installing" => format!("Installing Vijver {}; it restarts in a moment…", latest()),
+            "failed" => s.error.clone(),
+            _ if !c().updates.check => "Not checking for updates".to_string(),
+            _ => String::new(),
+        }
+    };
+    let busy = move || matches!(s().status.as_str(), "checking" | "downloading" | "installing");
+    let can_install = move || s().status == "available" && !s().from_source;
+    let toggle_row = |title: &'static str, get: fn(&Config) -> bool, key: &'static str| {
+        row(control_row(title, "", toggle(move || get(&c()), || false, 0.12, move |on| set_config(key, toml_edit::value(on)))))
+    };
+    let install = move || {
+        spawn(async move {
+            // The new version starts once this one has quit.
+            if let Ok(Ok(())) = crate::ui::off_thread(async { crate::services::self_update::install(&AppHandle) }).await {
+                nsh_core::element::desktop::quit();
+            }
+        });
+    };
+    view()
+        .px(px(30.0))
+        .gap(px(6.0))
+        .child(heading("Vijver"))
         .child(
             view()
-                .px(px(30.0))
-                .gap(px(6.0))
-                .child(ui(format!("Vijver {} (native experiment)", env!("CARGO_PKG_VERSION")), 15.0).font_weight(FontWeight::MEDIUM))
+                .p(px(16.0))
+                .gap(px(10.0))
+                .rounded(move || px(theme().panel_radius))
+                .bg(tok(|t| t.panel_row))
                 .child(
-                    ui(
-                        "A Windows port of the Butterfly Pond shell for use with LeopardWM. Design, motion, icons and colour schemes come from pond-interface, © Butterfly Interaction Inc., BSD-3-Clause. Not affiliated with or endorsed by Butterfly. Drawn with Native Shell (NSH, Apache-2.0).",
-                        13.0,
-                    )
-                    .line_height(px(19.0))
-                    .opacity(0.6),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(
+                            view()
+                                .flex_1()
+                                .gap(px(2.0))
+                                .child(ui(format!("Version {}", env!("CARGO_PKG_VERSION")), 15.0).font_weight(FontWeight::MEDIUM))
+                                .child(ui(move || SharedString::from(status()), 13.0).line_height(px(18.0)).opacity(0.65).hide_if(move || status().is_empty())),
+                        )
+                        .child(pill("Check now", false, move || {
+                            crate::ui::off_thread(async { crate::services::self_update::check(&AppHandle) });
+                        }).hide_if(move || busy() || can_install()))
+                        .child(pill(move || SharedString::from(format!("Update to {}", latest())), true, install).hide_if(move || !can_install())),
+                )
+                .child(
+                    ui(move || SharedString::from(s().latest.map(|r| changes_of(&r.notes)).unwrap_or_default()), 13.0)
+                        .line_height(px(19.0))
+                        .opacity(0.8)
+                        .hide_if(move || !matches!(s().status.as_str(), "available" | "downloading" | "installing")),
+                )
+                .child(
+                    ui("Release page", 13.0)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(tok(|t| t.accent))
+                        .on_press(move || {
+                            if let Some(page) = s().latest.map(|r| r.page).filter(|p| !p.is_empty()) {
+                                std::thread::spawn(move || {
+                                    let _ = crate::services::open_uri(&page);
+                                });
+                            }
+                        })
+                        .hide_if(move || s().latest.is_none_or(|r| r.page.is_empty())),
                 ),
         )
+        .child(toggle_row("Check for updates", |c| c.updates.check, "updates.check"))
+        .child(toggle_row("Include pre-releases", |c| c.updates.prerelease, "updates.prerelease"))
 }
