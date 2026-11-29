@@ -36,15 +36,6 @@ fn ring(progress: f32, color: Rgba) -> String {
     format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg))
 }
 
-fn summary(j: &Job) -> String {
-    match j.status.as_str() {
-        "installed" => "Installed".into(),
-        "failed" => "Failed".into(),
-        _ if j.progress < 0.0 => "Installing".into(),
-        _ => format!("Installing {}%", (j.progress * 100.0).round()),
-    }
-}
-
 fn row(job: ReadSignal<Job>, index: ReadSignal<usize>, turn: Signal<u32>) -> View {
     let hovered = signal(false);
     let j = move || job.get();

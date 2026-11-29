@@ -34,7 +34,6 @@ use crate::ui::*;
 /// A widget found on disk, compiled.
 #[derive(Clone)]
 pub struct Widget {
-    pub name: String,
     pub dir: PathBuf,
     pub manifest: Value,
     pub code: Result<String, String>,
@@ -232,10 +231,10 @@ pub fn find(name: &str) -> Option<Widget> {
             log::info!("widget {name}: compiled {} in {:?}", dir.join(&entry).display(), started.elapsed());
             out
         });
-        return Some(Widget { name: name.to_string(), dir, manifest, code, html_only: false });
+        return Some(Widget { dir, manifest, code, html_only: false });
     }
     let (dir, manifest) = html_only?;
-    Some(Widget { name: name.to_string(), dir, manifest, code: Err("an HTML widget: no native (TSX) version".into()), html_only: true })
+    Some(Widget { dir, manifest, code: Err("an HTML widget: no native (TSX) version".into()), html_only: true })
 }
 
 /// A widget module exports its component (`export default function Counter()`);

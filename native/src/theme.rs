@@ -371,11 +371,6 @@ pub fn luminance(c: Rgba) -> f32 {
     0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
 }
 
-/// `c` at opacity `a` (derive.ts `alpha`).
-pub fn alpha(c: Rgba, a: f32) -> Rgba {
-    Rgba { a, ..c }
-}
-
 /// `c` with its opacity scaled by `f`.
 pub fn fade(c: Rgba, f: f32) -> Rgba {
     Rgba { a: c.a * f, ..c }

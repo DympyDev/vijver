@@ -119,14 +119,6 @@ fn update(app: &AppHandle, f: impl FnOnce(&mut NotificationsState)) {
     shell::toast::sync(app);
 }
 
-pub fn transient(app: &AppHandle) -> Option<(Item, String)> {
-    let _ = app;
-    let s = snapshot();
-    let id = s.transient?;
-    let item = s.items.iter().find(|i| i.id == id)?.clone();
-    Some((item, s.transient_monitor?))
-}
-
 pub fn clear_transient(app: &AppHandle) {
     update(app, |s| {
         s.transient = None;

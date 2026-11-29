@@ -247,10 +247,6 @@ pub fn all(config: &Config) -> Vec<Info> {
     out
 }
 
-pub fn info(config: &Config, name: &str) -> Option<Info> {
-    all(config).into_iter().find(|w| w.name == name)
-}
-
 /// A setting's value: config.toml's when it has the right type, else the default.
 pub fn value(config: &Config, widget: &str, setting: &Setting) -> toml::Value {
     let saved = config.widgets.get(widget).and_then(|t| t.get(&setting.key));

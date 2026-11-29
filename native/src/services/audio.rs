@@ -257,15 +257,6 @@ pub fn audio_set_volume(kind: String, volume: f32) -> Result<(), String> {
     })
 }
 
-pub fn audio_set_mute(kind: String, muted: bool) -> Result<(), String> {
-    let flow = flow_of(&kind)?;
-    run(move |e| unsafe {
-        let d = default_device(e, flow).ok_or("no device")?;
-        let v: IAudioEndpointVolume = d.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())?;
-        v.SetMute(muted, &SLIDER_CONTEXT).map_err(|e| e.to_string())
-    })
-}
-
 pub fn audio_set_default(id: String) -> Result<(), String> {
     run(move |_| unsafe {
         let policy: IPolicyConfig = CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL).map_err(|e| e.to_string())?;

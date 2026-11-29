@@ -17,10 +17,6 @@ pub fn config_file() -> PathBuf {
     config_dir().join("config.toml")
 }
 
-pub fn themes_dir() -> PathBuf {
-    config_dir().join("themes")
-}
-
 pub fn widgets_dir() -> PathBuf {
     config_dir().join("widgets")
 }

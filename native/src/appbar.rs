@@ -177,14 +177,6 @@ pub fn set_width_all(logical_width: f64) {
     }
 }
 
-/// Remove every AppBar (clean exit).
-pub fn detach_all() {
-    let keys: Vec<isize> = BARS.lock().unwrap().as_ref().map(|b| b.keys().copied().collect()).unwrap_or_default();
-    for k in keys {
-        detach(HWND(k as *mut _));
-    }
-}
-
 unsafe extern "system" fn subclass_proc(
     hwnd: HWND,
     msg: u32,
