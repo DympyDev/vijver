@@ -129,6 +129,12 @@ pub fn builtin() -> Vec<Info> {
             ],
         ),
         widget(
+            "profiles",
+            "Profiles",
+            "Switch sidebar profiles: each has its own widgets and their order. Make profiles in Settings → Sidebar.",
+            vec![choice("layout", "Layout", "strip", &[("strip", "Strip"), ("list", "List")])],
+        ),
+        widget(
             "weather",
             "Weather",
             "Conditions and forecast from Open-Meteo (free, no account). Only the place name and its coordinates are sent; it updates every 30 minutes while shown.",

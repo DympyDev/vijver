@@ -9,6 +9,7 @@ mod installs;
 mod media;
 mod notifications;
 mod placeholder;
+pub mod profiles;
 mod shortcuts;
 mod stopwatch;
 pub mod system;
@@ -43,6 +44,7 @@ pub fn card_for(name: &str, cx: SidebarCx) -> AnyElement {
         "stopwatch" => stopwatch::stopwatch_card(cx).into_element(),
         "weather" => weather::weather_card(cx).into_element(),
         "notifications" => notifications::notifications_card(cx).into_element(),
+        "profiles" => profiles::profiles_card().into_element(),
         other => crate::widgets::widget_card(other.to_string(), cx),
     }
 }

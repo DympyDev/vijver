@@ -469,6 +469,75 @@ fn profiles() -> View {
         .child(body.absolute().top(px(7.0)))
 }
 
+/// The sidebar profiles on the overlay's left edge, as the power modes are on its right,
+/// in a block like the category cards:
+/// each one's initials, the one in use lit, its name on hover. Hidden with one profile.
+fn sidebar_profiles() -> View {
+    let config = hub::subscribe::<Config>("config");
+    let sidebar = move || config.get().unwrap_or_default().sidebar;
+    let names = move || sidebar().profile_names();
+    let item = move |name: ReadSignal<String>| {
+        let name = name.get_untracked();
+        let hovered = signal(false);
+        let n1 = name.clone();
+        let selected = computed(move || sidebar().profile == n1);
+        let lit = move || selected.get() || hovered.get();
+        let to = name.clone();
+        view()
+            .w(px(40.0))
+            .h(px(40.0))
+            .rounded(px(20.0))
+            .items_center()
+            .justify_center()
+            .bg(move || {
+                let t = theme();
+                if selected.get() { fade(t.accent, 0.14) } else if hovered.get() { fade(t.panel_text, 0.06) } else { Rgba { a: 0.0, ..t.panel_text } }
+            })
+            .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+            .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+            .on_press(move || {
+                let to = to.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = crate::config::use_profile(&AppHandle, &to) {
+                        log::warn!("sidebar profile: {e}");
+                    }
+                });
+            })
+            .child(
+                text(crate::cards::profiles::initials(&name))
+                    .font_family(move || SharedString::from(theme().font))
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(move || if lit() { theme().accent } else { theme().panel_text })
+                    .opacity(move || if lit() { 1.0f32 } else { 0.55 }),
+            )
+            .child(
+                text(name.clone())
+                    .absolute()
+                    .left(px(56.0))
+                    // Its own width: on this side it would otherwise shrink to nothing.
+                    .w(px(320.0))
+                    .number_of_lines(1)
+                    .font_family(move || SharedString::from(theme().font_display))
+                    .text_size(px(20.0))
+                    .text_color(tok(|t| t.accent))
+                    .opacity(move || if hovered.get() { 0.7f32 } else { 0.0 })
+                    .pointer_events(PointerEvents::None),
+            )
+    };
+    // A plain block, as the category cards are.
+    view()
+        .w(px(56.0))
+        .py(px(8.0))
+        .rounded(move || px(theme().panel_radius * 2.0))
+        .bg(tok(|t| t.el.menu_card))
+        .border_1()
+        .border_color(tok(|t| t.panel_outline))
+        .items_center()
+        .hide_if(move || names().len() < 2)
+        .child(each(names, |n: &String| n.clone(), move |n, _| item(n)))
+}
+
 /// Pond's updates badge: what winget found, Updating with the dots, Update complete,
 /// Restart recommended; click to act.
 fn updates_badge() -> View {
@@ -719,6 +788,18 @@ fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
                 .child(each(move || page().into_iter().collect::<Vec<_>>(), |p: &&'static str| *p, move |p, _| modal(p.get_untracked(), size.height.0, cx))),
         )
         .child(view().absolute().right(px(10.0)).top(px(size.height.0 / 2.0 - 72.0)).hide_if(move || page().is_some()).child(profiles()))
+        // The sidebar profiles on the left edge (the sidebar is under the dim here).
+        .child(
+            view()
+                .absolute()
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .left(px(10.0))
+                .justify_center()
+                .pointer_events(PointerEvents::BoxNone)
+                .hide_if(move || page().is_some())
+                .child(sidebar_profiles()),
+        )
         .child(view().absolute().left(px(0.0)).right(px(0.0)).bottom(px(15.0)).items_center().pointer_events(PointerEvents::BoxNone).hide_if(move || page().is_some()).child(updates_badge()))
 }
 

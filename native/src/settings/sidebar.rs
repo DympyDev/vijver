@@ -801,7 +801,94 @@ pub fn sidebar_page(open_widget: impl Fn(String) + Copy + 'static, height: f32) 
                 .hide_if(move || !available().is_empty()),
         )
         .child(install_section());
-    view().h(px(height)).px(px(30.0)).flex_row().gap(px(24.0)).child(column(configured)).child(column(to_add))
+    view()
+        .h(px(height))
+        .px(px(30.0))
+        .gap(px(12.0))
+        .child(profile_bar(c))
+        .child(view().flex_1().flex_row().gap(px(24.0)).child(column(configured)).child(column(to_add)))
+}
+
+fn change_profiles(f: impl FnOnce(&crate::config::SidebarConfig) -> Option<crate::config::SidebarConfig> + Send + 'static) {
+    std::thread::spawn(move || {
+        if let Err(e) = crate::config::change_profiles(&AppHandle, f) {
+            log::warn!("sidebar profile: {e}");
+        }
+    });
+}
+
+/// Above the columns: the profiles (the page edits the one in use), New (a copy of
+/// it), Rename (in place) and Delete.
+fn profile_bar(c: impl Fn() -> Config + Copy + 'static) -> View {
+    let sidebar = move || c().sidebar;
+    let names = move || sidebar().profile_names();
+    let renaming = signal(false);
+    let segment = move |name: ReadSignal<String>| {
+        let name = name.get_untracked();
+        let (n1, n2) = (name.clone(), name.clone());
+        let on = computed(move || sidebar().profile == n1);
+        view()
+            .px(px(12.0))
+            .h(px(28.0))
+            .justify_center()
+            .rounded(px(8.0))
+            .bg(move || if on.get() { theme().accent } else { Rgba { a: 0.0, ..theme().accent } })
+            .hover(move |s| s.opacity(0.9))
+            .on_press(move || {
+                let to = n2.clone();
+                change_profiles(move |s| s.switched(&to));
+            })
+            .child(ui(name, 13.0).font_weight(FontWeight::MEDIUM).number_of_lines(1).text_color(move || if on.get() { theme().on_accent } else { theme().text }))
+    };
+    let picker = view()
+        .flex_row()
+        .gap(px(4.0))
+        .p(px(3.0))
+        .rounded(px(10.0))
+        .bg(tok(|t| fade(t.panel_text, 0.08)))
+        .flex_shrink(1.0)
+        .child(each(names, |n: &String| n.clone(), move |n, _| segment(n)));
+    view()
+        .h(px(44.0))
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .child(ui("Profile", 14.0).mr(px(6.0)).opacity(0.7))
+        .child(view().flex_row().items_center().gap(px(8.0)).flex_1().hide_if(move || renaming.get()).child(picker).child(view().flex_1()))
+        .child(
+            // Rename in place: the name in a field, Enter to keep it.
+            view().flex_1().flex_row().items_center().gap(px(8.0)).hide_if(move || !renaming.get()).child(when(
+                move || renaming.get(),
+                move || {
+                    view().flex_1().h(px(36.0)).rounded(px(10.0)).bg(tok(|t| fade(t.panel_text, 0.08))).child(
+                        input()
+                            .absolute()
+                            .inset_0()
+                            .px(px(12.0))
+                            .default_value(sidebar().profile)
+                            .placeholder("Profile name")
+                            .placeholder_color(move || Hsla::from(fade(theme().text, 0.4)))
+                            .caret_color(move || Hsla::from(theme().accent))
+                            .font_family(move || SharedString::from(theme().font))
+                            .text_size(px(13.0))
+                            .text_color(tok(|t| t.text))
+                            // It opens with the keyboard, so typing renames at once.
+                            .auto_focus(true)
+                            .on_submit(move |new: &str| {
+                                let (old, new) = (sidebar().profile, new.to_string());
+                                change_profiles(move |s| s.renamed(&old, &new));
+                                renaming.set(false);
+                            }),
+                    )
+                },
+            )),
+        )
+        .child(pill("New", false, move || change_profiles(|s| Some(s.created(None)))).hide_if(move || renaming.get()))
+        .child(pill(move || SharedString::from(if renaming.get() { "Cancel" } else { "Rename" }), false, move || renaming.update(|r| *r = !*r)))
+        .child(pill("Delete", false, move || {
+            let name = sidebar().profile;
+            change_profiles(move |s| s.deleted(&name));
+        }).hide_if(move || renaming.get() || names().len() < 2))
 }
 
 fn save_value(key: &'static str, value: toml_edit::Item) {

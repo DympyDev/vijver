@@ -135,6 +135,13 @@ fn dispatch(args: &[String]) {
             // While following Windows: the current mode's theme.
             blocking(move || crate::config::use_theme(&crate::hub::AppHandle, &id));
         }
+        // Sidebar profiles: by name (spaces allowed), or the next / previous one.
+        ["profile", "set", name @ ..] if !name.is_empty() => {
+            let name = name.join(" ");
+            blocking(move || crate::config::use_profile(&AppHandle, &name));
+        }
+        ["profile", "next"] => blocking(|| crate::config::change_profiles(&AppHandle, |s| s.stepped(1))),
+        ["profile", "previous"] => blocking(|| crate::config::change_profiles(&AppHandle, |s| s.stepped(-1))),
         ["notifications", "clear"] => blocking(crate::services::notifications::notifications_clear),
         ["config", "reload"] => blocking(|| {
             crate::config::reload(&AppHandle);

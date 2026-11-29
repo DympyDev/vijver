@@ -12,7 +12,7 @@ Vijver started as a port of [Butterfly Pond](https://github.com/bflycomputer/pon
 - media player for whatever is playing (Spotify, browsers, …)
 - notifications from Windows' notification center: count, latest senders, inline preview, a notification center, toasts (they stay while hovered); "Ignore app" on a notification leaves that app out of Vijver (Settings → System lists them)
 - installs and app updates (winget), screenshot preview
-- shortcuts, stopwatch and timer, system monitor, weather, Docker and Claude Code widgets ([docs/widgets.md](docs/widgets.md))
+- shortcuts, stopwatch and timer, system monitor, weather, Docker and Claude Code widgets ([docs/widgets.md](docs/widgets.md)); sidebar profiles (which widgets, where, in what order) with a Profiles widget to switch
 - third-party widgets in TSX, sandboxed ([docs/widget-api.md](docs/widget-api.md))
 - Wi-Fi, Sound and Bluetooth panels (resting on the network button shows download and upload rates); volume, brightness and keyboard-layout indicators
 
@@ -79,6 +79,7 @@ vijver-rs ipc notifications clear
 vijver-rs ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
 vijver-rs ipc updates check|start
 vijver-rs ipc theme set <id>
+vijver-rs ipc profile set <name>|next|previous
 vijver-rs ipc config reload
 vijver-rs ipc app quit
 ```

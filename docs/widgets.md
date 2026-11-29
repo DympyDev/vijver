@@ -15,7 +15,24 @@ hours = "24"
 hide_after = 0
 ```
 
-In Settings, the arrows move a widget through both stacks (down from the last top widget goes to the bottom stack), and Place under its arrow switches it directly. A widget listed in both `cards` and `bottom` shows in the top stack.
+In Settings, the arrows move a widget through both stacks (down from the last top widget goes to the bottom stack), and Place on its page switches it directly. A widget listed in both `cards` and `bottom` shows in the top stack.
+
+## Profiles
+
+A profile is a sidebar layout: which widgets show, in which stack and order, and which fold away while collapsed. Widget settings (the weather place, the clock's hours…) are shared by every profile. Make them at the top of **Settings → Sidebar**: *New* copies the profile in use, *Rename* and *Delete* change it, and the page edits whichever is in use.
+
+Switch with the **Profiles** widget (a strip of tiles with each profile's initials and its name on hover, or with `layout = "list"` a row per name), the initials on the left edge of the Settings overlay (the power modes are on the right), the launcher (*Profile: Work*), or `vijver-rs ipc profile set <name>` / `profile next` / `profile previous`. In `config.toml` the layout in use stays in `[sidebar]`; switching saves it under its profile first:
+
+```toml
+[sidebar]
+profile = "Work"
+cards = ["clock", "docker", "claude"]
+
+[sidebar.profiles.Home]
+cards = ["clock", "media", "weather"]
+bottom = []
+hide_collapsed = []
+```
 
 A setting you never changed isn't written; the widget uses its default. A value of the wrong type (a typo in the file) also falls back to the default.
 

@@ -201,6 +201,7 @@ enum Action {
     OpenConfig,
     WindowsSettings,
     Theme(String),
+    Profile(String),
     Copy(String),
     Web(String),
     ShowHidden,
@@ -232,7 +233,7 @@ enum Row {
     Item(Item, usize, &'static str),
 }
 
-fn commands(theme_id: &str) -> Vec<Item> {
+fn commands(theme_id: &str, sidebar: &crate::config::SidebarConfig) -> Vec<Item> {
     let sys = |id: &str, title: &str, glyph: &'static str, action: &'static str, confirm: Option<&'static str>, keywords: &'static str| Item {
         id: format!("cmd:{id}"),
         title: title.into(),
@@ -277,6 +278,23 @@ fn commands(theme_id: &str) -> Vec<Item> {
             confirm: None,
             action: Action::Theme(id),
         });
+    }
+    // Sidebar profiles, once there's more than one to choose from.
+    let names = sidebar.profile_names();
+    if names.len() > 1 {
+        for name in names {
+            out.push(Item {
+                id: format!("profile:{name}"),
+                title: format!("Profile: {name}"),
+                subtitle: (name == sidebar.profile).then(|| "Current profile".into()),
+                kind: Kind::Command,
+                icon_key: None,
+                glyph: Some("session-sidebar"),
+                keywords: "sidebar widgets layout",
+                confirm: None,
+                action: Action::Profile(name),
+            });
+        }
     }
     out
 }
@@ -534,6 +552,10 @@ fn run(item: &Item) {
             hide(false);
             blocking(|| crate::services::open_uri("ms-settings:"));
         }
+        Action::Profile(name) => {
+            hide(true);
+            blocking(move || crate::config::use_profile(&AppHandle, &name));
+        }
         Action::Theme(id) => {
             hide(true);
             blocking(move || crate::config::set_string(&AppHandle, "theme", &id));
@@ -587,7 +609,7 @@ fn launcher() -> impl IntoElement {
     let field = element_ref();
     let all_sections = move || {
         let launcher = config.get().map(|c| c.launcher).unwrap_or_default();
-        let (apps, commands, history) = (apps_list.get(), commands(&theme().id), history.get());
+        let (apps, commands, history) = (apps_list.get(), commands(&theme().id, &config.get().unwrap_or_default().sidebar), history.get());
         sections(
             &query.get(),
             &Sources { apps: &apps, commands: &commands, history: &history, search_url: &launcher.search_url, hidden: &launcher.hidden, show_hidden: show_hidden.get() },
@@ -1124,7 +1146,7 @@ mod tests {
         // A Store app (no executable), hidden, with no Shortcuts widget in the sidebar.
         assert_eq!(labels(actions("Hidden", &app("photos"), None, None)), ["Open", "Unhide app", "Uninstall…"]);
         assert_eq!(labels(actions("Results", &app("code"), None, Some(true))), ["Open", "Remove from Shortcuts", "Hide app", "Uninstall…"]);
-        let lock = commands("").into_iter().find(|i| i.id == "cmd:lock").unwrap();
+        let lock = commands("", &Default::default()).into_iter().find(|i| i.id == "cmd:lock").unwrap();
         assert_eq!(labels(actions("Recent", &lock, None, None)), ["Run", "Remove from recent"]);
     }
 }

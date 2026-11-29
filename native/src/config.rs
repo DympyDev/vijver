@@ -38,12 +38,125 @@ pub struct SidebarConfig {
     pub hide_collapsed: Vec<String>,
     /// Which screens get a sidebar: "all" or "primary" (the main screen only).
     pub screens: String,
+    /// The profile in use: `cards`, `bottom` and `hide_collapsed` above are its layout.
+    pub profile: String,
+    /// Every profile's layout, `[sidebar.profiles.<name>]`. The one in use may be
+    /// behind (the lists above are its layout); switching saves it first.
+    pub profiles: BTreeMap<String, Layout>,
+}
+
+/// A sidebar profile: which widgets show, in which stack and order, and which fold
+/// away while collapsed. Widget settings are shared by every profile.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub cards: Vec<String>,
+    pub bottom: Vec<String>,
+    pub hide_collapsed: Vec<String>,
 }
 
 impl SidebarConfig {
     /// The widget is in the sidebar, in either stack.
     pub fn shows(&self, name: &str) -> bool {
         self.cards.iter().chain(&self.bottom).any(|c| c == name)
+    }
+
+    /// The layout in use.
+    pub fn layout(&self) -> Layout {
+        Layout { cards: self.cards.clone(), bottom: self.bottom.clone(), hide_collapsed: self.hide_collapsed.clone() }
+    }
+
+    fn with_layout(mut self, l: Layout) -> Self {
+        self.cards = l.cards;
+        self.bottom = l.bottom;
+        self.hide_collapsed = l.hide_collapsed;
+        self
+    }
+
+    /// Every profile's name, alphabetically (the one in use among them).
+    pub fn profile_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.profiles.keys().cloned().collect();
+        if !names.contains(&self.profile) {
+            names.push(self.profile.clone());
+        }
+        names.sort_by_key(|n| n.to_lowercase());
+        names
+    }
+
+    /// With the layout in use saved under its profile.
+    fn saved(&self) -> Self {
+        let mut s = self.clone();
+        s.profiles.insert(s.profile.clone(), s.layout());
+        s
+    }
+
+    /// Switched to profile `to` (the current layout saved first). None if it's the one in
+    /// use or there's no such profile.
+    pub fn switched(&self, to: &str) -> Option<Self> {
+        if to == self.profile {
+            return None;
+        }
+        let s = self.saved();
+        let layout = s.profiles.get(to)?.clone();
+        let mut s = s.with_layout(layout);
+        s.profile = to.to_string();
+        Some(s)
+    }
+
+    /// The profile `steps` away from the one in use, alphabetically, wrapping.
+    pub fn stepped(&self, steps: i64) -> Option<Self> {
+        let names = self.profile_names();
+        let i = names.iter().position(|n| *n == self.profile)? as i64;
+        let next = &names[(i + steps).rem_euclid(names.len() as i64) as usize];
+        self.switched(next)
+    }
+
+    /// A new profile, a copy of the layout in use, switched to: "Profile 2", 3, … unless
+    /// `name` is given and free.
+    pub fn created(&self, name: Option<&str>) -> Self {
+        let names = self.profile_names();
+        let free = |n: &str| !n.trim().is_empty() && !names.iter().any(|x| x.eq_ignore_ascii_case(n.trim()));
+        let name = match name.filter(|n| free(n)) {
+            Some(n) => n.trim().to_string(),
+            None => (2..).map(|i| format!("Profile {i}")).find(|n| free(n)).unwrap_or_default(),
+        };
+        let mut s = self.saved();
+        s.profiles.insert(name.clone(), s.layout());
+        s.profile = name;
+        s
+    }
+
+    /// Profile `old` named `new`. None if `new` is empty or another profile's name.
+    pub fn renamed(&self, old: &str, new: &str) -> Option<Self> {
+        let new = new.trim();
+        if new.is_empty() || self.profile_names().iter().any(|n| n != old && n.eq_ignore_ascii_case(new)) {
+            return None;
+        }
+        let mut s = self.saved();
+        let layout = s.profiles.remove(old)?;
+        s.profiles.insert(new.to_string(), layout);
+        if s.profile == old {
+            s.profile = new.to_string();
+        }
+        Some(s)
+    }
+
+    /// Without profile `name` (the next one taken into use if it was in use). None for
+    /// the last profile.
+    pub fn deleted(&self, name: &str) -> Option<Self> {
+        let names = self.profile_names();
+        if names.len() < 2 || !names.iter().any(|n| n == name) {
+            return None;
+        }
+        let mut s = if self.profile == name {
+            let i = names.iter().position(|n| n == name).unwrap_or(0);
+            let next = names.iter().cycle().skip(i + 1).find(|n| *n != name)?.clone();
+            self.switched(&next)?
+        } else {
+            self.saved()
+        };
+        s.profiles.remove(name);
+        Some(s)
     }
 }
 
@@ -184,6 +297,8 @@ impl Default for SidebarConfig {
             bottom: Vec::new(),
             hide_collapsed: Vec::new(),
             screens: "all".into(),
+            profile: "Default".into(),
+            profiles: BTreeMap::new(),
         }
     }
 }
@@ -278,9 +393,23 @@ pub fn set_string(app: &AppHandle, key: &str, value: &str) -> Result<(), String>
 /// layout (as the Tauri app does), then publish it at once (the watcher's reload is then
 /// a no-op).
 pub fn set_value(app: &AppHandle, key: &str, value: toml_edit::Item) -> Result<(), String> {
+    edit(app, |doc| put(doc, key, value))
+}
+
+/// Change config.toml in one read and one write (changes made apart, at once, would
+/// each write the whole file and lose the other's), then publish it.
+pub fn edit(app: &AppHandle, f: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<(), String>) -> Result<(), String> {
     let path = paths::config_file();
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+    f(&mut doc)?;
+    std::fs::write(&path, doc.to_string()).map_err(|e| e.to_string())?;
+    hub::publish(app, "config", &load());
+    Ok(())
+}
+
+/// Set a dotted key in `doc`, keeping a trailing comment on its line.
+fn put(doc: &mut toml_edit::DocumentMut, key: &str, value: toml_edit::Item) -> Result<(), String> {
     let parts: Vec<&str> = key.split('.').collect();
     let (last, tables) = parts.split_last().ok_or("empty key")?;
     let mut table = doc.as_table_mut();
@@ -293,20 +422,99 @@ pub fn set_value(app: &AppHandle, key: &str, value: toml_edit::Item) -> Result<(
         }
         table = table[*t].as_table_mut().ok_or_else(|| format!("{t} is not a table"))?;
     }
-    // Keep a trailing comment on the line if there was one.
     let decor = table.get(last).and_then(|i| i.as_value()).map(|v| v.decor().clone());
     table[*last] = value;
     if let (Some(decor), Some(v)) = (decor, table[*last].as_value_mut()) {
         *v.decor_mut() = decor;
     }
-    std::fs::write(&path, doc.to_string()).map_err(|e| e.to_string())?;
-    hub::publish(app, "config", &load());
     Ok(())
+}
+
+fn strings(list: &[String]) -> toml_edit::Item {
+    toml_edit::value(list.iter().map(String::as_str).collect::<toml_edit::Array>())
+}
+
+// ---------- sidebar profiles ----------
+
+/// Write a changed `[sidebar]` profile set: the layout in use, which profile that is,
+/// and every profile under `[sidebar.profiles.<name>]`, in one write.
+fn save_profiles(app: &AppHandle, s: &SidebarConfig) -> Result<(), String> {
+    edit(app, |doc| {
+        put(doc, "sidebar.cards", strings(&s.cards))?;
+        put(doc, "sidebar.bottom", strings(&s.bottom))?;
+        put(doc, "sidebar.hide_collapsed", strings(&s.hide_collapsed))?;
+        put(doc, "sidebar.profile", toml_edit::value(s.profile.as_str()))?;
+        let mut all = toml_edit::Table::new();
+        all.set_implicit(true);
+        for (name, l) in &s.profiles {
+            let mut t = toml_edit::Table::new();
+            t.insert("cards", strings(&l.cards));
+            t.insert("bottom", strings(&l.bottom));
+            t.insert("hide_collapsed", strings(&l.hide_collapsed));
+            all.insert(name, toml_edit::Item::Table(t));
+        }
+        let sidebar = doc["sidebar"].as_table_mut().ok_or("sidebar is not a table")?;
+        sidebar.insert("profiles", toml_edit::Item::Table(all));
+        Ok(())
+    })
+}
+
+/// Apply a profile change (`SidebarConfig::switched` and the like) to config.toml.
+pub fn change_profiles(app: &AppHandle, f: impl FnOnce(&SidebarConfig) -> Option<SidebarConfig>) -> Result<(), String> {
+    let now = current(app).sidebar;
+    match f(&now) {
+        Some(next) => {
+            if next.profile != now.profile {
+                log::info!("sidebar profile: {}", next.profile);
+            }
+            save_profiles(app, &next)
+        }
+        None => Ok(()),
+    }
+}
+
+/// Take profile `name` into use (from the overlay, the widget, the launcher, IPC).
+pub fn use_profile(app: &AppHandle, name: &str) -> Result<(), String> {
+    change_profiles(app, |s| s.switched(name))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profiles_switch_create_rename_and_delete() {
+        let v = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let s = SidebarConfig { cards: v(&["clock", "media"]), ..Default::default() };
+        assert_eq!(s.profile_names(), v(&["Default"]));
+        // A new profile copies the layout in use and takes over.
+        let mut work = s.created(Some("Work"));
+        assert_eq!(work.profile, "Work");
+        assert_eq!(work.profile_names(), v(&["Default", "Work"]));
+        work.cards = v(&["clock", "docker"]);
+        // Switching saves the layout in use first, then loads the other.
+        let home = work.switched("Default").unwrap();
+        assert_eq!(home.cards, v(&["clock", "media"]));
+        assert_eq!(home.profiles["Work"].cards, v(&["clock", "docker"]));
+        assert_eq!(home.switched("Work").unwrap().cards, v(&["clock", "docker"]));
+        assert!(home.switched("Default").is_none());
+        assert!(home.switched("Nope").is_none());
+        assert_eq!(home.stepped(1).unwrap().profile, "Work");
+        assert_eq!(home.stepped(-1).unwrap().profile, "Work");
+        // Unnamed new profiles count up; names stay unique.
+        assert_eq!(home.created(None).profile, "Profile 2");
+        assert_eq!(home.created(Some("work")).profile, "Profile 2");
+        // Renaming the one in use keeps it in use.
+        let renamed = home.renamed("Default", "Home").unwrap();
+        assert_eq!((renamed.profile.as_str(), renamed.profile_names()), ("Home", v(&["Home", "Work"])));
+        assert!(home.renamed("Default", "work").is_none());
+        assert!(home.renamed("Default", " ").is_none());
+        // Deleting the one in use takes the next into use; the last one stays.
+        let left = home.deleted("Default").unwrap();
+        assert_eq!((left.profile.as_str(), left.cards.clone()), ("Work", v(&["clock", "docker"])));
+        assert_eq!(left.profile_names(), v(&["Work"]));
+        assert!(left.deleted("Work").is_none());
+    }
 
     #[test]
     fn ignores_apps_by_name_or_aumid() {
