@@ -123,6 +123,7 @@ fn main() -> impl std::process::Termination {
         services::brightness::init(&app);
         services::keyboard::init(&app);
         services::self_update::init(&app);
+        services::files::init(&app);
     }
     // The UI sets every widget engine serves: NSH's and Vijver's own `vijver/ui`.
     platform::set_ui_sets(widgets::ui_sets());

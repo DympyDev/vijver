@@ -170,6 +170,8 @@ enum Kind {
     WebSearch,
     /// The folded Hidden section: Enter shows the hidden apps that match.
     More,
+    File,
+    Folder,
 }
 
 impl Kind {
@@ -180,11 +182,13 @@ impl Kind {
             Kind::Calculator => "Calculator",
             Kind::WebSearch => "Web search",
             Kind::More => "Hidden",
+            Kind::File => "File",
+            Kind::Folder => "Folder",
         }
     }
     fn verb(&self) -> &'static str {
         match self {
-            Kind::Application => "Open",
+            Kind::Application | Kind::File | Kind::Folder => "Open",
             Kind::Calculator => "Copy result",
             Kind::WebSearch => "Search",
             Kind::Command => "Run",
@@ -205,6 +209,8 @@ enum Action {
     Copy(String),
     Web(String),
     ShowHidden,
+    /// A file or folder from file search: open it.
+    File(String),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -314,10 +320,40 @@ struct Sources<'a> {
     hidden: &'a [String],
     /// The Hidden section unfolded.
     show_hidden: bool,
+    /// File search's hits for this query (`file_query`).
+    files: &'a [crate::services::files::FileHit],
+}
+
+/// What file search looks for, for this query: after a "/", whatever follows; else the
+/// query itself from three characters on (not a sum the calculator answers). None:
+/// no file search.
+fn file_query(query: &str) -> Option<String> {
+    let q = query.trim();
+    if let Some(rest) = q.strip_prefix('/') {
+        let rest = rest.trim();
+        return (!rest.is_empty()).then(|| rest.to_string());
+    }
+    (q.chars().count() >= 3 && calculate(q).is_none()).then(|| q.to_string())
+}
+
+/// A file search hit as a launcher row: its name, the folder it's in, its own icon.
+fn file_item(hit: &crate::services::files::FileHit) -> Item {
+    let folder = hit.path.rsplit_once('\\').map(|(p, _)| p.to_string());
+    Item {
+        id: format!("file:{}", hit.path),
+        title: hit.name.clone(),
+        subtitle: folder,
+        kind: if hit.folder { Kind::Folder } else { Kind::File },
+        icon_key: Some(format!("exe:{}", hit.path)),
+        glyph: None,
+        keywords: "",
+        confirm: None,
+        action: Action::File(hit.path.clone()),
+    }
 }
 
 fn sections(query: &str, src: &Sources) -> Vec<(&'static str, Vec<Item>)> {
-    let Sources { apps, commands, history, search_url, hidden, show_hidden } = *src;
+    let Sources { apps, commands, history, search_url, hidden, show_hidden, files } = *src;
     let (hidden_apps, apps): (Vec<&App>, Vec<&App>) = apps.iter().partition(|a| hidden.contains(&a.id));
     let app_item = |a: &App| Item {
         id: format!("app:{}", a.id),
@@ -333,6 +369,12 @@ fn sections(query: &str, src: &Sources) -> Vec<(&'static str, Vec<Item>)> {
     let app_items: Vec<Item> = apps.into_iter().map(app_item).collect();
     let all: Vec<Item> = app_items.iter().chain(commands).cloned().collect();
     let q = query.trim();
+    let file_items = || -> Vec<Item> { files.iter().map(file_item).collect() };
+    // "/" first: files only.
+    if q.starts_with('/') {
+        let found = file_items();
+        return if found.is_empty() { Vec::new() } else { vec![("Files", found)] };
+    }
     if q.is_empty() {
         let mut recent: Vec<Item> = all.iter().filter(|i| usage(history, i).is_some()).cloned().collect();
         recent.sort_by(|a, b| boost(usage(history, b)).total_cmp(&boost(usage(history, a))));
@@ -398,6 +440,10 @@ fn sections(query: &str, src: &Sources) -> Vec<(&'static str, Vec<Item>)> {
             },
         ));
     }
+    let found = file_items();
+    if !found.is_empty() {
+        out.push(("Files", found));
+    }
     let encoded: String = q
         .bytes()
         .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
@@ -437,6 +483,10 @@ enum Act {
     Forget,
     /// Installed apps in Windows Settings.
     Uninstall,
+    /// Copy a file's full path.
+    CopyPath(String),
+    /// Windows' "Open with" for a file.
+    OpenWith(String),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -470,6 +520,13 @@ fn actions(section: &str, item: &Item, exe: Option<&str>, pinned: Option<bool>) 
             Some(true) => out.push(entry("Remove from Shortcuts", "", Act::Pin(false))),
             Some(false) => out.push(entry("Add to Shortcuts", "", Act::Pin(true))),
             None => {}
+        }
+    }
+    if let Action::File(path) = &item.action {
+        out.push(entry("Open file location", "", Act::Reveal(path.clone())));
+        out.push(entry("Copy path", "", Act::CopyPath(path.clone())));
+        if item.kind == Kind::File {
+            out.push(entry("Open with…", "", Act::OpenWith(path.clone())));
         }
     }
     if section == "Recent" {
@@ -515,6 +572,14 @@ fn set_hidden(app_id: String, hide: bool) {
         }
         crate::config::set_value(&AppHandle, "launcher.hidden", toml_edit::value(list.into_iter().collect::<toml_edit::Array>()))
     });
+}
+
+/// Windows' "Open with" for a file: pick an app (and keep it as the default, if asked).
+fn open_with(path: &str) -> Result<(), String> {
+    use windows::Win32::UI::Shell::{SHOpenWithDialog, OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OAIF_REGISTER_EXT, OPENASINFO};
+    let file = windows::core::HSTRING::from(path);
+    let info = OPENASINFO { pcszFile: windows::core::PCWSTR(file.as_ptr()), pcszClass: windows::core::PCWSTR::null(), oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_EXEC };
+    unsafe { SHOpenWithDialog(None, &info) }.map_err(|e| e.to_string())
 }
 
 fn blocking(f: impl FnOnce() -> Result<(), String> + Send + 'static) {
@@ -570,6 +635,10 @@ fn run(item: &Item) {
         }
         // Unfolded by the launcher itself (it owns the state).
         Action::ShowHidden => {}
+        Action::File(path) => {
+            hide(false);
+            blocking(move || crate::services::open_uri(&path));
+        }
     }
 }
 
@@ -607,12 +676,37 @@ fn launcher() -> impl IntoElement {
 
     let show_hidden = signal(false);
     let field = element_ref();
+    // File search: asked once typing pauses; its answer counts for the query it was for.
+    let file_results = hub::subscribe::<crate::services::files::FileResults>("file-search");
+    effect(move || {
+        let q = query.get();
+        if let Some(fq) = file_query(&q) {
+            set_timeout(std::time::Duration::from_millis(120), move || {
+                if query.get_untracked() == q {
+                    crate::services::files::search(&fq);
+                }
+            });
+        }
+    });
     let all_sections = move || {
         let launcher = config.get().map(|c| c.launcher).unwrap_or_default();
         let (apps, commands, history) = (apps_list.get(), commands(&theme().id, &config.get().unwrap_or_default().sidebar), history.get());
+        let q = query.get();
+        let files = match (file_query(&q), file_results.get()) {
+            (Some(fq), Some(r)) if r.query == fq => r.hits,
+            _ => Vec::new(),
+        };
         sections(
-            &query.get(),
-            &Sources { apps: &apps, commands: &commands, history: &history, search_url: &launcher.search_url, hidden: &launcher.hidden, show_hidden: show_hidden.get() },
+            &q,
+            &Sources {
+                apps: &apps,
+                commands: &commands,
+                history: &history,
+                search_url: &launcher.search_url,
+                hidden: &launcher.hidden,
+                show_hidden: show_hidden.get(),
+                files: &files,
+            },
         )
     };
     let rows = move || {
@@ -735,6 +829,14 @@ fn launcher() -> impl IntoElement {
             (Act::Uninstall, _) => {
                 blocking(|| crate::services::open_uri("ms-settings:appsfeatures"));
                 hide(false);
+            }
+            (Act::CopyPath(path), _) => {
+                hide(true);
+                blocking(move || crate::services::clipboard::set_text(&path));
+            }
+            (Act::OpenWith(path), _) => {
+                hide(false);
+                blocking(move || open_with(&path));
             }
             _ => {}
         }
@@ -1122,7 +1224,7 @@ mod tests {
         let mut history = std::collections::HashMap::new();
         history.insert("tips".to_string(), Use { count: 3, last: 0 });
         let hidden = ["tips".to_string(), "photos".to_string()];
-        let src = |show_hidden| Sources { apps: &apps, commands: &[], history: &history, search_url: "{query}", hidden: &hidden, show_hidden };
+        let src = |show_hidden| Sources { apps: &apps, commands: &[], history: &history, search_url: "{query}", hidden: &hidden, show_hidden, files: &[] };
 
         // Not in Recent or Applications.
         assert_eq!(titles(&sections("", &src(false))), vec![("Applications", vec!["Paint".to_string()])]);
@@ -1133,6 +1235,31 @@ mod tests {
         assert_eq!(titles(&sections("pho", &src(false)))[0], ("Hidden", vec!["1 hidden app matches".to_string()]));
         assert_eq!(titles(&sections("pho", &src(true)))[0], ("Hidden", vec!["Photos".to_string()]));
         assert!(titles(&sections("paint", &src(false))).iter().all(|(t, _)| *t != "Hidden"));
+    }
+
+    #[test]
+    fn files_follow_the_results_or_stand_alone() {
+        use crate::services::files::FileHit;
+        assert_eq!(file_query("ro"), None);
+        assert_eq!(file_query("road"), Some("road".into()));
+        assert_eq!(file_query("12*3"), None);
+        assert_eq!(file_query("/ ro "), Some("ro".into()));
+        assert_eq!(file_query("/"), None);
+        let apps = [App { id: "road".into(), name: "Roadtrip".into(), icon_key: String::new() }];
+        let history = std::collections::HashMap::new();
+        let files = [FileHit::for_test(r"C:\Users\me\Documents\roadmap.md", false), FileHit::for_test(r"C:\Users\me\Roads", true)];
+        let src = Sources { apps: &apps, commands: &[], history: &history, search_url: "{query}", hidden: &[], show_hidden: false, files: &files };
+        let found = titles(&sections("road", &src));
+        assert_eq!(found.iter().map(|(t, _)| *t).collect::<Vec<_>>(), ["Results", "Files", "Web"]);
+        assert_eq!(found[1].1, ["roadmap.md", "Roads"]);
+        // "/" leaves only the files.
+        assert_eq!(titles(&sections("/road", &src)), vec![("Files", vec!["roadmap.md".to_string(), "Roads".to_string()])]);
+        let item = sections("/road", &src)[0].1[0].clone();
+        assert_eq!((item.subtitle.as_deref(), item.kind.clone()), (Some(r"C:\Users\me\Documents"), Kind::File));
+        let labels = |v: Vec<Entry>| v.into_iter().map(|e| e.label).collect::<Vec<_>>();
+        assert_eq!(labels(actions("Files", &item, None, None)), ["Open", "Open file location", "Copy path", "Open with…"]);
+        let folder = sections("/road", &src)[0].1[1].clone();
+        assert_eq!(labels(actions("Files", &folder, None, None)), ["Open", "Open file location", "Copy path"]);
     }
 
     #[test]
