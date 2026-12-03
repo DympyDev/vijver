@@ -222,7 +222,7 @@ pub fn center() -> impl IntoElement {
             move || {
                 note(vec![
                     ("Notifications need package identity.", true),
-                    ("Windows only lets packaged apps read the notification center. Register the native app's sparse package (native\\scripts\\identity.ps1, Developer Mode on), then restart it.", false),
+                    ("Windows only lets packaged apps read the notification center. With Developer Mode on, run identity.ps1 in Vijver's folder once, then restart Vijver.", false),
                 ])
             },
         ))

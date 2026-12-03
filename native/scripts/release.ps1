@@ -36,7 +36,7 @@ function Set-First($file, $pattern, $replacement) {
     Set-Content $file $re.Replace($content, $replacement, 1) -NoNewline
 }
 Set-First "$native\Cargo.toml" '^version = "[^"]+"' "version = `"$Version`""
-Set-First "$native\Cargo.lock" '(name = "vijver-native"\r?\nversion = )"[^"]+"' "`${1}`"$Version`""
+Set-First "$native\Cargo.lock" '(name = "vijver"\r?\nversion = )"[^"]+"' "`${1}`"$Version`""
 # Windows package versions are four numbers, with no pre-release part.
 Set-First "$native\package\AppxManifest.xml" '(<Identity [^>]*Version=")[^"]+(")' "`${1}$numeric.0`${2}"
 

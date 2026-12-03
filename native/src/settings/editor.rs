@@ -1,7 +1,7 @@
 //! The theme editor (Settings → Appearance → New theme / Customize / Edit; the Svelte
 //! port's `ThemeEditor` and `TokenRow`). Every change shows live across the whole shell
 //! until you save or leave; leaving without saving goes back to the saved theme. Saving
-//! writes a user theme with only the tokens you changed (docs/themes.md).
+//! writes a user theme with only the tokens you changed (the site's Theme tokens page).
 //!
 //! The sections are the semantic tokens (base, type, cards, panels, overlay, controls,
 //! status); Advanced lists every per-element token, derived from those unless set.
@@ -559,9 +559,9 @@ fn sections(ed: Ed) -> View {
         );
     }
 
-    // Advanced: the per-element tokens, then any token the theme sets that Vijver doesn't use
+    // Advanced: the per-element tokens, then any token the theme sets that Vijver doesn't
+    // use (a typo, say), so it can be seen and reset.
     let label_of = |t: &str| derive::element_label(t).map(str::to_string).unwrap_or_else(|| t.to_string());
-    // (from older themes), so it can be seen and reset.
     let mut groups: Vec<(&'static str, Vec<String>)> = theme::ELEMENTS.iter().map(|(name, tokens)| (*name, tokens.iter().map(|(k, _)| k.to_string()).collect())).collect();
     let other: Vec<String> = ed.effective().keys().filter(|k| !semantic.contains(k.as_str()) && !derived.contains(k.as_str())).cloned().collect();
     if !other.is_empty() {
@@ -580,7 +580,7 @@ fn sections(ed: Ed) -> View {
     let content = view()
         .child(when(expanded, move || {
             let mut body = view().child(
-                ui("Single parts of the shell. Each follows the sections above unless you set it here; reset goes back to following them. Tokens under Not used come from older themes and change nothing.", 12.0)
+                ui("Single parts of the shell. Each follows the sections above unless you set it here; reset goes back to following them. Tokens under Not used aren't ones Vijver knows (a typo, or one it no longer uses) and change nothing.", 12.0)
                     .line_height(px(17.0))
                     .opacity(0.55)
                     .mb(px(6.0)),

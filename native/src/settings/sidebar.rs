@@ -202,7 +202,7 @@ fn claude_hooks_field() -> View {
             None => "…".to_string(),
             Some(Err(e)) => e,
             Some(Ok((false, _))) => "Not installed: states are inferred from the session files.".into(),
-            Some(Ok((true, true))) => "Installed for this vijver-rs.exe: exact states.".into(),
+            Some(Ok((true, true))) => "Installed for this copy of Vijver: exact states.".into(),
             Some(Ok((true, false))) => "Installed for another Vijver (the Tauri app's vijver.exe, say).".into(),
         })
     };
@@ -485,7 +485,7 @@ fn install_section() -> View {
                 None => "New widget.".into(),
             }));
             if !i.native {
-                what = what.child(note("It has no native (TSX) version: it will only run in the Tauri app.".into()));
+                what = what.child(note("It has no TSX version (only HTML, for an early Vijver), so it can't run.".into()));
             }
             let asks = &i.asks;
             if asks.is_empty() && !i.open {

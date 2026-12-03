@@ -62,8 +62,8 @@ fn changed() {
 }
 
 fn staging_root() -> Result<PathBuf, String> {
-    // Its own: the Tauri app clears `widget-staging` when it starts, and this one clears this.
-    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("vijver").join("widget-staging-native")).ok_or_else(|| "no local app data folder".into())
+    // Cleared when Vijver starts.
+    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("vijver").join("widget-staging")).ok_or_else(|| "no local app data folder".into())
 }
 
 fn token() -> String {
@@ -408,7 +408,7 @@ pub fn install_offer() {
     let Some(i) = state::get::<Offer>("widget-offer").and_then(|o| o.inspection) else { return };
     let message = match install(&i.token) {
         Ok(_) if i.replaces.is_some() => format!("Updated {} to {}.", i.name, if i.version.is_empty() { "the new version" } else { &i.version }),
-        Ok(_) if !i.native => format!("Installed {}. It has no native version, so it runs in the Tauri app only.", i.name),
+        Ok(_) if !i.native => format!("Installed {}, but it has no TSX version (only HTML, for an early Vijver), so it can't run.", i.name),
         Ok(_) => format!("Installed {}. Switch it on above to show it.", i.name),
         Err(e) => e,
     };
@@ -681,7 +681,7 @@ mod tests {
 
     #[test]
     fn unpack_refuses_escapes_and_finds_the_root() {
-        let dir = std::env::temp_dir().join(format!("vijver-native-zip-test-{}", token()));
+        let dir = std::env::temp_dir().join(format!("vijver-zip-test-{}", token()));
         std::fs::create_dir_all(&dir).unwrap();
         let bad = dir.join("bad.zip");
         make_zip(&bad, &[("../evil.txt", b"x")]);
@@ -696,7 +696,7 @@ mod tests {
 
     #[test]
     fn checks_manifests_as_the_tauri_app() {
-        let dir = std::env::temp_dir().join(format!("vijver-native-check-{}", token()));
+        let dir = std::env::temp_dir().join(format!("vijver-check-{}", token()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("index.tsx"), "x").unwrap();
         let write = |m: &str| std::fs::write(dir.join("widget.json"), m).unwrap();

@@ -1,0 +1,117 @@
+---
+title: Vijver
+description: A Pond-inspired desktop shell for Windows 11, for people who would replace their taskbar.
+template: splash
+head:
+  - tag: title
+    content: Vijver, a desktop shell for Windows 11
+hero:
+  title: A calmer desktop for Windows 11
+  tagline: Vijver is a sidebar shell with widgets, a launcher and themes, for people who would replace their taskbar. It works with LeopardWM, GlazeWM or komorebi, or on its own with Windows desktops.
+  image:
+    html: '<img class="vj-hero" src="/screens/hero.png" width="680" height="910" alt="Vijver''s sidebar with a clock, a workspace minimap, quick toggles and weather, and the calendar open beside it.">'
+  actions:
+    - text: Download
+      link: https://github.com/DympyDev/vijver/releases/latest
+      icon: download
+      variant: primary
+    - text: Get started
+      link: /start/install/
+      icon: right-arrow
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { Image } from 'astro:assets';
+import launcher from '../../assets/screens/launcher.png';
+import settings from '../../assets/screens/settings.png';
+import themes from '../../assets/screens/themes.png';
+import panel from '../../assets/screens/panel.png';
+
+<div class="vj-intro">
+
+*Vijver* is Dutch for pond. It started as a Windows port of [Butterfly Pond](https://github.com/bflycomputer/pond-interface)'s shell and keeps its look and motion, but it's built for Windows: Windows' own notifications, audio, Wi-Fi, Bluetooth, power modes, winget and Start-menu apps. It's one native Rust process, about 140 MB of memory and next to no CPU at idle, and it's free and open source (MIT).
+
+</div>
+
+<CardGrid>
+	<Card title="A sidebar on every screen" icon="seti:layout">
+		Clock and calendar, a minimap of your workspaces, media, notifications, quick toggles and more, in two stacks you arrange. It collapses to a slim column when you need the room.
+	</Card>
+	<Card title="A keyboard launcher" icon="magnifier">
+		Alt+Space for apps, files, sums, themes and session commands, with actions on every result.
+	</Card>
+	<Card title="Themes you can make" icon="seti:css">
+		Five bundled themes, glass or solid, following Windows light and dark if you like, and an editor that fills in a whole palette from two colours.
+	</Card>
+	<Card title="Widgets anyone can write" icon="puzzle">
+		Third-party widgets are a TSX file and a manifest, sandboxed, styled by the theme, and asking before they touch the network or run a program.
+	</Card>
+</CardGrid>
+
+<div class="vj-feature">
+<div class="vj-shot">
+<Image src={launcher} width={launcher.width / 2} height={launcher.height / 2} densities={[1, 2]} alt="The launcher with app results for a search, and the actions of the selected app." />
+</div>
+<div>
+
+## The launcher
+
+Start-menu apps with fuzzy search and recents, files and folders from Everything or Windows' index, a calculator, themes, sidebar profiles and web search. Ctrl+K opens a result's actions: run as administrator, open its location, pin it, hide it, uninstall it.
+
+[More about the launcher](/use/launcher/)
+
+</div>
+</div>
+
+<div class="vj-feature vj-flip">
+<div class="vj-shot">
+<Image src={panel} width={panel.width / 2} height={panel.height / 2} densities={[1, 2]} alt="The battery and power mode panel beside the sidebar." />
+</div>
+<div>
+
+## Panels that feel like part of the desktop
+
+Calendar, battery and power modes, Wi-Fi, sound and Bluetooth open beside the sidebar, and notifications arrive as quiet toasts that stay while you read them.
+
+[The sidebar and its panels](/use/sidebar/)
+
+</div>
+</div>
+
+<div class="vj-feature">
+<div class="vj-shot">
+<Image src={themes} width={themes.width / 2} height={themes.height / 2} densities={[1, 2]} alt="Settings, Appearance: the bundled themes, brightness and the suggested wallpaper." />
+</div>
+<div>
+
+## Your look
+
+Themes are small JSON files of design tokens: colours, fonts, radii, glass. Pick one in Settings, let Vijver follow Windows light and dark, or make your own in the theme editor.
+
+[Themes](/use/themes/)
+
+</div>
+</div>
+
+<div class="vj-feature vj-flip">
+<div class="vj-shot">
+<Image src={settings} width={settings.width / 2} height={settings.height / 2} densities={[1, 2]} alt="The Settings overlay on its Sidebar page." />
+</div>
+<div>
+
+## Settings without a manual
+
+Settings arranges widgets and sidebar profiles with a live preview, picks the window manager and keeps Vijver and your apps up to date. It all lands in one readable `config.toml`.
+
+[Configuration](/reference/configuration/)
+
+</div>
+</div>
+
+## Get it
+
+<CardGrid>
+	<LinkCard title="Install" description="Download the zip, unzip it anywhere and run it." href="/start/install/" />
+	<LinkCard title="Make a widget" description="The widget API: a manifest, a TSX module, Vijver's theme." href="/build/widget-api/" />
+</CardGrid>

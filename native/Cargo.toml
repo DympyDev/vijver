@@ -1,5 +1,5 @@
 [package]
-name = "vijver-native"
+name = "vijver"
 version = "0.3.0"
 description = "Vijver: a Pond-inspired desktop shell for Windows"
 license = "MIT"
@@ -8,11 +8,12 @@ edition = "2024"
 publish = false
 
 [[bin]]
-name = "vijver-rs"
+name = "vijver"
 path = "src/main.rs"
 
 [build-dependencies]
 embed-manifest = "1"
+winresource = "0.1.34"
 
 [dependencies]
 nsh-core = { git = "https://github.com/longbridge/nsh", rev = "54ca221590c001c86d07874f06f7e42954ae39e9" }

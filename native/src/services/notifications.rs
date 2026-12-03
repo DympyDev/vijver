@@ -5,7 +5,7 @@
 //! Action Center holds (Windows keeps the history), dismissing here removes it there,
 //! and new arrivals become Pond's "transient" (inline preview / toast) for 8 s.
 //!
-//! - Needs package identity (`pnpm identity`, see scripts/identity.ps1) and the user's
+//! - Needs package identity (scripts/identity.ps1) and the user's
 //!   "let apps access your notifications" permission. Without them the state says why.
 //! - A notification's own click action can't be invoked from a listener, so activating
 //!   one focuses (or launches) its app and dismisses it.
@@ -322,7 +322,7 @@ pub fn init(app: &AppHandle) {
             });
         };
         if !has_identity() {
-            log::info!("notifications: no package identity (run native/scripts/identity.ps1 and restart)");
+            log::info!("notifications: no package identity (run identity.ps1 and restart)");
             return fail("no-identity");
         }
         let listener = match UserNotificationListener::Current() {

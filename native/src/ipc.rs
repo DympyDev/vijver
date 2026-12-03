@@ -1,22 +1,22 @@
 //! External control, as the Tauri app's `ipc.rs` (same syntax, the commands the
 //! native app has so far):
 //!
-//!   vijver-rs ipc sidebar toggle|expand|collapse
-//!   vijver-rs ipc panel calendar|battery|audio|wifi|bluetooth|notifications   (toggle, on the focused screen)
-//!   vijver-rs ipc volume increase|decrease|muteOutput|muteInput
-//!   vijver-rs ipc media playPause|next|previous
-//!   vijver-rs ipc launcher toggle|show|hide
-//!   vijver-rs ipc theme set <id>   (while following Windows: the current mode's theme)
-//!   vijver-rs ipc config reload
-//!   vijver-rs ipc notifications clear
-//!   vijver-rs ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
-//!   vijver-rs ipc updates check|start
-//!   vijver-rs ipc stopwatch toggle|reset|label <text>
-//!   vijver-rs ipc timer start [minutes]|cancel
-//!   vijver-rs ipc feedback volume|brightness|keyboard   (flash the indicator with the current value)
-//!   vijver-rs ipc app quit
+//!   vijver ipc sidebar toggle|expand|collapse
+//!   vijver ipc panel calendar|battery|audio|wifi|bluetooth|notifications   (toggle, on the focused screen)
+//!   vijver ipc volume increase|decrease|muteOutput|muteInput
+//!   vijver ipc media playPause|next|previous
+//!   vijver ipc launcher toggle|show|hide
+//!   vijver ipc theme set <id>   (while following Windows: the current mode's theme)
+//!   vijver ipc config reload
+//!   vijver ipc notifications clear
+//!   vijver ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
+//!   vijver ipc updates check|start
+//!   vijver ipc stopwatch toggle|reset|label <text>
+//!   vijver ipc timer start [minutes]|cancel
+//!   vijver ipc feedback volume|brightness|keyboard   (flash the indicator with the current value)
+//!   vijver ipc app quit
 //!
-//! A second `vijver-rs` hands its command line to the running one through NSH's
+//! A second `vijver` hands its command line to the running one through NSH's
 //! single instance (`AppOptions::single_instance`: a named mutex and `WM_COPYDATA`)
 //! and exits; the running one reads it with `next_second_instance`.
 
@@ -28,7 +28,7 @@ use crate::cards::SidebarCx;
 use crate::hub::AppHandle;
 use crate::services::{audio, media, stopwatch};
 
-pub const APP_ID: &str = "dev.vijver.native";
+pub const APP_ID: &str = "dev.vijver";
 
 /// `Some(args after "ipc")` if this command line is an IPC call.
 pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Option<Vec<String>> {

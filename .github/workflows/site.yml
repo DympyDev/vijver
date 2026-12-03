@@ -1,0 +1,44 @@
+# The landing page and docs (site/, Astro + Starlight) on GitHub Pages, at
+# vijver-shell.app (site/public/CNAME). Runs on pushes to main that change the site,
+# or by hand (Actions → Site → Run workflow). Pages' source must be "GitHub Actions"
+# (Settings → Pages).
+name: Site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Every page's "Last updated" comes from its git history.
+          fetch-depth: 0
+      - uses: withastro/action@v6
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

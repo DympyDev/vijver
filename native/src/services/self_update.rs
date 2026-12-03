@@ -7,8 +7,8 @@
 //!   offered; pre-releases only with `[updates] prerelease`. Nothing but the request
 //!   itself (and "Vijver/<version>" as the client name) goes to GitHub.
 //! - Installing (Settings → Information, only when asked): download the zip, check it
-//!   against the `.sha256`, take `vijver-rs.exe` out, rename the running exe to
-//!   `vijver-rs.old.exe` (Windows allows renaming a running exe, not replacing it), put
+//!   against the `.sha256`, take `vijver.exe` out, rename the running exe to
+//!   `vijver.old.exe` (Windows allows renaming a running exe, not replacing it), put
 //!   the new one in its place and start it with `after-update <pid>`: it waits for this
 //!   process to quit, then starts as usual and removes the old exe. Only the exe
 //!   changes; the package registration for notifications stays valid.
@@ -83,7 +83,7 @@ fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-/// This exe is a Cargo build (`…\target\release\vijver-rs.exe`).
+/// This exe is a Cargo build (`…\target\release\vijver.exe`).
 fn from_source() -> bool {
     std::env::current_exe().ok().is_some_and(|exe| {
         let parts: Vec<String> = exe.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
@@ -269,7 +269,7 @@ fn cleanup() {
             .flatten()
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("vijver-rs.old") && n.ends_with(".exe")))
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("vijver.old") && n.ends_with(".exe")))
             .collect();
         if olds.iter().all(|p| std::fs::remove_file(p).is_ok() || !p.exists()) {
             break;
@@ -298,10 +298,10 @@ fn download(release: &Release) -> Result<PathBuf, String> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let name = (0..archive.len())
         .filter_map(|i| archive.by_index(i).ok().and_then(|f| f.name().ok().map(|n| n.to_string())))
-        .find(|n| n.rsplit(['/', '\\']).next() == Some("vijver-rs.exe"))
-        .ok_or("the zip has no vijver-rs.exe")?;
+        .find(|n| n.rsplit(['/', '\\']).next() == Some("vijver.exe"))
+        .ok_or("the zip has no vijver.exe")?;
     let mut entry = archive.by_name(&name).map_err(|e| e.to_string())?;
-    let exe = dir.join("vijver-rs.exe");
+    let exe = dir.join("vijver.exe");
     let mut file = std::fs::File::create(&exe).map_err(|e| e.to_string())?;
     std::io::copy(&mut entry, &mut file).map_err(|e| e.to_string())?;
     Ok(exe)
@@ -311,9 +311,9 @@ fn download(release: &Release) -> Result<PathBuf, String> {
 /// to take over once this process quits.
 fn swap(new: &Path) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut old = exe.with_file_name("vijver-rs.old.exe");
+    let mut old = exe.with_file_name("vijver.old.exe");
     if old.exists() && std::fs::remove_file(&old).is_err() {
-        old = exe.with_file_name(format!("vijver-rs.old-{}.exe", now_ms()));
+        old = exe.with_file_name(format!("vijver.old-{}.exe", now_ms()));
     }
     std::fs::rename(&exe, &old).map_err(|e| format!("can't move the running exe aside: {e}"))?;
     if let Err(e) = std::fs::copy(new, &exe) {
@@ -361,7 +361,7 @@ pub fn install(app: &AppHandle) -> Result<(), String> {
     result
 }
 
-/// `vijver-rs after-update <pid>`: the new exe, started by the old one. Waits (a while
+/// `vijver after-update <pid>`: the new exe, started by the old one. Waits (a while
 /// at most) for that process to end, so this one becomes the running instance.
 pub fn wait_for(pid: u32) {
     JUST_UPDATED.store(true, std::sync::atomic::Ordering::SeqCst);

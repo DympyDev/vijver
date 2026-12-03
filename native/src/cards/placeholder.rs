@@ -44,7 +44,7 @@ pub fn needs_native(title: String) -> impl IntoElement {
                 .text_center(),
         )
         .child(
-            label("Needs a native version")
+            label("Needs a TSX version")
                 .text_size(px(11.0))
                 .text_color(tok(|t| fade(t.card_text, 0.45)))
                 .number_of_lines(1)

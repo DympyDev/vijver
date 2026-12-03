@@ -1,5 +1,5 @@
 # Packs a release from native\target\release: dist\vijver-<version>-windows-x64.zip and
-# its .sha256, with vijver-rs.exe, the sparse package and identity.ps1 (for the
+# its .sha256, with vijver.exe, the sparse package and identity.ps1 (for the
 # notification features), a short read-me and the licences. The release workflow
 # (.github/workflows/release.yml) runs it after `cargo build --release`; it runs the same
 # locally.
@@ -13,12 +13,10 @@ $repo = Split-Path $native -Parent
 if (-not $Version) {
     $Version = (Select-String -Path "$native\Cargo.toml" -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
 }
-$exe = "$native\target\release\vijver-rs.exe"
+$exe = "$native\target\release\vijver.exe"
 if (-not (Test-Path $exe)) { throw "No ${exe}: run cargo build --release first." }
 
 $name = "vijver-$Version-windows-x64"
-# In GitHub Actions, the repository the release belongs to.
-$site = if ($env:GITHUB_REPOSITORY) { "https://github.com/$env:GITHUB_REPOSITORY" } else { "the project's repository" }
 $dist = "$repo\dist"
 $stage = "$dist\$name"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
@@ -34,7 +32,7 @@ Copy-Item "$native\assets\fonts\OFL.txt" "$stage\licenses\fonts-ofl.txt"
 @"
 Vijver $Version
 
-A Pond-inspired desktop shell for Windows 11. Start vijver-rs.exe; it runs from any
+A Pond-inspired desktop shell for Windows 11. Start vijver.exe; it runs from any
 folder. To start it at sign-in: Settings > System > Start with Windows.
 
 Unsigned build: on first launch Windows SmartScreen may say it protected your PC.
@@ -48,7 +46,7 @@ Developer Mode (Settings > System > For developers), then in this folder run:
 and restart Vijver. Everything else works without it. Run it again after moving the
 folder, and "pwsh .\identity.ps1 -Remove" undoes it.
 
-Configuration, themes and widgets: the README and docs at $site.
+Configuration, themes and widgets: https://vijver-shell.app
 Licence: MIT (LICENSE.txt); bundled third-party parts in licenses\.
 "@ | Set-Content "$stage\README.txt" -Encoding utf8
 

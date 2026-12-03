@@ -1,0 +1,30 @@
+---
+title: Launcher
+description: Start apps, search files, calculate and run commands from the keyboard.
+---
+
+**Alt+Space** opens the launcher (change the shortcut in **Settings → System**, or `[launcher] hotkey`). Type, then Enter to run the selected result; Escape closes it.
+
+## What it finds
+
+- **Apps** from the Start menu, with fuzzy search. The apps you start most rank first, and with nothing typed the launcher shows your recent ones.
+- **A calculator**: type a sum (`12 * 7 + 3`) and Enter copies the result.
+- **Session commands**: lock, sleep, restart, shut down.
+- **Themes** (`Theme: Sepia`) and **sidebar profiles** (`Profile: Work`).
+- **Web search** for anything else, with the search engine in **Settings → System → Web search** (`[launcher] search_url`, where `{query}` stands for what you typed).
+- **Files and folders**, from three letters on, below the apps. Start with `/` for files only.
+
+## File search
+
+Files come from [Everything](https://www.voidtools.com) when it runs (every drive, instantly), or else from Windows' search index: the folders Windows indexes, your user folders by default, and more in Windows Settings → Privacy & security → Searching Windows. AppData, `node_modules`, hidden dot folders and Windows' own folder are left out.
+
+## Actions
+
+**Ctrl+K**, or a right click on a result, opens its actions:
+
+| Result | Actions |
+|---|---|
+| App | run as administrator (also **Ctrl+Shift+Enter**), open file location, add to the Shortcuts widget, remove from recent (**Ctrl+Del**), hide (**Ctrl+H**), uninstall |
+| File or folder | open file location, copy path, Open with |
+
+A hidden app stays out of the launcher; a search still finds it under *Hidden*, where you can unhide it, as in **Settings → System**.

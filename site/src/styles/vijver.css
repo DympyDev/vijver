@@ -1,0 +1,147 @@
+/* Vijver's look on Starlight: Unthemed's colours (dark) and a light counterpart,
+   Onest for text and Instrument Serif for headings, as the shell draws them. */
+
+@font-face {
+	font-family: 'Onest';
+	src: url('/fonts/onest-latin-400-normal.woff2') format('woff2');
+	font-weight: 400;
+	font-display: swap;
+}
+@font-face {
+	font-family: 'Onest';
+	src: url('/fonts/onest-latin-500-normal.woff2') format('woff2');
+	font-weight: 500;
+	font-display: swap;
+}
+@font-face {
+	font-family: 'Onest';
+	src: url('/fonts/onest-latin-600-normal.woff2') format('woff2');
+	font-weight: 600 700;
+	font-display: swap;
+}
+@font-face {
+	font-family: 'Instrument Serif';
+	src: url('/fonts/instrument-serif-latin-400-normal.woff2') format('woff2');
+	font-weight: 400;
+	font-display: swap;
+}
+
+:root {
+	--sl-font: 'Onest', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+	--vj-display: 'Instrument Serif', Georgia, serif;
+	--sl-content-width: 48rem;
+
+	/* Dark: Unthemed. */
+	--sl-color-accent-low: #2e2540;
+	--sl-color-accent: #b38ae8;
+	--sl-color-accent-high: #e5d3fb;
+	--sl-color-white: #ffffff;
+	--sl-color-gray-1: #f8f9f9;
+	--sl-color-gray-2: #d6d6d6;
+	--sl-color-gray-3: #a6a6a6;
+	--sl-color-gray-4: #6e6e6e;
+	--sl-color-gray-5: #3d3d3d;
+	--sl-color-gray-6: #1d1d1d;
+	--sl-color-black: #121212;
+	--vj-card: #1d1d1d;
+	--vj-outline: rgba(255, 255, 255, 0.1);
+	--vj-good: #cbe25b;
+}
+
+:root[data-theme='light'] {
+	--sl-color-accent-low: #efe5fc;
+	--sl-color-accent: #7a46c4;
+	--sl-color-accent-high: #3b1f63;
+	--sl-color-white: #141414;
+	--sl-color-gray-1: #262626;
+	--sl-color-gray-2: #3d3d3d;
+	--sl-color-gray-3: #5c5c5c;
+	--sl-color-gray-4: #8a8a8a;
+	--sl-color-gray-5: #c9c9c9;
+	--sl-color-gray-6: #ededed;
+	--sl-color-gray-7: #f6f6f6;
+	--sl-color-black: #fbfbfb;
+	--vj-card: #ffffff;
+	--vj-outline: rgba(0, 0, 0, 0.1);
+	--vj-good: #0f7b0f;
+}
+
+/* Headings in the display face, as the shell's settings pages. */
+.sl-markdown-content :is(h1, h2),
+h1#_top,
+.hero h1 {
+	font-family: var(--vj-display);
+	font-weight: 400;
+	letter-spacing: 0;
+}
+.sl-markdown-content h2 {
+	font-size: 1.9rem;
+}
+h1#_top {
+	font-size: 2.8rem;
+}
+
+.site-title {
+	font-family: var(--vj-display);
+	font-weight: 400;
+	font-size: 1.6rem;
+}
+
+/* Cards and code in the sidebar's card shape. */
+.sl-markdown-content :is(pre, .expressive-code .frame),
+.card {
+	border-radius: 12px;
+}
+/* The landing page. */
+.hero {
+	padding-block: 3rem 2rem;
+}
+.hero .vj-hero {
+	max-height: 34rem;
+	width: auto;
+	height: auto;
+	max-width: 100%;
+	border-radius: 18px;
+	filter: drop-shadow(0 20px 40px rgba(0, 0, 0, 0.35));
+}
+.vj-intro {
+	font-size: 1.15rem;
+	color: var(--sl-color-gray-2);
+	max-width: 46rem;
+}
+.vj-feature {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	gap: 2.5rem;
+	align-items: center;
+	margin-block: 4rem;
+}
+.vj-feature.vj-flip {
+	grid-template-columns: 1fr auto;
+}
+.vj-feature.vj-flip > .vj-shot {
+	order: 2;
+}
+.vj-feature > div > :first-child {
+	margin-top: 0;
+}
+@media (max-width: 50rem) {
+	.vj-feature {
+		grid-template-columns: 1fr;
+	}
+	.vj-feature.vj-flip > .vj-shot {
+		order: 0;
+	}
+}
+.vj-shot img {
+	max-width: 100%;
+	height: auto;
+	border-radius: 14px;
+	border: 1px solid var(--vj-outline);
+	box-shadow: 0 16px 40px rgba(0, 0, 0, 0.3);
+}
+
+.sl-markdown-content table {
+	display: table;
+	width: 100%;
+}

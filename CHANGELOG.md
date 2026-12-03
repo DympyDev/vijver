@@ -5,7 +5,15 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 ## [Unreleased]
 
 ### Added
-- A Quick toggles widget: tiles for Wi-Fi, Bluetooth, mobile data, airplane mode, mobile hotspot, Do Not Disturb, night light, dark mode, keep awake and mute (speakers and microphone), each one optional in the widget's settings. A right click opens the toggle's panel or Windows Settings page, and `vijver-rs ipc toggle <name> [on|off]` switches one from a hotkey tool. While Windows' Do Not Disturb is on, Vijver holds its toasts back too.
+- A Quick toggles widget: tiles for Wi-Fi, Bluetooth, mobile data, airplane mode, mobile hotspot, Do Not Disturb, night light, dark mode, keep awake and mute (speakers and microphone), each one optional in the widget's settings. A right click opens the toggle's panel or Windows Settings page, and `vijver ipc toggle <name> [on|off]` switches one from a hotkey tool. While Windows' Do Not Disturb is on, Vijver holds its toasts back too.
+- An app icon: the ripple from [vijver-shell.app](https://vijver-shell.app), on the exe and the package.
+- The docs moved to [vijver-shell.app](https://vijver-shell.app).
+
+### Changed
+- Everything is called Vijver now: the exe is `vijver.exe` (so the command line is `vijver ipc …`), Task Manager and Startup apps show "Vijver", and the log is `%LOCALAPPDATA%\vijver\logs\vijver.log`. **Updating from 0.3 or earlier:** download this release by hand once (the older updater looks for `vijver-rs.exe` and stops), unzip it, run `pwsh .\identity.ps1` again in the new folder if you use notifications (it removes the old "VijverNative" registration), and start it; with Start with Windows on, the new copy replaces the old sign-in entry when it starts. Your settings in `%APPDATA%\vijver` stay as they are.
+
+### Removed
+- The `"translucent": true/false` spelling in theme files, from before `"style": "glass"` and `"solid"`; and the `widgets-native` widget folder from the time of the Tauri app.
 
 ## [0.3.0] - 2026-12-03
 

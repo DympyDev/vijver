@@ -1,4 +1,4 @@
-//! Themes, read from the same files as the Tauri app (docs/themes.md, format 2):
+//! Themes, from the bundled files and `%APPDATA%\vijver\themes` (the site's Theme tokens page):
 //! the bundled JSON in `src-tauri/themes` and the user's `%APPDATA%\vijver\themes`.
 //! Instead of CSS variables the semantic tokens become one typed [`Theme`], held in
 //! a signal every component reads, so a theme change restyles the shell without a
@@ -126,12 +126,7 @@ fn load_tokens(id: &str) -> (bool, Tokens, String) {
         match file.get("style").and_then(Value::as_str) {
             Some("glass") => glass = Some(true),
             Some("solid") => glass = Some(false),
-            // The pre-format-1 spelling.
-            _ => {
-                if let Some(t) = file.get("translucent").and_then(Value::as_bool) {
-                    glass = Some(t);
-                }
-            }
+            _ => {}
         }
     }
     let label = chain.first().and_then(|(_, f)| f.get("label").and_then(Value::as_str)).unwrap_or(id).to_string();
@@ -621,11 +616,7 @@ pub fn paste() -> Result<Draft, String> {
     if !file.get("tokens").is_some_and(Value::is_object) {
         return Err(not_theme());
     }
-    let glass = match file.get("style").and_then(Value::as_str) {
-        Some("solid") => false,
-        Some(_) => true,
-        None => file.get("translucent").and_then(Value::as_bool).unwrap_or(true),
-    };
+    let glass = file.get("style").and_then(Value::as_str) != Some("solid");
     Ok(Draft {
         id: None,
         label: file.get("label").and_then(Value::as_str).unwrap_or("Pasted theme").to_string(),

@@ -28,8 +28,8 @@ pub fn local_dir() -> PathBuf {
     base.join("vijver")
 }
 
-/// The log: `%LOCALAPPDATA%\vijver\logs\vijver-native.log` (the Tauri app's is
+/// The log: `%LOCALAPPDATA%\vijver\logs\vijver.log` (the Tauri app's is
 /// `%LOCALAPPDATA%\dev.vijver.shell\logs\vijver.log`).
 pub fn log_file() -> PathBuf {
-    local_dir().join("logs").join("vijver-native.log")
+    local_dir().join("logs").join("vijver.log")
 }

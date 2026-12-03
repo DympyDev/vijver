@@ -43,7 +43,7 @@ pub fn init(to_file: bool) {
         default(info);
     }));
     if to_file {
-        log::info!("vijver-rs {} started; config in {}, log in {}", env!("CARGO_PKG_VERSION"), crate::paths::config_dir().display(), crate::paths::log_file().display());
+        log::info!("Vijver {} started; config in {}, log in {}", env!("CARGO_PKG_VERSION"), crate::paths::config_dir().display(), crate::paths::log_file().display());
     }
 }
 

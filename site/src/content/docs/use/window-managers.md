@@ -1,0 +1,28 @@
+---
+title: Window managers
+description: Vijver's workspace minimap with LeopardWM, GlazeWM, komorebi or Windows desktops.
+---
+
+The Workspaces widget (the minimap) shows your workspaces and their windows, and follows the window manager you use. Pick it in **Settings → System → Window manager**, or with `window_manager` in `config.toml`:
+
+```toml
+window_manager = "auto"   # or "leopardwm", "glazewm", "komorebi", "windows"
+```
+
+*Auto* uses LeopardWM, GlazeWM or komorebi, whichever is running, and otherwise Windows' own virtual desktops. It switches when one starts or stops, so quitting your tiling window manager falls back to Windows desktops.
+
+| Window manager | Workspaces | Drag windows | How Vijver talks to it |
+|---|---|---|---|
+| [LeopardWM](https://github.com/jcardama/LeopardWM) (a niri-style scrolling tiler) | the nine workspaces, those in use | yes | `lwm query` / `lwm subscribe` |
+| [GlazeWM](https://github.com/glzr-io/glazewm) | its active workspaces, in its order; the spare row is the next free number | yes | the `glazewm` CLI (`query monitors`, `sub`, `command`) |
+| [komorebi](https://github.com/LGUG2Z/komorebi) | every workspace on each screen, empty ones too | yes | `komorebic state`, and a named pipe it writes changes to (`komorebic subscribe-pipe`) |
+| Windows desktops | every desktop, on every screen with that screen's windows; the spare row starts a new desktop | no: Windows has no documented way to move another app's window to a desktop | the registry (desktops and names) and `IVirtualDesktopManager` |
+
+## Using the minimap
+
+- Click a workspace to go to it, or a window to focus it.
+- Rest the pointer on a workspace to see every window on it beside the sidebar, with its title and app; click one to focus it.
+- Drag a window to another workspace or position (where the window manager can move windows).
+- The spare row, the empty workspace after the ones in use, starts a new one (`spare_row` in the widget's settings).
+
+Sidebar profiles can follow the workspace: link workspaces to a profile in **Settings → Sidebar** and switching to one brings that profile into use ([Widgets → Profiles](/use/widgets/#profiles)).

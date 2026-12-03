@@ -1,0 +1,44 @@
+---
+title: Command line
+description: Control a running Vijver from scripts, hotkey tools or your window manager.
+---
+
+A second `vijver.exe` hands its arguments to the running one and exits, so these work from scripts, hotkey tools (AutoHotkey, PowerToys) or a window manager's key bindings. With no Vijver running, they say so and exit with code 1.
+
+```text
+vijver ipc sidebar toggle|expand|collapse
+vijver ipc panel calendar|battery|audio|wifi|bluetooth|notifications
+vijver ipc settings toggle|close|open [appearance|sidebar|system|information|updates|theme-editor]
+vijver ipc launcher toggle|show|hide
+vijver ipc volume increase|decrease|muteOutput|muteInput
+vijver ipc media playPause|next|previous
+vijver ipc feedback volume|brightness|keyboard
+vijver ipc stopwatch toggle|reset|label <text>
+vijver ipc timer start [minutes]|cancel
+vijver ipc notifications clear
+vijver ipc toggle <name> [on|off]
+vijver ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
+vijver ipc updates check|start [id …]
+vijver ipc theme set <id>
+vijver ipc profile set <name>|next|previous
+vijver ipc config reload
+vijver ipc app quit
+```
+
+| Command | What it does |
+|---|---|
+| `sidebar` | collapse or expand the sidebar on the screen you're working on |
+| `panel` | open or close a panel beside that sidebar |
+| `settings` | open Settings, optionally on a page |
+| `launcher` | the launcher (Alt+Space by default) |
+| `volume`, `media` | the default output and input, and whatever is playing |
+| `feedback` | show an indicator without changing anything |
+| `stopwatch`, `timer` | the Stopwatch widget's stopwatch and timer |
+| `notifications clear` | dismiss every notification |
+| `toggle` | a quick toggle: `wifi`, `bluetooth`, `mobile`, `airplane`, `hotspot`, `dnd`, `night_light`, `dark_mode`, `keep_awake`, `mute` or `mic_mute`; without `on` or `off` it switches to the other state ([Widgets → Quick toggles](/use/widgets/#widget-notes)) |
+| `installs update` | report an install's progress on the Installs widget, for your own install scripts |
+| `updates` | look for app updates through winget, or install them (all, or the winget ids given) |
+| `theme set` | use a theme (while following Windows light and dark: for the current mode) |
+| `profile` | switch the sidebar profile |
+| `config reload` | read `config.toml` again (Vijver also does when the file changes) |
+| `app quit` | quit Vijver |

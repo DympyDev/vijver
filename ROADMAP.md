@@ -18,6 +18,7 @@ Decided in November 2026: the name stays Vijver. It's for tech-savvy Windows use
 
 - **next**: Hands-on checks for the window-manager adapters: GlazeWM and komorebi against a real install (both are built from their source-documented formats and unit-tested, but never run against the WM), and switching or starting a desktop on Windows desktops.
 - **planned**: Guidelines and an SDK for widget authors: a guidelines page on the docs site (spacing, tokens, states, the collapsed sidebar, do's and don'ts), an npm package with the `vijver/ui` types and components, a `create-vijver-widget` template, and a dev command that live-reloads a widget into Vijver.
+- **planned** (with the SDK): Widget commands from the command line under one namespace, `vijver ipc widget <widget-id> <command> [args]`, open to third-party widgets too (a widget declares its commands in `widget.json` and hears them through `host.on("command", …)`). The built-in widgets' commands (`stopwatch`, `timer`, `toggle`) move there, with the old forms kept as aliases for a while.
 
 ## Themes
 
@@ -41,7 +42,7 @@ Decided in November 2026: the name stays Vijver. It's for tech-savvy Windows use
 
 Builds are meant to ship as GitHub releases so others can use Vijver.
 
-- **planned**: A landing page and docs site: what Vijver is, screenshots, download, and the user docs (config, themes, widgets, IPC) that now live in `docs/`. Home for the online theme editor (Themes).
+- **next**: The landing page and docs site at vijver-shell.app (Astro + Starlight in `site/`, deployed by GitHub Pages): built, waiting for the domain's DNS and Pages to be switched on. Home for the widget guidelines and the online theme editor next.
 - **planned** (after the unsigned releases): An installer with a signed sparse package, so notifications work without Developer Mode and the identity script. Without signing the releases still run, but Windows SmartScreen warns on first launch and the notification features need the manual setup.
 - **idea**: A smaller exe (NSH features off, `opt-level = "s"`, widgets compiled at install time instead of shipping the bundler).
 - **idea**: Get the NSH patches (`native/patches/`) upstream, so Vijver builds against NSH as released.

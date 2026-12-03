@@ -301,12 +301,14 @@ fn suggested_wallpaper() -> View {
 
 // ---------- System ----------
 
-/// Start with Windows: `vijver-rs.exe` in the current user's Run key, under its own
-/// name (the Tauri app keeps its own entry), following `[startup] autostart`.
+/// Start with Windows: `vijver.exe` in the current user's Run key under "Vijver",
+/// following `[startup] autostart` (applied at every start too, so a moved or updated
+/// copy puts its own path there).
 ///
 /// A debug build leaves the Run key alone (it runs on a test config, next to the copy
 /// that should start at sign-in). Off removes the entry only when it names this exe, so
-/// another copy with autostart off doesn't take away the one that's set up.
+/// another copy with autostart off doesn't take away the one that's set up. On also
+/// removes "Vijver (native)", the entry Vijver 0.3 and earlier wrote.
 pub fn apply_autostart(on: bool) {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, REG_SZ};
     use windows::core::{HSTRING, w};
@@ -315,11 +317,12 @@ pub fn apply_autostart(on: bool) {
         return;
     }
     let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-    let name = w!("Vijver (native)");
+    let name = w!("Vijver");
     let Ok(exe) = std::env::current_exe() else { return };
     let value = format!("\"{}\"", exe.display());
     unsafe {
         if on {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, key, w!("Vijver (native)"));
             let value = HSTRING::from(value);
             let bytes = std::slice::from_raw_parts(value.as_ptr() as *const u8, (value.len() + 1) * 2);
             let r = RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ.0, Some(bytes.as_ptr() as *const _), bytes.len() as u32);

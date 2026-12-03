@@ -9,7 +9,7 @@
 //!   allowed, in its folder, without a window, in a job object that ends it with
 //!   Vijver; it restarts when the widget's files change (`widget_watch`) and after a
 //!   crash (1, 2, 4 … 30 s), and gives up after 5 quick crashes in a row. JSON
-//!   lines, as in the Tauri app (docs/widget-api.md), so the same backend serves
+//!   lines, as in the Tauri app (the site's Widget API page), so the same backend serves
 //!   both: `{"type":"state","data":…}` reaches the widget as
 //!   `host.on("backend", …)`; `await host.call("backend.call", { method, params })`
 //!   sends `{"type":"request",…}` and resolves with its `reply`; settings go to it at

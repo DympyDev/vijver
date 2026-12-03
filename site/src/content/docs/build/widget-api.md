@@ -1,6 +1,9 @@
-# Widget API
+---
+title: Widget API
+description: Make a third-party widget for Vijver's sidebar in TSX.
+---
 
-A third-party widget is a folder with a `widget.json` and one TSX module. Vijver compiles the module itself (no Node, no build step), runs it in a sandboxed engine of its own inside its card, and gives it Vijver's theme and controls, so it looks like the built-in cards under every theme. The [Counter example](../examples/widgets/counter) is a complete one in about 40 lines.
+A third-party widget is a folder with a `widget.json` and one TSX module. Vijver compiles the module itself (no Node, no build step), runs it in a sandboxed engine of its own inside its card, and gives it Vijver's theme and controls, so it looks like the built-in cards under every theme. The [Counter example](https://github.com/DympyDev/vijver/tree/main/examples/widgets/counter) is a complete one in about 40 lines.
 
 ## The folder
 
@@ -77,7 +80,7 @@ export default function Counter() {
 - **Settings.** `host.params.settings` holds the values when it starts (defaults under what you set); `host.on("settings", …)` hears every change.
 - **Badge.** `host.post("badge", "3")` shows up to four characters on the collapsed card; `null` clears it.
 - **Storage.** `Storage.getItem` / `setItem` keep data per widget, in `%APPDATA%\vijver\widget-data\<id>`.
-- **Log.** `host.post("log", "…")` writes a line to Vijver's log (`%LOCALAPPDATA%\vijver\logs\vijver-native.log`).
+- **Log.** `host.post("log", "…")` writes a line to Vijver's log (`%LOCALAPPDATA%\vijver\logs\vijver.log`).
 - **Keyboard.** Text fields (`Input`) take the keyboard while they're focused and give it back to the window you came from afterwards.
 
 ## Programs and backends

@@ -1,4 +1,4 @@
-//! Theme tokens, format 2 (docs/themes.md), for the theme editor.
+//! Theme tokens, format 2 (the site's Theme tokens page), for the theme editor.
 //!
 //! A theme sets a small set of *semantic* tokens (base colours, cards, panels, the
 //! overlay, controls, status). A curated set of *per-element* tokens

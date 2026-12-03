@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<!-- Embedded into vijver-rs.exe by build.rs. The <msix> element ties the exe to the
+<!-- Embedded into vijver.exe by build.rs. The <msix> element ties the exe to the
      sparse package in package/AppxManifest.xml, which gives it package identity once
      that package is registered (scripts/identity.ps1). Without the registration the
      exe simply runs unpackaged. Common Controls v6; NSH sets DPI awareness itself. -->
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-  <assemblyIdentity version="1.0.0.0" name="VijverNative" />
+  <assemblyIdentity version="1.0.0.0" name="Vijver" />
   <dependency>
     <dependentAssembly>
       <assemblyIdentity
@@ -19,6 +19,6 @@
   </dependency>
   <msix xmlns="urn:schemas-microsoft-com:msix.v1"
         publisher="CN=VijverDev"
-        packageName="VijverNative"
-        applicationId="VijverNative" />
+        packageName="Vijver"
+        applicationId="Vijver" />
 </assembly>

@@ -1,6 +1,6 @@
 //! Pond's installs/SidebarCard.qml (the Svelte port's `InstallsCard.svelte`): one 40 px
 //! row per install (winget upgrades started from the updates, or anything fed through
-//! `vijver-rs ipc installs update`). Hidden while there are none. Finished rows can be
+//! `vijver ipc installs update`). Hidden while there are none. Finished rows can be
 //! dismissed on hover; an installed app opens from its name.
 
 use crate::hub::{self, AppHandle};

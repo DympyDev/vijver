@@ -1,0 +1,24 @@
+---
+title: Updates
+description: How Vijver updates itself, and what its version numbers mean.
+---
+
+Vijver updates itself from its [GitHub releases](https://github.com/DympyDev/vijver/releases). It checks shortly after it starts and every six hours, and a new version shows on **Settings → Information**, with an *Update* badge on that card.
+
+**Update** downloads the release's zip, checks it against the release's `.sha256`, puts the new `vijver.exe` in place of the running one and restarts. Once it's back, a notification says which version you're on; clicking it opens the release's notes.
+
+```toml
+[updates]
+check = true        # false: never look for new versions
+prerelease = false  # true: also offer pre-releases such as 0.4.0-beta.1
+```
+
+What changed in each version is in the [changelog](https://github.com/DympyDev/vijver/blob/main/CHANGELOG.md) and on each release's page.
+
+## Version numbers
+
+Vijver follows [semantic versioning](https://semver.org), below 1.0 for now: a minor version (0.4.0) brings features and may change config or behaviour, a patch version (0.4.1) only fixes, and a `-` makes a pre-release (`0.4.0-beta.1`).
+
+## App updates
+
+Separate from Vijver's own updates, Vijver also finds updates for your other apps through winget. The updates badge in **Settings** opens a list of them with a checkbox each; **Update** installs the ticked ones, and their progress shows in the Installs widget.

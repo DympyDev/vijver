@@ -58,18 +58,18 @@ const CAPABILITIES: &str = r#"{
 }"#;
 
 fn main() -> impl std::process::Termination {
-    // `vijver-rs update-worker <plan> <events>`: the elevated winget helper started by
+    // `vijver update-worker <plan> <events>`: the elevated winget helper started by
     // "Update" (services/installs.rs). It never starts the shell.
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("update-worker") && args.len() == 4 {
         std::process::exit(services::installs::worker_main(std::path::Path::new(&args[2]), std::path::Path::new(&args[3])));
     }
-    // `vijver-rs hook`: a Claude Code hook (services/claude_hooks.rs). Records the
+    // `vijver hook`: a Claude Code hook (services/claude_hooks.rs). Records the
     // session's state from stdin and exits at once; never starts the shell.
     if args.get(1).map(String::as_str) == Some("hook") {
         std::process::exit(services::claude_hooks::hook_main());
     }
-    // `vijver-rs after-update <pid>`: the new exe a self-update put in place, started by
+    // `vijver after-update <pid>`: the new exe a self-update put in place, started by
     // the old one (services/self_update.rs). It waits for that one to quit, then starts
     // the shell as usual.
     if args.get(1).map(String::as_str) == Some("after-update") {
@@ -79,7 +79,7 @@ fn main() -> impl std::process::Termination {
     }
     // Only the launch that runs the shell writes the log file.
     logging::init(!ipc::running() && ipc::parse(std::env::args()).is_none());
-    // `vijver-rs ipc …` with no instance running: say so instead of starting a shell.
+    // `vijver ipc …` with no instance running: say so instead of starting a shell.
     // (With one running, NSH forwards the whole command line to it and exits.)
     if ipc::parse(std::env::args()).is_some() && !ipc::running() {
         // A release build has no console of its own: write to the one it was run from.
@@ -88,7 +88,7 @@ fn main() -> impl std::process::Termination {
         unsafe {
             let _ = windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS);
         }
-        eprintln!("vijver-rs is not running");
+        eprintln!("Vijver is not running");
         std::process::exit(1);
     }
     // The services run on their own threads, as in the Tauri app, and publish into

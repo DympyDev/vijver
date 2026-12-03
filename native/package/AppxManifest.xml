@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Sparse package for the native experiment (native/): identity only, apart from the
-     Tauri app's "Vijver" package so both can be registered. vijver-rs.exe stays where it was built (the external
-     location); see native/scripts/identity.ps1. Identity is what UserNotificationListener needs. -->
+<!-- Vijver's sparse package: identity only. vijver.exe stays where it is (the external
+     location: an unzipped release, or a Cargo target folder); see scripts/identity.ps1.
+     Identity is what UserNotificationListener needs, and DisplayName is the name Task
+     Manager shows. -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
@@ -9,9 +10,9 @@
   xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap uap3 uap10 rescap">
-  <Identity Name="VijverNative" Publisher="CN=VijverDev" Version="0.3.0.0" ProcessorArchitecture="x64" />
+  <Identity Name="Vijver" Publisher="CN=VijverDev" Version="0.3.0.0" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>Vijver (native)</DisplayName>
+    <DisplayName>Vijver</DisplayName>
     <PublisherDisplayName>Vijver</PublisherDisplayName>
     <Logo>logo.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
@@ -28,9 +29,9 @@
     <uap3:Capability Name="userNotificationListener" />
   </Capabilities>
   <Applications>
-    <Application Id="VijverNative" Executable="vijver-rs.exe"
+    <Application Id="Vijver" Executable="vijver.exe"
                  uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
-      <uap:VisualElements DisplayName="Vijver (native)" Description="Vijver shell, native experiment"
+      <uap:VisualElements DisplayName="Vijver" Description="A desktop shell for Windows 11"
                           BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png"
                           AppListEntry="none" />
     </Application>
