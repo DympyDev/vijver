@@ -10,6 +10,7 @@
 //! [`Caps`] say, and the cards leave out (Windows can't move another app's window to a
 //! desktop, so the minimap has no drag there).
 
+mod follow;
 pub mod glaze;
 pub mod komorebi;
 pub mod leopard;
@@ -255,10 +256,11 @@ pub fn publish(app: &AppHandle, generation: u64, snapshot: Snapshot) {
                 s.last_focused.insert(loc, f);
             }
         }
-        s.snapshot = snapshot;
+        s.snapshot = snapshot.clone();
         s.view()
     };
     hub::publish(app, "workspaces", &view);
+    follow::follow(app, &snapshot);
 }
 
 /// The adapter can't reach its WM (not running, or gone).
@@ -351,6 +353,7 @@ pub fn init(app: &AppHandle) {
                     s.last_focused.clear();
                 }
                 log::info!("window manager: {}", want.name());
+                follow::reset();
                 unavailable(&app, generation);
                 let app = app.clone();
                 std::thread::spawn(move || want.run(&app, generation));

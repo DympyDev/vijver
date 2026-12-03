@@ -34,6 +34,15 @@ bottom = []
 hide_collapsed = []
 ```
 
+**Profiles per workspace.** Under the profile bar, *Workspaces* links workspaces to the profile in use: their numbers as the minimap shows them, or their names, separated by commas (Enter saves). Switching to a linked workspace on the screen you're working on brings its profile into use, with any window manager. A workspace without a link keeps the profile in use, and a profile you pick by hand stays until you move to another workspace or screen. A workspace links to one profile at a time; linking it to another moves it.
+
+```toml
+[sidebar.workspace_profiles]
+1 = "Work"
+3 = "Work"
+Web = "Home"
+```
+
 A setting you never changed isn't written; the widget uses its default. A value of the wrong type (a typo in the file) also falls back to the default.
 
 ## Settings

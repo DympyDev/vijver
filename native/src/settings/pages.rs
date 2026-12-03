@@ -303,22 +303,39 @@ fn suggested_wallpaper() -> View {
 
 /// Start with Windows: `vijver-rs.exe` in the current user's Run key, under its own
 /// name (the Tauri app keeps its own entry), following `[startup] autostart`.
+///
+/// A debug build leaves the Run key alone (it runs on a test config, next to the copy
+/// that should start at sign-in). Off removes the entry only when it names this exe, so
+/// another copy with autostart off doesn't take away the one that's set up.
 pub fn apply_autostart(on: bool) {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW, RegSetKeyValueW, REG_SZ};
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, REG_SZ};
     use windows::core::{HSTRING, w};
+    if cfg!(debug_assertions) {
+        log::info!("autostart {on}: a debug build leaves the Run key alone");
+        return;
+    }
     let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
     let name = w!("Vijver (native)");
+    let Ok(exe) = std::env::current_exe() else { return };
+    let value = format!("\"{}\"", exe.display());
     unsafe {
         if on {
-            let Ok(exe) = std::env::current_exe() else { return };
-            let value = HSTRING::from(format!("\"{}\"", exe.display()));
+            let value = HSTRING::from(value);
             let bytes = std::slice::from_raw_parts(value.as_ptr() as *const u8, (value.len() + 1) * 2);
             let r = RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ.0, Some(bytes.as_ptr() as *const _), bytes.len() as u32);
             if r.is_err() {
                 log::warn!("autostart: {r:?}");
             }
         } else {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, key, name);
+            let mut buf = [0u16; 1024];
+            let mut len = (buf.len() * 2) as u32;
+            let current = RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
+                .ok()
+                .ok()
+                .map(|_| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]));
+            if current.is_some_and(|c| c.eq_ignore_ascii_case(&value)) {
+                let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, key, name);
+            }
         }
     }
 }

@@ -848,7 +848,7 @@ fn profile_bar(c: impl Fn() -> Config + Copy + 'static) -> View {
         .bg(tok(|t| fade(t.panel_text, 0.08)))
         .flex_shrink(1.0)
         .child(each(names, |n: &String| n.clone(), move |n, _| segment(n)));
-    view()
+    let bar = view()
         .h(px(44.0))
         .flex_row()
         .items_center()
@@ -888,7 +888,40 @@ fn profile_bar(c: impl Fn() -> Config + Copy + 'static) -> View {
         .child(pill("Delete", false, move || {
             let name = sidebar().profile;
             change_profiles(move |s| s.deleted(&name));
-        }).hide_if(move || renaming.get() || names().len() < 2))
+        }).hide_if(move || renaming.get() || names().len() < 2));
+    // The workspaces that bring this profile into use. Made again when the profile or its
+    // links change, as a field takes its text when it's made.
+    let links = move || sidebar().workspaces_of(&sidebar().profile).join(", ");
+    let workspaces = view()
+        .gap(px(6.0))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(ui("Workspaces", 14.0).mr(px(6.0)).opacity(0.7))
+                .child(view().flex_1().child(each(
+                    move || vec![(sidebar().profile, links())],
+                    |(p, l): &(String, String)| format!("{p}|{l}"),
+                    move |key, _| {
+                        let (profile, current) = key.get_untracked();
+                        field(move || current.clone(), "Numbers or names, like 1, 3 or Web", move |text| {
+                            let list: Vec<String> = text.split(',').map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect();
+                            let profile = profile.clone();
+                            change_profiles(move |s| Some(s.linked(&profile, &list)));
+                        })
+                    },
+                ))),
+        )
+        .child(
+            ui(
+                "Switching to one of these workspaces (on the screen you're working on) brings this profile into use. Numbers are the minimap's; Enter saves. A workspace with no profile keeps the one in use.",
+                12.0,
+            )
+            .line_height(px(17.0))
+            .opacity(0.55),
+        );
+    view().gap(px(8.0)).child(bar).child(workspaces)
 }
 
 fn save_value(key: &'static str, value: toml_edit::Item) {

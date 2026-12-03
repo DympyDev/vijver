@@ -4,6 +4,12 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Added
+- Sidebar profiles that follow the workspace: link workspaces (by number or name) to a profile in Settings → Sidebar, and switching to one brings that profile into use, with any window manager. Unlinked workspaces keep the profile in use.
+
+### Fixed
+- Turning "Start with Windows" off in one copy of Vijver no longer removes another copy's sign-in entry, and debug builds leave it alone.
+
 ## [0.1.0] - 2026-11-29
 
 The first release.

@@ -48,6 +48,10 @@ pub struct SidebarConfig {
     /// Every profile's layout, `[sidebar.profiles.<name>]`. The one in use may be
     /// behind (the lists above are its layout); switching saves it first.
     pub profiles: BTreeMap<String, Layout>,
+    /// Workspaces that bring a profile into use when they become the focused screen's
+    /// active one, `[sidebar.workspace_profiles]`: a workspace's number as the minimap
+    /// shows it ("1") or its name, to a profile's name.
+    pub workspace_profiles: BTreeMap<String, String>,
 }
 
 /// A sidebar profile: which widgets show, in which stack and order, and which fold
@@ -143,6 +147,9 @@ impl SidebarConfig {
         if s.profile == old {
             s.profile = new.to_string();
         }
+        for p in s.workspace_profiles.values_mut().filter(|p| *p == old) {
+            *p = new.to_string();
+        }
         Some(s)
     }
 
@@ -161,7 +168,35 @@ impl SidebarConfig {
             self.saved()
         };
         s.profiles.remove(name);
+        s.workspace_profiles.retain(|_, p| p != name);
         Some(s)
+    }
+
+    /// The workspaces linked to `profile`, numbers first in order, then names.
+    pub fn workspaces_of(&self, profile: &str) -> Vec<String> {
+        let mut keys: Vec<String> = self.workspace_profiles.iter().filter(|(_, p)| *p == profile).map(|(k, _)| k.clone()).collect();
+        keys.sort_by_key(|k| (k.parse::<u64>().map_or(1, |_| 0), k.parse::<u64>().unwrap_or(0), k.to_lowercase()));
+        keys
+    }
+
+    /// With exactly `workspaces` linked to `profile` (a workspace linked to another
+    /// profile moves to this one). Blank entries are dropped.
+    pub fn linked(&self, profile: &str, workspaces: &[String]) -> Self {
+        let mut s = self.clone();
+        s.workspace_profiles.retain(|_, p| p != profile);
+        for w in workspaces.iter().map(|w| w.trim()).filter(|w| !w.is_empty()) {
+            // One spelling per workspace: "web" replaces a "Web" linked elsewhere.
+            s.workspace_profiles.retain(|k, _| !k.eq_ignore_ascii_case(w));
+            s.workspace_profiles.insert(w.to_string(), profile.to_string());
+        }
+        s
+    }
+
+    /// The profile linked to workspace `index` (0-based; linked by its number, index + 1)
+    /// or to its name. A name wins over a number.
+    pub fn profile_for(&self, index: usize, name: Option<&str>) -> Option<&String> {
+        let by_name = name.and_then(|n| self.workspace_profiles.iter().find(|(k, _)| k.eq_ignore_ascii_case(n.trim())).map(|(_, p)| p));
+        by_name.or_else(|| self.workspace_profiles.get(&(index + 1).to_string())).filter(|p| self.profile_names().contains(p))
     }
 }
 
@@ -322,6 +357,7 @@ impl Default for SidebarConfig {
             screens: "all".into(),
             profile: "Default".into(),
             profiles: BTreeMap::new(),
+            workspace_profiles: BTreeMap::new(),
         }
     }
 }
@@ -478,6 +514,15 @@ fn save_profiles(app: &AppHandle, s: &SidebarConfig) -> Result<(), String> {
         }
         let sidebar = doc["sidebar"].as_table_mut().ok_or("sidebar is not a table")?;
         sidebar.insert("profiles", toml_edit::Item::Table(all));
+        if s.workspace_profiles.is_empty() {
+            sidebar.remove("workspace_profiles");
+        } else {
+            let mut links = toml_edit::Table::new();
+            for (workspace, profile) in &s.workspace_profiles {
+                links.insert(workspace, toml_edit::value(profile.as_str()));
+            }
+            sidebar.insert("workspace_profiles", toml_edit::Item::Table(links));
+        }
         Ok(())
     })
 }
@@ -504,6 +549,26 @@ pub fn use_profile(app: &AppHandle, name: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_workspaces_to_profiles() {
+        let v = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let s = SidebarConfig::default().created(Some("Work")).created(Some("Home"));
+        let s = s.linked("Work", &v(&["3", "1", " Code ", ""])).linked("Home", &v(&["2", "code"]));
+        // "code" moved to Home (one spelling per workspace); numbers sort first.
+        assert_eq!(s.workspaces_of("Work"), v(&["1", "3"]));
+        assert_eq!(s.workspaces_of("Home"), v(&["2", "code"]));
+        // By number (index + 1), or by name, which wins.
+        assert_eq!(s.profile_for(0, None).map(String::as_str), Some("Work"));
+        assert_eq!(s.profile_for(2, Some("Code")).map(String::as_str), Some("Home"));
+        assert_eq!(s.profile_for(4, None), None);
+        // Links follow a rename and go with a deleted profile.
+        let renamed = s.renamed("Work", "Office").unwrap();
+        assert_eq!(renamed.workspaces_of("Office"), v(&["1", "3"]));
+        let deleted = renamed.deleted("Office").unwrap();
+        assert!(deleted.workspaces_of("Office").is_empty() && deleted.profile_for(0, None).is_none());
+        assert_eq!(deleted.workspaces_of("Home"), v(&["2", "code"]));
+    }
 
     #[test]
     fn profiles_switch_create_rename_and_delete() {
