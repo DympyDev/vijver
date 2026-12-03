@@ -100,6 +100,7 @@ pub fn page_name(name: &str) -> Option<&'static str> {
         "sidebar" => "sidebar",
         "system" => "system",
         "information" => "information",
+        "updates" => "updates",
         "theme-editor" => "theme-editor",
         _ => return None,
     })
@@ -596,14 +597,8 @@ fn updates_badge() -> View {
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .on_press(move || match status().as_str() {
-            "available" => {
-                close(false);
-                std::thread::spawn(|| {
-                    if let Err(e) = crate::services::installs::updates_start(AppHandle) {
-                        log::warn!("updates: {e}");
-                    }
-                });
-            }
+            // The list first: choose which apps to update there.
+            "available" => open_page("updates"),
             "complete" => crate::services::installs::updates_acknowledge(AppHandle),
             "restart" => session("restart"),
             _ => {}
@@ -623,6 +618,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         "appearance" => "Appearance".into(),
         "system" => "System".into(),
         "information" => "Information".into(),
+        "updates" => "Updates".into(),
         "sidebar" => "Sidebar".into(),
         "theme-editor" => "Theme editor".into(),
         "widget" => sidebar::widget_title(&widget),
@@ -643,6 +639,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         }
         "system" => pages::system(navigate).into_element(),
         "information" => pages::information().into_element(),
+        "updates" => pages::app_updates(|| close(false)).into_element(),
         // Below the title (82) and above the bottom padding (30).
         "sidebar" => sidebar::sidebar_page(open_widget, full_height - 112.0).into_element(),
         "widget" => sidebar::widget_page(widget).into_element(),

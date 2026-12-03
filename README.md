@@ -11,7 +11,7 @@ Vijver started as a port of [Butterfly Pond](https://github.com/bflycomputer/pon
 - workspace minimap with app icons, for LeopardWM, GlazeWM, komorebi or Windows desktops; rest on a workspace to see all its windows, drag a window to another workspace or position (not on Windows desktops)
 - media player for whatever is playing (Spotify, browsers, …)
 - notifications from Windows' notification center: count, latest senders, inline preview, a notification center, toasts (they stay while hovered); "Ignore app" on a notification leaves that app out of Vijver (Settings → System lists them)
-- installs and app updates (winget), screenshot preview
+- installs and app updates (winget): the updates badge in Settings opens a list of the apps with an update, to tick the ones to update; screenshot preview
 - shortcuts, stopwatch and timer, system monitor, weather, Docker and Claude Code widgets ([docs/widgets.md](docs/widgets.md)); sidebar profiles (which widgets, where, in what order) with a Profiles widget to switch
 - third-party widgets in TSX, sandboxed ([docs/widget-api.md](docs/widget-api.md))
 - Wi-Fi, Sound and Bluetooth panels (resting on the network button shows download and upload rates); volume, brightness and keyboard-layout indicators
@@ -83,7 +83,7 @@ A second `vijver-rs.exe` hands its arguments to the running one, so these work f
 ```text
 vijver-rs ipc sidebar toggle|expand|collapse
 vijver-rs ipc panel calendar|battery|audio|wifi|bluetooth|notifications
-vijver-rs ipc settings toggle|close|open [appearance|sidebar|system|information|theme-editor]
+vijver-rs ipc settings toggle|close|open [appearance|sidebar|system|information|updates|theme-editor]
 vijver-rs ipc launcher toggle|show|hide
 vijver-rs ipc volume increase|decrease|muteOutput|muteInput
 vijver-rs ipc media playPause|next|previous
@@ -92,7 +92,7 @@ vijver-rs ipc stopwatch toggle|reset|label <text>
 vijver-rs ipc timer start [minutes]|cancel
 vijver-rs ipc notifications clear
 vijver-rs ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
-vijver-rs ipc updates check|start
+vijver-rs ipc updates check|start [id …]
 vijver-rs ipc theme set <id>
 vijver-rs ipc profile set <name>|next|previous
 vijver-rs ipc config reload

@@ -92,7 +92,7 @@ pub fn set_job(app: &AppHandle, id: &str, name: &str, status: &str, percent: i32
     if id.is_empty() || name.is_empty() || !matches!(status, "installing" | "installed" | "failed") || !(-1..=100).contains(&percent) {
         return Err("installs update <id> <name> installing|installed|failed <percent -1..100> [message]".into());
     }
-    let icon_key = super::apps::icon_key_by_name(name);
+    let icon_key = super::apps::icon_key_for_package(name);
     let job = Job {
         id: id.into(),
         name: name.into(),
@@ -397,8 +397,14 @@ pub fn updates_check(app: AppHandle) {
     check(&app);
 }
 
-/// Upgrade every listed package, one at a time, in the elevated worker.
-pub fn updates_start(app: AppHandle) -> Result<(), String> {
+/// The winget ids of every app with an upgrade listed.
+pub fn package_ids() -> Vec<String> {
+    snapshot().updates.packages.into_iter().map(|p| p.id).collect()
+}
+
+/// Upgrade the listed packages with these ids (the ones ticked in Settings → Updates),
+/// one at a time, in the elevated worker. The others stay listed.
+pub fn updates_start(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
     use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::WaitForSingleObject;
     let packages = {
@@ -406,7 +412,7 @@ pub fn updates_start(app: AppHandle) -> Result<(), String> {
         if s.updates.status == "updating" {
             return Err("already updating".into());
         }
-        s.updates.packages
+        s.updates.packages.into_iter().filter(|p| ids.contains(&p.id)).collect::<Vec<_>>()
     };
     if packages.is_empty() {
         return Err("nothing to update".into());
@@ -461,13 +467,14 @@ pub fn updates_start(app: AppHandle) -> Result<(), String> {
         }
         let _ = std::fs::remove_file(&plan);
         let _ = std::fs::remove_file(&events);
-        let failed: Vec<Package> = packages.iter().filter(|p| !installed.contains(&p.id)).cloned().collect();
+        // Still to do: what failed, and what wasn't chosen this time.
+        let left: Vec<Package> = snapshot().updates.packages.into_iter().filter(|p| !installed.contains(&p.id)).collect();
         let restart = restart_pending();
         update(&app, |s| {
-            s.updates.packages = failed.clone();
+            s.updates.packages = left.clone();
             s.updates.status = if restart {
                 "restart".into()
-            } else if failed.is_empty() {
+            } else if left.is_empty() {
                 "complete".into()
             } else {
                 "available".into()

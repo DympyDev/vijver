@@ -541,6 +541,147 @@ pub fn system(navigate: impl Fn(&'static str) + Copy + 'static) -> View {
 
 // ---------- Information ----------
 
+/// Settings → Updates (from the winget updates badge): the app upgrades winget found, each with
+/// a checkbox (all ticked at first), and Update for the ticked ones. `close` closes
+/// Settings when the update starts; its progress shows on the Installs card.
+pub fn app_updates(close: impl Fn() + Copy + 'static) -> View {
+    use crate::services::installs::{InstallsState, Package};
+    use std::collections::HashSet;
+    let installs = hub::subscribe::<InstallsState>("installs");
+    let packages = move || installs.get().map(|s| s.updates.packages).unwrap_or_default();
+    let updating = move || installs.get().is_some_and(|s| s.updates.status == "updating");
+    // The ones left out: an app winget finds later starts ticked.
+    let skipped = signal(HashSet::<String>::new());
+    let chosen = move || {
+        let skip = skipped.get();
+        packages().into_iter().filter(|p| !skip.contains(&p.id)).map(|p| p.id).collect::<Vec<_>>()
+    };
+    let all_chosen = move || chosen().len() == packages().len();
+    let row = move |p: ReadSignal<Package>| {
+        let package = p.get_untracked();
+        let id = package.id.clone();
+        let ticked = {
+            let id = id.clone();
+            computed(move || !skipped.get().contains(&id))
+        };
+        let icon_key = crate::services::apps::icon_key_for_package(&package.name);
+        let icon_key = signal(icon_key);
+        let icon_url = move || icon_key.get().and_then(|k| app_icon(&k));
+        view()
+            .h(px(56.0))
+            .px(px(14.0))
+            .flex_row()
+            .items_center()
+            .gap(px(14.0))
+            .rounded(move || px(theme().panel_radius))
+            .bg(tok(|t| t.panel_row))
+            .hover(|s| s.bg(tok(|t| t.panel_row_hover)))
+            .on_press(move || {
+                let id = id.clone();
+                skipped.update(|s| {
+                    if !s.remove(&id) {
+                        s.insert(id);
+                    }
+                });
+            })
+            // The checkbox.
+            .child(
+                view()
+                    .w(px(22.0))
+                    .h(px(22.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded(move || px(6.0 * theme().control_roundness.max(0.3)))
+                    .border_1()
+                    .border_color(move || if ticked.get() { theme().accent } else { fade(theme().text, 0.35) })
+                    .bg(move || if ticked.get() { theme().accent } else { Rgba { a: 0.0, ..theme().accent } })
+                    .child(icon("check", 14.0, tok(|t| t.on_accent)).hide_if(move || !ticked.get())),
+            )
+            .child(
+                view().w(px(28.0)).h(px(28.0)).items_center().justify_center().child(when(
+                    move || icon_url().is_some(),
+                    move || image(move || SharedString::from(icon_url().unwrap_or_default())).w(px(28.0)).h(px(28.0)).object_fit(ResizeMode::Contain),
+                )),
+            )
+            .child(
+                view()
+                    .flex_1()
+                    .gap(px(2.0))
+                    .child(ui(package.name.clone(), 14.0).font_weight(FontWeight::MEDIUM).number_of_lines(1))
+                    .child(ui(format!("{} → {}", package.version, package.available), 12.0).opacity(0.6).tabular_nums().number_of_lines(1)),
+            )
+    };
+    view()
+        .px(px(30.0))
+        .gap(px(6.0))
+        .child(
+            view()
+                .h(px(32.0))
+                .flex_row()
+                .items_center()
+                .child(ui(move || SharedString::from(match packages().len() {
+                    0 => "Every app is up to date".to_string(),
+                    1 => "1 app has an update".to_string(),
+                    n => format!("{n} apps have an update"),
+                }), 13.0).font_weight(FontWeight::MEDIUM).opacity(0.6).flex_1())
+                .child(
+                    ui(move || SharedString::from(if all_chosen() { "Select none" } else { "Select all" }), 13.0)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(tok(|t| t.accent))
+                        .on_press(move || {
+                            if all_chosen() {
+                                skipped.set(packages().into_iter().map(|p| p.id).collect());
+                            } else {
+                                skipped.set(HashSet::new());
+                            }
+                        })
+                        .hide_if(move || packages().len() < 2 || updating()),
+                ),
+        )
+        .child(each(packages, |p: &Package| p.id.clone(), move |p, _| row(p)))
+        .child(
+            view()
+                .pt(px(14.0))
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    ui(
+                        move || SharedString::from(if updating() { "Updating…" } else { "One administrator prompt for the ticked apps; each shows its progress on the Installs card." }),
+                        12.0,
+                    )
+                    .line_height(px(17.0))
+                    .opacity(0.6)
+                    .flex_1(),
+                )
+                .child(pill("Check again", false, move || {
+                    std::thread::spawn(|| crate::services::installs::updates_check(AppHandle));
+                }).hide_if(updating))
+                .child(
+                    pill(
+                        move || SharedString::from(match chosen().len() {
+                            1 => "Update 1 app".to_string(),
+                            n => format!("Update {n} apps"),
+                        }),
+                        true,
+                        move || {
+                            let ids = chosen();
+                            if ids.is_empty() {
+                                return;
+                            }
+                            close();
+                            std::thread::spawn(move || {
+                                if let Err(e) = crate::services::installs::updates_start(AppHandle, ids) {
+                                    log::warn!("updates: {e}");
+                                }
+                            });
+                        },
+                    )
+                    .hide_if(move || chosen().is_empty() || updating()),
+                ),
+        )
+}
+
 pub fn information() -> View {
     let info = signal(None::<SystemInfo>);
     spawn(async move {

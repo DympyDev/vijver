@@ -157,7 +157,14 @@ fn dispatch(args: &[String]) {
         ["updates", "check"] => {
             std::thread::spawn(|| crate::services::installs::updates_check(crate::hub::AppHandle));
         }
-        ["updates", "start"] => blocking(|| crate::services::installs::updates_start(crate::hub::AppHandle)),
+        // Every listed app, or the ones named by their winget id.
+        ["updates", "start", ids @ ..] => {
+            let ids: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
+            blocking(move || {
+                let ids = if ids.is_empty() { crate::services::installs::package_ids() } else { ids };
+                crate::services::installs::updates_start(crate::hub::AppHandle, ids)
+            })
+        }
         ["feedback", kind @ ("volume" | "brightness" | "keyboard")] => {
             let kind: &'static str = match *kind {
                 "volume" => "volume",

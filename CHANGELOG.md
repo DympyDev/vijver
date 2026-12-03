@@ -6,6 +6,7 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ### Added
 - Sidebar profiles that follow the workspace: link workspaces (by number or name) to a profile in Settings → Sidebar, and switching to one brings that profile into use, with any window manager. Unlinked workspaces keep the profile in use.
+- Choose which app updates to install: the updates badge in Settings opens a list of the apps winget found, with their versions and a checkbox each, and *Update* installs only the ticked ones (the rest stay listed). `vijver-rs ipc updates start <id> …` updates chosen apps by their winget id, and `ipc settings open updates` opens the list.
 
 ### Fixed
 - Turning "Start with Windows" off in one copy of Vijver no longer removes another copy's sign-in entry, and debug builds leave it alone.

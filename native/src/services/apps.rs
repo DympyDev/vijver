@@ -42,6 +42,28 @@ static WORKER: OnceLock<Mutex<Sender<Reply>>> = OnceLock::new();
 static LATEST: Mutex<Vec<App>> = Mutex::new(Vec::new());
 
 /// Icon key of the Start-menu app with this display name (case-insensitive), if indexed.
+/// The Start-menu app a winget package most likely is, by the package's name: the same
+/// name, the name without a suffix like " (User)", or else the app whose name contains
+/// it or is contained in it (5 letters or more; the closest in length wins), as
+/// "Microsoft Visual Studio Code (User)" is "Visual Studio Code".
+pub fn icon_key_for_package(name: &str) -> Option<String> {
+    let full = name.trim().to_lowercase();
+    let base = full.split(" (").next().unwrap_or(&full).trim().to_string();
+    let apps = LATEST.lock().unwrap();
+    let named = |n: &str| apps.iter().find(|a| a.name.to_lowercase() == n);
+    named(&full)
+        .or_else(|| named(&base))
+        .or_else(|| {
+            apps.iter()
+                .filter(|a| {
+                    let n = a.name.to_lowercase();
+                    n.len().min(base.len()) >= 5 && (base.contains(&n) || n.contains(&base))
+                })
+                .min_by_key(|a| a.name.len().abs_diff(base.len()))
+        })
+        .map(|a| a.icon_key.clone())
+}
+
 pub fn icon_key_by_name(name: &str) -> Option<String> {
     let name = name.trim().to_lowercase();
     LATEST.lock().unwrap().iter().find(|a| a.name.to_lowercase() == name).map(|a| a.icon_key.clone())
