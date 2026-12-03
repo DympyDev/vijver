@@ -46,9 +46,9 @@ const FEED_MAX: u64 = 64 * 1024;
 const FIRST_CHECK: Duration = Duration::from_secs(60);
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Names a widget can't take: the built-in widgets' and the pages'.
-const RESERVED: [&str; 14] = [
+const RESERVED: [&str; 15] = [
     "clock", "workspaces", "media", "notifications", "installs", "shortcuts", "stopwatch", "system", "weather", "docker", "claude",
-    "profiles", "sidebar", "widgets",
+    "profiles", "toggles", "sidebar", "widgets",
 ];
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);

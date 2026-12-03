@@ -70,6 +70,8 @@ A setting you never changed isn't written; the widget uses its default. A value 
 | `docker` | `all` | also list containers that aren't running | `true` |
 | | `rows` | containers shown, 1–12 | `6` |
 | | `interval` | seconds between checks, 2–60 | `5` |
+| `toggles` | `wifi`, `bluetooth`, `mobile`, `airplane`, `dnd`, `night_light`, `dark_mode`, `keep_awake` | show that toggle (one the PC lacks stays away anyway) | `true` |
+| | `hotspot`, `mute`, `mic_mute` | show that toggle | `false` |
 | `claude` | `recent` | hours a session counts as recent, 1–48 | `3` |
 | | `max` | sessions shown, 1–10 | `4` |
 | | `idle` | also show sessions quiet for 15 minutes without finishing | `true` |
@@ -106,6 +108,19 @@ New widgets start hidden: add them in Settings → Sidebar (or add their names t
   A hook state is used while it's at least as new as the transcript, so sessions from before the install (or after removing the hooks) fall back to inference. The hook command is this copy of `vijver-rs.exe` with forward slashes and no spaces (so it runs in Git Bash and PowerShell alike); after moving Vijver, the settings offer *Reinstall*. *Remove* takes out only Vijver's hooks and leaves your own.
 
   **Opening a session.** Click a session on the card. With hook data, Vijver knows the processes behind the session (each hook records the chain of processes above it): while Claude Code's process still runs, the window hosting it comes to the front (the terminal, editor or Claude desktop app). A desktop-app session that isn't running brings up the Claude app, where it's in the session list; no documented link opens a specific local session there. Any other session that has ended (`SessionEnd`, or its process is gone) resumes in a new terminal in its folder: `claude --resume <id>` in Windows Terminal, or a console window without it. Without hook data Vijver never resumes a terminal session, because it can't tell whether it's still open somewhere, and two processes on one session lose messages.
+- **Quick toggles** is a tile per Windows switch, filled in the accent while it's on: Wi-Fi, Bluetooth, mobile data, airplane mode, mobile hotspot, Do Not Disturb, night light, dark mode, keep awake, and mute for the speakers and the microphone. Click a tile to turn it on or off; a right click opens the Wi-Fi, Bluetooth or Sound panel, or the toggle's page in Windows Settings. A toggle the PC doesn't have (mobile data without a cellular modem, a hotspot without an internet connection to share) stays away. Notes per toggle:
+
+  | Toggle | How |
+  |---|---|
+  | Wi-Fi, Bluetooth, mobile data | the radios, as the Wi-Fi and Bluetooth panels switch them |
+  | Airplane mode | Windows' radio manager, as the quick settings flyout (no documented API) |
+  | Mobile hotspot | shares the current internet connection over Wi-Fi, with the name and password set in Windows Settings |
+  | Do Not Disturb | Windows' own (no documented API); while it's on, Vijver holds its toasts back too |
+  | Night light | Windows' night light, with its strength and schedule from Windows Settings (no documented API) |
+  | Dark mode | Windows' app and system modes together; themes that follow Windows follow it |
+  | Keep awake | no sleep and no screen off while it's on, until you turn it off or Vijver quits |
+
+  The state is read every 3 seconds while the widget is in the sidebar, so a change made elsewhere shows within a moment. From a hotkey tool or script: `vijver-rs ipc toggle <name> [on|off]` with the names in the settings table above (`dnd`, `night_light`, `keep_awake`…); without `on` or `off` it switches to the other state.
 - **Weather** comes from [Open-Meteo](https://open-meteo.com) (free, no account): the place name goes to its geocoding API, the coordinates to its forecast API, every 30 minutes while the widget is shown. Nothing else is sent.
 
 ## Adding a widget or a setting

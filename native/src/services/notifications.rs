@@ -290,8 +290,9 @@ fn arrived(app: &AppHandle, id: u32) {
     }
     let popup_open = crate::shell::popup::is_open(app, "notifications");
     let Some((sidebar, fullscreen)) = shell::focused_sidebar(app) else { return };
-    // Windows holds its own banners back during fullscreen apps; so does Vijver.
-    if popup_open || fullscreen {
+    // Windows holds its own banners back during fullscreen apps and Do Not Disturb; so
+    // does Vijver.
+    if popup_open || fullscreen || crate::services::toggles::quiet() {
         return;
     }
     log::info!("notifications: new from {}", item.app);

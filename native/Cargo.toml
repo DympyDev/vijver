@@ -46,6 +46,7 @@ features = [
   "Foundation_Collections",
   "Media_Control",
   "Networking_Connectivity",
+  "Networking_NetworkOperators",
   "Storage_Streams",
   "System_Power",
   "UI_Notifications",

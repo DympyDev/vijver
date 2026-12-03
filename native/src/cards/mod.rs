@@ -13,6 +13,7 @@ pub mod profiles;
 mod shortcuts;
 mod stopwatch;
 pub mod system;
+mod toggles;
 mod weather;
 mod workspaces;
 
@@ -45,6 +46,7 @@ pub fn card_for(name: &str, cx: SidebarCx) -> AnyElement {
         "weather" => weather::weather_card(cx).into_element(),
         "notifications" => notifications::notifications_card(cx).into_element(),
         "profiles" => profiles::profiles_card().into_element(),
+        "toggles" => toggles::toggles_card(cx).into_element(),
         other => crate::widgets::widget_card(other.to_string(), cx),
     }
 }

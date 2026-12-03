@@ -12,7 +12,7 @@ Vijver started as a port of [Butterfly Pond](https://github.com/bflycomputer/pon
 - media player for whatever is playing (Spotify, browsers, …)
 - notifications from Windows' notification center: count, latest senders, inline preview, a notification center, toasts (they stay while hovered); "Ignore app" on a notification leaves that app out of Vijver (Settings → System lists them)
 - installs and app updates (winget): the updates badge in Settings opens a list of the apps with an update, to tick the ones to update; screenshot preview
-- shortcuts, stopwatch and timer, system monitor, weather, Docker and Claude Code widgets ([docs/widgets.md](docs/widgets.md)); sidebar profiles (which widgets, where, in what order) with a Profiles widget to switch
+- shortcuts, stopwatch and timer, system monitor, weather, quick toggles (Wi-Fi, Bluetooth, airplane mode, Do Not Disturb, night light, dark mode, keep awake…), Docker and Claude Code widgets ([docs/widgets.md](docs/widgets.md)); sidebar profiles (which widgets, where, in what order) with a Profiles widget to switch
 - third-party widgets in TSX, sandboxed ([docs/widget-api.md](docs/widget-api.md))
 - Wi-Fi, Sound and Bluetooth panels (resting on the network button shows download and upload rates); volume, brightness and keyboard-layout indicators
 
@@ -91,6 +91,7 @@ vijver-rs ipc feedback volume|brightness|keyboard
 vijver-rs ipc stopwatch toggle|reset|label <text>
 vijver-rs ipc timer start [minutes]|cancel
 vijver-rs ipc notifications clear
+vijver-rs ipc toggle wifi|bluetooth|mobile|airplane|hotspot|dnd|night_light|dark_mode|keep_awake|mute|mic_mute [on|off]
 vijver-rs ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
 vijver-rs ipc updates check|start [id …]
 vijver-rs ipc theme set <id>

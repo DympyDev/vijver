@@ -143,6 +143,20 @@ fn dispatch(args: &[String]) {
         ["profile", "next"] => blocking(|| crate::config::change_profiles(&AppHandle, |s| s.stepped(1))),
         ["profile", "previous"] => blocking(|| crate::config::change_profiles(&AppHandle, |s| s.stepped(-1))),
         ["notifications", "clear"] => blocking(crate::services::notifications::notifications_clear),
+        // A quick toggle (cards/toggles.rs): on, off, or the other way round.
+        ["toggle", id, to @ ..] if to.len() <= 1 => {
+            let (id, to) = (id.to_string(), to.first().map(|s| s.to_string()));
+            blocking(move || {
+                use crate::services::toggles;
+                let on = match to.as_deref() {
+                    Some("on") => true,
+                    Some("off") => false,
+                    None => !toggles::is_on(&id).ok_or(format!("toggle {id}: not on this PC"))?,
+                    Some(other) => return Err(format!("toggle {id} {other}: on or off")),
+                };
+                toggles::set(&id, on)
+            });
+        }
         ["config", "reload"] => blocking(|| {
             crate::config::reload(&AppHandle);
             Ok(())

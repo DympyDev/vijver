@@ -95,6 +95,18 @@ const MAP = {
     "install-cross": "x-circle",
     "screenshot-close": "x",
     "screenshot-copy": "copy",
+    // Quick toggles
+    "qt-wifi": "wifi-high",
+    "qt-bluetooth": "bluetooth",
+    "qt-mobile": "cell-signal-full",
+    "qt-airplane": "airplane",
+    "qt-hotspot": "broadcast",
+    "qt-dnd": "bell-z",
+    "qt-night-light": "moon-stars",
+    "qt-dark-mode": "circle-half",
+    "qt-keep-awake": "coffee",
+    "qt-mute": "speaker-slash",
+    "qt-mic-mute": "microphone-slash",
 };
 
 const pkg = process.argv[2];
