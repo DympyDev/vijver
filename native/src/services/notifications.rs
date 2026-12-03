@@ -270,7 +270,7 @@ fn refresh(app: &AppHandle, listener: &UserNotificationListener, logos: &mut Has
     let icons = logos.clone();
     update(app, |s| {
         s.status = "ok";
-        s.items = items;
+        s.items = with_notices(items);
         s.icons = icons;
         if s.transient.is_some_and(|t| !s.items.iter().any(|i| i.id == t)) {
             s.transient = None;
@@ -302,7 +302,7 @@ fn arrived(app: &AppHandle, id: u32) {
     });
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(TRANSIENT_MS));
-        send(Msg::Expire(id));
+        expire(id);
     });
 }
 
@@ -412,6 +412,8 @@ fn with_listener(job: impl FnOnce(&UserNotificationListener) + Send + 'static) -
 
 /// Remove one notification (from the Action Center too).
 pub fn notifications_dismiss(app: AppHandle, id: u32) -> Result<(), String> {
+    let notice = is_notice(id);
+    NOTICES.lock().unwrap().retain(|n| n.item.id != id);
     update(&app, |s| {
         s.items.retain(|i| i.id != id);
         if s.transient == Some(id) {
@@ -419,21 +421,95 @@ pub fn notifications_dismiss(app: AppHandle, id: u32) -> Result<(), String> {
             s.transient_monitor = None;
         }
     });
+    if notice {
+        return Ok(());
+    }
     with_listener(move |l| {
         let _ = l.RemoveNotification(id);
     })
 }
 
 pub fn notifications_clear() -> Result<(), String> {
+    NOTICES.lock().unwrap().clear();
+    update(&AppHandle, |s| s.items.retain(|i| i.aumid != VIJVER));
     with_listener(|l| {
         let _ = l.ClearNotifications();
     })
+}
+
+// ---------- Vijver's own notices ----------
+
+/// The sender name of Vijver's own notices, and their icon's key.
+pub const VIJVER: &str = "Vijver";
+
+/// A notice from Vijver itself (an update installed): shown as a notification, in the
+/// card, the center and a toast, but not in Windows' notification center, so it needs
+/// no package identity to be raised. Clicking it opens `open`.
+struct Notice {
+    item: Item,
+    open: Option<String>,
+}
+
+static NOTICES: Mutex<Vec<Notice>> = Mutex::new(Vec::new());
+/// Notice ids count down from the top of the range, away from Windows' ids.
+static NEXT_NOTICE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+fn is_notice(id: u32) -> bool {
+    NOTICES.lock().unwrap().iter().any(|n| n.item.id == id)
+}
+
+/// Windows' notifications with Vijver's notices, newest first.
+fn with_notices(mut items: Vec<Item>) -> Vec<Item> {
+    items.retain(|i| i.aumid != VIJVER);
+    items.extend(NOTICES.lock().unwrap().iter().map(|n| n.item.clone()));
+    items.sort_by(|a, b| b.time.cmp(&a.time).then(b.id.cmp(&a.id)));
+    items
+}
+
+/// The toast's time is up (or the pointer left it): Vijver's notices end here, as
+/// they're not the listener's.
+fn expire(id: u32) {
+    if is_notice(id) {
+        if snapshot().transient == Some(id) && !HELD.load(std::sync::atomic::Ordering::Relaxed) {
+            clear_transient(&AppHandle);
+        }
+    } else {
+        send(Msg::Expire(id));
+    }
+}
+
+/// Raise a notice from Vijver: `title` and `body` as a notification's, and `open` (a
+/// URL) for a click.
+pub fn notice(app: &AppHandle, title: &str, body: &str, open: Option<String>) {
+    let id = NEXT_NOTICE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    let item = Item { id, app: VIJVER.into(), aumid: VIJVER.into(), title: title.into(), body: body.into(), time: now_ms() };
+    NOTICES.lock().unwrap().push(Notice { item, open });
+    let logo = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../package/logo.png")));
+    update(app, |s| {
+        s.items = with_notices(std::mem::take(&mut s.items));
+        s.icons.insert(VIJVER.into(), SenderIcon { key: None, url: Some(logo) });
+    });
+    log::info!("notifications: notice: {title}");
+    arrived(app, id);
+}
+
+/// A click on one of Vijver's notices: open its link, then dismiss it.
+fn activate_notice(app: AppHandle, id: u32) -> Result<(), String> {
+    let open = NOTICES.lock().unwrap().iter().find(|n| n.item.id == id).and_then(|n| n.open.clone());
+    crate::shell::popup::close(&app);
+    if let Some(url) = open {
+        super::open_uri(&url)?;
+    }
+    notifications_dismiss(app, id)
 }
 
 /// Pond's activate: focus the sending app (its click action isn't reachable from a
 /// listener), then dismiss the notification and close the center.
 /// Blocking (run it on a thread): it waits for the listener thread and for LeopardWM.
 pub fn notifications_activate(app: AppHandle, id: u32) -> Result<(), String> {
+    if is_notice(id) {
+        return activate_notice(app, id);
+    }
     let Some(item) = snapshot().items.into_iter().find(|i| i.id == id) else { return Ok(()) };
     let (tx, rx) = channel();
     let aumid = item.aumid.clone();
@@ -490,6 +566,6 @@ pub fn hold_transient(held: bool) {
     let Some(id) = snapshot().transient else { return };
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(LINGER_MS));
-        send(Msg::Expire(id));
+        expire(id);
     });
 }

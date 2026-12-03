@@ -4,7 +4,8 @@
 //!
 //! A window that never takes the focus, 10 px right of the collapsed strip at the top of
 //! the screen the notification arrived on, while there's a new notification (the
-//! service's 8 s "transient") for a collapsed sidebar, no fullscreen app on that screen
+//! service's 8 s "transient") for a collapsed sidebar (or an expanded one without the
+//! notifications card, beside it), no fullscreen app on that screen
 //! and the notification center closed. It stays while the pointer is on it, and goes
 //! 3 s after the pointer leaves. It sizes itself to its card (`sizeToContent`),
 //! where the WebView page reported its height.
@@ -46,19 +47,26 @@ fn attributes() -> WindowAttributes {
 /// The toast window, while there's one to show (in the app root).
 pub fn toasts() -> impl IntoElement {
     let state = hub::subscribe::<NotificationsState>("notifications");
+    let config = hub::subscribe::<crate::config::Config>("config");
     let current = move || {
         let s = state.get()?;
         let id = s.transient?;
         let device = s.transient_monitor?;
-        // Only beside a collapsed sidebar, with the center closed and no fullscreen app.
-        if progress() < 0.56 || crate::popup::current().is_some_and(|o| o.name == "notifications") || crate::appbar::is_fullscreen_on(&device) {
+        let collapsed = progress() >= 0.56;
+        // The expanded sidebar previews arrivals in its notifications card; without that
+        // card in the sidebar, the toast shows beside it instead.
+        let card = config.get().is_none_or(|c| c.sidebar.shows("notifications"));
+        // With the center closed and no fullscreen app.
+        if (!collapsed && card) || crate::popup::current().is_some_and(|o| o.name == "notifications") || crate::appbar::is_fullscreen_on(&device) {
             return None;
         }
         let cx = crate::ipc::sidebar_on(&device)?;
         let item = s.items.into_iter().find(|i| i.id == id)?;
-        // Pond: x = outer margin + collapsed card + 10, y = 10.
         let (o, _) = crate::popup::strip_origin(cx);
-        Some(Toast { item, at: Point { x: px(o.x.0 + OUTER_MARGIN + CARD_COLLAPSED + 10.0), y: px(o.y.0 + OUTER_MARGIN) } })
+        // Pond: x = outer margin + collapsed card + 10, y = 10; past the expanded sidebar
+        // the same way.
+        let x = if collapsed { o.x.0 + OUTER_MARGIN + CARD_COLLAPSED + 10.0 } else { o.x.0 + crate::app::reserved_width(false) + 10.0 };
+        Some(Toast { item, at: Point { x: px(x), y: px(o.y.0 + OUTER_MARGIN) } })
     };
     each(
         move || current().into_iter().collect::<Vec<_>>(),

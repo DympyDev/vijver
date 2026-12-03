@@ -4,6 +4,12 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Added
+- After updating itself, Vijver says so: a notification "Vijver updated to <version>" once it has restarted, which opens the release's notes on GitHub. Vijver's own notifications need no package identity and don't go into Windows' notification center.
+
+### Changed
+- New notifications show as a toast beside an expanded sidebar too when the notifications card isn't in it (before, they only showed in that card, or beside a collapsed sidebar).
+
 ## [0.2.0] - 2026-12-03
 
 ### Added

@@ -216,11 +216,25 @@ pub fn check(app: &AppHandle) {
     }
 }
 
+/// This process is the new version an update started (`after-update`).
+static JUST_UPDATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// After an update: a notice once the sidebar is up, which opens the release's notes.
+fn announce(app: &AppHandle) {
+    std::thread::sleep(Duration::from_secs(4));
+    log::info!("self-update: now on Vijver {CURRENT}");
+    let notes = format!("{}/releases/tag/v{CURRENT}", REPOSITORY.trim_end_matches('/'));
+    crate::services::notifications::notice(app, &format!("Vijver updated to {CURRENT}"), "The update went through. Click to see what's new.", Some(notes));
+}
+
 pub fn init(app: &AppHandle) {
     hub::publish(app, "self-update", &state().lock().unwrap().clone());
     let app = app.clone();
     std::thread::spawn(move || {
         cleanup();
+        if JUST_UPDATED.load(std::sync::atomic::Ordering::SeqCst) {
+            announce(&app);
+        }
         std::thread::sleep(FIRST_CHECK);
         loop {
             if hub::get::<crate::config::Config>("config").is_none_or(|c| c.updates.check) {
@@ -350,6 +364,7 @@ pub fn install(app: &AppHandle) -> Result<(), String> {
 /// `vijver-rs after-update <pid>`: the new exe, started by the old one. Waits (a while
 /// at most) for that process to end, so this one becomes the running instance.
 pub fn wait_for(pid: u32) {
+    JUST_UPDATED.store(true, std::sync::atomic::Ordering::SeqCst);
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
     unsafe {
