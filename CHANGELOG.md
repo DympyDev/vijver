@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
 ### Added
 - File search in the launcher: from three letters on, files and folders show below the apps (start with `/` for files only), with Open file location, Copy path and Open with in their actions. It uses Everything when it runs, or else Windows' search index.
 - After updating itself, Vijver says so: a notification "Vijver updated to <version>" once it has restarted, which opens the release's notes on GitHub. Vijver's own notifications need no package identity and don't go into Windows' notification center.
