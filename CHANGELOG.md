@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-03
+
 ### Added
 - A Quick toggles widget: tiles for Wi-Fi, Bluetooth, mobile data, airplane mode, mobile hotspot, Do Not Disturb, night light, dark mode, keep awake and mute (speakers and microphone), each one optional in the widget's settings. A right click opens the toggle's panel or Windows Settings page, and `vijver ipc toggle <name> [on|off]` switches one from a hotkey tool. While Windows' Do Not Disturb is on, Vijver holds its toasts back too.
 - An app icon: the ripple from [vijver-shell.app](https://vijver-shell.app), on the exe and the package.
