@@ -31,7 +31,7 @@ jobs:
       CARGO_TERM_COLOR: always
     steps:
       # LF as committed (Git on the runners converts to CRLF by default), so the NSH
-      # patches apply to the NSH checkout as they do locally.
+      # patches apply to the NSH crate as they do locally.
       - name: Line endings
         run: git config --global core.autocrlf false
 
@@ -50,16 +50,24 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # Keeps what crates.io and git dependencies compile to, NSH included (all of it
+      # but nsh-platform-windows, which nsh.ps1 patches), for the test (debug) and
+      # release builds and for the Claude Code widget's backend. Only Vijver's own
+      # crates, that one NSH crate and the final link build from scratch.
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: native -> target
+          workspaces: |
+            native -> target
+            widgets/backends/vijver-claude -> target
 
-      - name: NSH (pinned rev with Vijver's patches)
+      - name: NSH (nsh-platform-windows with Vijver's patches)
         run: pwsh native/scripts/nsh.ps1
 
+      # Debug: a release test build would optimise and link everything with fat LTO a
+      # second time, for no extra coverage.
       - name: Test
         working-directory: native
-        run: cargo test --release --locked
+        run: cargo test --locked
 
       - name: Build
         working-directory: native

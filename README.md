@@ -38,7 +38,7 @@ Needs Rust (MSVC toolchain + VS Build Tools with the C++ workload) and LLVM for 
 
 ```powershell
 cd native
-pwsh scripts/nsh.ps1                                   # once: NSH at the pinned rev + patches\ in .nsh\
+pwsh scripts/nsh.ps1                                   # once: nsh-platform-windows + patches\ in .nsh\
 $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 cargo run                                              # debug, logs in the terminal
 cargo build --release                                  # target\release\vijver.exe (takes several minutes)

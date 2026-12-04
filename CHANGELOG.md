@@ -4,6 +4,9 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Changed
+- Built on NSH 0.8.1 (from a build of early 0.8 development): a week of its performance and bug fixes, among them lower memory use on Windows (DirectWrite layouts and Direct2D resources are released when no longer needed) and tooltips placed right next to a sidebar.
+
 ## [0.6.0] - 2026-12-04
 
 ### Added

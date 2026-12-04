@@ -8,7 +8,7 @@ Vijver is one Rust crate in [`native/`](https://github.com/DympyDev/vijver/tree/
 ```powershell
 git clone https://github.com/DympyDev/vijver
 cd vijver\native
-pwsh scripts/nsh.ps1                         # once: NSH at the pinned revision, with Vijver's patches, in .nsh\
+pwsh scripts/nsh.ps1                         # once: NSH's Windows crate with Vijver's patches, in .nsh\
 $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 cargo run                                    # a debug build, logging to the terminal
 cargo build --release                        # target\release\vijver.exe (takes several minutes)
