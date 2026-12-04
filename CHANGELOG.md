@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-05
+
 ### Changed
 - Settings → Sidebar shows widget updates where you look first: an *Update 1.0.0* tag after the widget's name, in the sidebar's list and among the widgets to add, and what the last check found after its time ("Checked just now: 1 update").
 
