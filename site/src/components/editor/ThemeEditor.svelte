@@ -10,7 +10,7 @@
 	import { ELEMENTS, MIN_CONTRAST, SEMANTIC, type Kind } from '../../lib/theme/meta.ts';
 	import { fillIn, lowContrast } from '../../lib/theme/palette.ts';
 	import { derive, isLight, loadTokens, resolveKeywords, type Tokens } from '../../lib/theme/theme.ts';
-	import { type Draft, fromFile, fromHash, idFor, installLink, LISTED, shareHash, THEMES, toJson } from '../../lib/theme/library.ts';
+	import { type Draft, fromFile, fromHash, icon, idFor, installLink, LISTED, shareHash, THEMES, toJson } from '../../lib/theme/library.ts';
 
 	const blank = (base = 'unthemed'): Draft => ({
 		label: 'My theme',
@@ -116,6 +116,12 @@
 		const c = parse(hex);
 		if (c) set(token, format({ ...c, a: alpha }));
 	}
+
+	/** A section's summary, as Vijver's editor writes it: its size, or how many this theme sets. */
+	const setOf = (tokens: string[], verb = 'set') => {
+		const n = tokens.filter((t) => t in draft.tokens).length;
+		return n ? `${n} ${verb}` : String(tokens.length);
+	};
 
 	const matches = (token: string, label: string, group: string) => {
 		const q = filter.trim().toLowerCase();
@@ -251,6 +257,14 @@
 	{/if}
 {/snippet}
 
+{#snippet head(title: string, summary: string)}
+	<summary>
+		<span class="title">{title}</span>
+		<span class="summary">{summary}</span>
+		<span class="chevron" aria-hidden="true">{@html icon('accordion-chevron', 'regular')}</span>
+	</summary>
+{/snippet}
+
 <datalist id="fonts">{#each FONTS as f}<option value={f}></option>{/each}</datalist>
 
 <div class="editor">
@@ -281,7 +295,8 @@
 		</div>
 
 		<details class="seeds">
-			<summary>Start from colours</summary>
+			{@render head('Start from colours', 'Two colours')}
+			<div class="body">
 			<p class="note">Pick a background and an accent, and every colour follows in this theme's {draft.glass ? 'glass' : 'solid'} style: text tinted by the background, cards, panels, controls, and status colours deep on a light background and bright on a dark one.</p>
 			<div class="seed-row">
 				<label>Background <input type="color" bind:value={seeds.background} /></label>
@@ -290,6 +305,7 @@
 				<label class="check"><input type="checkbox" bind:checked={seeds.auto} /> automatic</label>
 			</div>
 			<button class="primary" onclick={fill}>Fill in colours</button>
+			</div>
 		</details>
 
 		<input class="search" type="search" placeholder="Search tokens" bind:value={filter} />
@@ -298,19 +314,23 @@
 			{@const visible = group.tokens.some((m) => matches(m.token, m.label, group.name))}
 			{#if visible}
 				<details open={!!filter.trim() || open === group.name} ontoggle={(e) => e.currentTarget.open && (open = group.name)}>
-					<summary>{group.name} <span class="count">{group.tokens.filter((m) => m.token in draft.tokens).length || ''}</span></summary>
-					<p class="note">{group.note}</p>
-					{#each group.tokens as m}{@render row(m.token, m.label, m.kind, group.name, false)}{/each}
+					{@render head(group.name, setOf(group.tokens.map((m) => m.token)))}
+					<div class="body">
+						<p class="note">{group.note}</p>
+						{#each group.tokens as m}{@render row(m.token, m.label, m.kind, group.name, false)}{/each}
+					</div>
 				</details>
 			{/if}
 		{/each}
 
 		<details open={!!filter.trim() || open === 'Advanced'} ontoggle={(e) => e.currentTarget.open && (open = 'Advanced')}>
-			<summary>Advanced <span class="count">{ELEMENTS.flatMap((g) => g.tokens).filter((e) => e.token in draft.tokens).length || ''}</span></summary>
-			<p class="note">Single parts of the shell. Each follows the sections above unless you set it here; reset goes back to following them.</p>
-			{#each ELEMENTS as group}
-				{#each group.tokens as e}{@render row(e.token, `${group.name}: ${e.label}`, { type: 'color' }, group.name, true)}{/each}
-			{/each}
+			{@render head('Advanced', setOf(ELEMENTS.flatMap((g) => g.tokens.map((e) => e.token)), 'overridden'))}
+			<div class="body">
+				<p class="note">Single parts of the shell. Each follows the sections above unless you set it here; reset goes back to following them.</p>
+				{#each ELEMENTS as group}
+					{#each group.tokens as e}{@render row(e.token, `${group.name}: ${e.label}`, { type: 'color' }, group.name, true)}{/each}
+				{/each}
+			</div>
 		</details>
 	</div>
 
@@ -358,8 +378,10 @@
 		{/if}
 
 		<details class="json">
-			<summary>The theme file</summary>
-			<pre>{toJson(draft)}</pre>
+			{@render head('The theme file', `${idFor(draft.label)}.json`)}
+			<div class="body">
+				<pre>{toJson(draft)}</pre>
+			</div>
 		</details>
 	</div>
 </div>
@@ -380,7 +402,13 @@
 	.side {
 		display: flex;
 		flex-direction: column;
-		gap: 0.6rem;
+		gap: 6px;
+	}
+	.side > .fields {
+		margin-bottom: 10px;
+	}
+	.side > .search {
+		margin: 10px 0 4px;
 	}
 	.main {
 		position: sticky;
@@ -445,20 +473,60 @@
 	:global([data-theme='light']) .primary {
 		color: #fff;
 	}
+	/* Pond's accordion, as Vijver's Settings draw it (settings/controls.rs): a 50-point
+	   row on the text colour at 6 %, rounder while open, the title and a summary at 70 %,
+	   a chevron that turns; the content 20 points in. */
 	details {
-		border: 1px solid var(--sl-color-gray-5);
-		border-radius: 10px;
-		padding: 0.4rem 0.75rem;
+		--row: color-mix(in srgb, var(--sl-color-white) 6%, transparent);
+		background: var(--row);
+		border-radius: 12px;
+		overflow: hidden;
+		transition: border-radius 0.15s;
+	}
+	details[open] {
+		border-radius: 16px;
 	}
 	summary {
+		list-style: none;
+		height: 50px;
+		padding: 0 20px;
+		display: flex;
+		align-items: center;
+		gap: 12px;
 		cursor: pointer;
-		font-weight: 600;
-		padding: 0.25rem 0;
+		font-size: 15px;
+		color: var(--sl-color-white);
+		user-select: none;
+		transition: background 0.15s;
 	}
-	.count {
-		font-weight: 400;
-		color: var(--sl-color-accent);
-		font-size: 12px;
+	summary::-webkit-details-marker {
+		display: none;
+	}
+	summary:hover {
+		background: color-mix(in srgb, var(--sl-color-white) 5%, transparent);
+	}
+	summary .title {
+		flex: 1;
+		opacity: 0.7;
+	}
+	summary .summary {
+		opacity: 0.7;
+		white-space: nowrap;
+	}
+	.chevron {
+		display: flex;
+		opacity: 0.85;
+		transition: transform 0.2s;
+	}
+	.chevron :global(svg) {
+		width: 16px;
+		height: 16px;
+	}
+	details[open] .chevron {
+		transform: rotate(180deg);
+	}
+	.body {
+		padding: 0 20px 20px;
 	}
 	.note {
 		font-size: 12px;
@@ -466,8 +534,8 @@
 		margin: 0.25rem 0 0.5rem;
 	}
 	.row {
-		padding: 0.35rem 0;
-		border-top: 1px solid var(--sl-color-gray-6);
+		padding: 0.45rem 0;
+		border-top: 1px solid color-mix(in srgb, var(--sl-color-white) 7%, transparent);
 	}
 	.row label {
 		display: flex;
