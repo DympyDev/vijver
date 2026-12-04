@@ -4,6 +4,12 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Added
+- Settings → Appearance lists the themes you installed from theme links (*Installed from theme links*), with when, Use and Remove.
+
+### Fixed
+- A theme link's install question no longer stays on the Appearance page after you answered it; closing Settings now dismisses it too. The theme grid shows an installed or removed theme at once.
+
 ## [0.5.0] - 2026-12-04
 
 ### Added

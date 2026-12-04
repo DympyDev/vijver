@@ -125,22 +125,24 @@ pub fn open(url: &str) {
     }
 }
 
-/// Your answer: install it (and use it, and set its wallpaper), or not.
+/// Your answer: install it (and use it, and set its wallpaper), or not. The offer goes
+/// at once; the files are written on a thread of their own (not a task of the offer's
+/// card, which Settings may rebuild meanwhile), and the theme grid and the install
+/// history follow `themes-revision`.
 pub fn answer(install: bool, use_it: bool, set_wallpaper: bool) {
     let app = AppHandle;
     let Some(offer) = hub::get::<Option<Offer>>("theme-offer").flatten() else { return };
+    dismiss();
     if !install {
-        hub::publish(&app, "theme-offer", &None::<Offer>);
         return;
     }
-    // Called from Settings (the UI thread): the files on a worker, then back here. The
-    // offer stays until they're written: the task belongs to the offer's card, and
-    // taking the card away first would cancel it.
-    nsh_core::prelude::spawn(async move {
-        let saved = crate::ui::off_thread(async move {
-            let id = crate::theme::install(&offer.file, &offer.bases)?;
+    std::thread::spawn(move || match crate::theme::install(&offer.file, &offer.bases) {
+        Ok(id) => {
+            record(&id, &offer.label);
             if use_it {
-                crate::config::use_theme(&app, &id)?;
+                if let Err(e) = crate::config::use_theme(&app, &id) {
+                    log::warn!("theme link: {e}");
+                }
                 // The theme is in place either way; a wallpaper that won't download says so.
                 if let Some(w) = crate::theme::wallpaper(&id).filter(|_| set_wallpaper) {
                     if let Err(e) = crate::services::wallpaper::apply(&app, &w) {
@@ -149,20 +151,94 @@ pub fn answer(install: bool, use_it: bool, set_wallpaper: bool) {
                     }
                 }
             }
-            Ok::<_, String>(id)
-        })
-        .await;
-        hub::publish(&app, "theme-offer", &None::<Offer>);
-        match saved {
-            // The page's grid is drawn when it's built: build it again for the new tile.
-            Ok(Ok(_)) => crate::settings::reload_page(),
-            Ok(Err(e)) => {
-                log::warn!("theme link: {e}");
-                crate::services::notifications::notice(&app, "Couldn't install the theme", &e, None);
-            }
-            Err(e) => log::warn!("theme link: {e}"),
+            changed();
+        }
+        Err(e) => {
+            log::warn!("theme link: {e}");
+            crate::services::notifications::notice(&app, "Couldn't install the theme", &e, None);
         }
     });
+}
+
+/// Take a pending offer away without installing it (Not now, or Settings closing).
+pub fn dismiss() {
+    if hub::get::<Option<Offer>>("theme-offer").flatten().is_some() {
+        hub::publish(&AppHandle, "theme-offer", &None::<Offer>);
+    }
+}
+
+// ---------- the install history ----------
+
+/// A theme installed from a link, as `theme-installs.json` in the config folder keeps it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Installed {
+    pub id: String,
+    pub label: String,
+    /// When, in Unix seconds.
+    pub at: u64,
+}
+
+/// The most installs the history keeps.
+const HISTORY: usize = 50;
+
+fn history_path() -> std::path::PathBuf {
+    crate::paths::config_dir().join("theme-installs.json")
+}
+
+fn read_history() -> Vec<Installed> {
+    std::fs::read_to_string(history_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn write_history(all: &[Installed]) {
+    if let Ok(text) = serde_json::to_string_pretty(all) {
+        if let Err(e) = std::fs::write(history_path(), text + "
+") {
+            log::warn!("theme link: history: {e}");
+        }
+    }
+}
+
+/// Note an install (again, if it was installed before: it moves to the top).
+fn record(id: &str, label: &str) {
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let mut all = read_history();
+    all.retain(|i| i.id != id);
+    all.insert(0, Installed { id: id.to_string(), label: label.to_string(), at });
+    all.truncate(HISTORY);
+    write_history(&all);
+}
+
+/// Themes installed from links that are still there, newest first.
+pub fn history() -> Vec<Installed> {
+    read_history().into_iter().filter(|i| crate::theme::available().iter().any(|(id, _)| *id == i.id)).collect()
+}
+
+/// Remove an installed theme: from the themes folder (falling back to the theme it
+/// extended if it's in use) and from the history. Blocks.
+pub fn remove(id: &str) -> Result<(), String> {
+    crate::theme::delete(id)?;
+    let mut all = read_history();
+    all.retain(|i| i.id != id);
+    write_history(&all);
+    changed();
+    Ok(())
+}
+
+/// The themes folder changed: the grid and the history read it again.
+fn changed() {
+    let next = hub::get::<u64>("themes-revision").unwrap_or(0) + 1;
+    hub::publish(&AppHandle, "themes-revision", &next);
+}
+
+/// "Today", "Yesterday", "3 days ago": when an install was, roughly.
+pub fn when(at: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(at);
+    match now.saturating_sub(at) / 86_400 {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        n if n < 60 => format!("{n} days ago"),
+        n => format!("{} months ago", n / 30),
+    }
 }
 
 /// Register `vijver:` links for this user (HKCU), pointing at this exe, so a theme link

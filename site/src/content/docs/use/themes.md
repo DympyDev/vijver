@@ -37,7 +37,7 @@ In **Settings → Appearance**, hover a theme and choose **Customize** (bundled 
 
 The [online theme editor](/themes/editor/) is the same editor in a web page, with a preview of the sidebar, a panel and the launcher: start from any bundled or example theme, or from two colours, and see the contrast check as you go. The page's address holds your theme, so copying it shares the theme. When it's ready:
 
-- **Open in Vijver** installs it: Vijver (0.5 or later) shows the theme's name and asks before it saves it to your themes folder, then you can use it at once. If the theme suggests a wallpaper (a gradient, or a link to an image the preview shows), *Install and use* sets that too, unless you turn off *Set its wallpaper too*.
+- **Open in Vijver** installs it: Vijver (0.5 or later) shows the theme's name and asks before it saves it to your themes folder, then you can use it at once. If the theme suggests a wallpaper (a gradient, or a link to an image the preview shows), *Install and use* sets that too, unless you turn off *Set its wallpaper too*. The question stays until you answer it or close Settings. Afterwards, **Settings → Appearance → Installed from theme links** lists the themes you installed this way, with when, **Use** and **Remove**.
 - **Download** saves the file, to put in `%APPDATA%\vijver\themes` yourself.
 - **Copy JSON** puts it on the clipboard, for **Paste JSON** in Vijver's own editor.
 

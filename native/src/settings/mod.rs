@@ -125,23 +125,13 @@ pub fn open(cx: SidebarCx, page: &'static str) {
     state().set(Some(Open { cx, previous, revision }));
 }
 
-/// Build the open page again: a page reads the files it shows (the theme grid, its
-/// themes) when it's built, so after one changes underneath it.
-pub fn reload_page() {
-    let p = pages();
-    let now = p.get_untracked();
-    if now.is_empty() {
-        return;
-    }
-    p.set(Vec::new());
-    p.set(now);
-}
-
 pub fn close(give_back: bool) {
     let s = state();
     let Some(o) = s.get_untracked() else { return };
     s.set(None);
     pages().set(Vec::new());
+    // A theme link's offer lasts as long as Settings: closing it is "Not now".
+    crate::services::theme_install::dismiss();
     if give_back {
         spawn(async move {
             let _ = run_on_main_thread(move || crate::win::set_foreground(o.previous)).await;

@@ -278,7 +278,11 @@ pub fn appearance(navigate: impl Fn(&'static str) + Copy + 'static, edit: impl F
                 ),
         )
         .child(theme_offer())
-        .child(theme_grid(config, light_slot, edit))
+        // Drawn again when a theme is installed or removed from outside the page.
+        .child({
+            let revision = hub::subscribe::<u64>("themes-revision");
+            each(move || vec![revision.get().unwrap_or(0)], |r: &u64| *r, move |_, _| theme_grid(config, light_slot, edit))
+        })
         .child(
             view()
                 .px(px(30.0))
@@ -318,9 +322,84 @@ pub fn appearance(navigate: impl Fn(&'static str) + Copy + 'static, edit: impl F
                     ),
                 ))
                 .child(suggested_wallpaper())
+                .child(theme_history())
                 .child(row(nav_row("Wallpaper", "Windows", true, || false, move || navigate("ms-settings:personalization-background"))))
                 .child(row(nav_row("Display", "Windows", true, || false, move || navigate("ms-settings:display")))),
         )
+}
+
+/// The themes installed from theme links (services/theme_install.rs), newest first,
+/// folded away: when each came, Use, and Remove (click twice), which deletes it from
+/// the themes folder. Hidden until there's one.
+fn theme_history() -> View {
+    use crate::services::theme_install::{self, Installed};
+    let revision = hub::subscribe::<u64>("themes-revision");
+    let entries = move || {
+        let _ = revision.get();
+        theme_install::history()
+    };
+    let expanded = signal(false);
+    let summary = move || match entries().len() {
+        1 => "1 theme".to_string(),
+        n => format!("{n} themes"),
+    };
+    accordion(
+        nav_row("Installed from theme links", move || SharedString::from(summary()), false, move || expanded.get(), move || expanded.update(|e| *e = !*e)),
+        move || expanded.get(),
+        Some(
+            view()
+                .gap(px(8.0))
+                .child(each(
+                    entries,
+                    |i: &Installed| format!("{}@{}", i.id, i.at),
+                    move |entry, _| {
+                        let i = entry.get_untracked();
+                        let (id, id2) = (i.id.clone(), i.id.clone());
+                        let in_use = computed(move || theme().id == id);
+                        let in_use = move || in_use.get();
+                        let confirming = signal(false);
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(ui(i.label.clone(), 14.0).flex_1().number_of_lines(1).opacity(0.8))
+                            .child(ui(theme_install::when(i.at), 13.0).opacity(0.5))
+                            .child(
+                                pill(move || SharedString::from(if in_use() { "In use" } else { "Use" }), false, {
+                                    let id = i.id.clone();
+                                    move || {
+                                        if !in_use() {
+                                            let id = id.clone();
+                                            std::thread::spawn(move || {
+                                                if let Err(e) = crate::config::use_theme(&AppHandle, &id) {
+                                                    log::warn!("settings: {e}");
+                                                }
+                                            });
+                                        }
+                                    }
+                                })
+                                .opacity(move || if in_use() { 0.5f32 } else { 1.0 }),
+                            )
+                            .child(pill(move || SharedString::from(if confirming.get() { "Remove it?" } else { "Remove" }), false, move || {
+                                if !confirming.get_untracked() {
+                                    confirming.set(true);
+                                    set_timeout(std::time::Duration::from_secs(3), move || confirming.set(false));
+                                    return;
+                                }
+                                let id = id2.clone();
+                                std::thread::spawn(move || {
+                                    if let Err(e) = theme_install::remove(&id) {
+                                        log::warn!("settings: {e}");
+                                    }
+                                });
+                            }))
+                    },
+                ))
+                .child(ui("Themes you installed with a theme link (the online editor's Open in Vijver, or one someone shared). Remove deletes the theme from your themes folder.", 12.0).opacity(0.6).line_height(px(17.0)))
+                .into_element(),
+        ),
+    )
+    .hide_if(move || entries().is_empty())
 }
 
 /// The theme on screen's suggested wallpaper (its `"wallpaper"`): a thumbnail and Use,
