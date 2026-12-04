@@ -77,7 +77,7 @@ pub fn follow(hwnd: Signal<Option<isize>>) -> Backdrop {
             }
             let seq = seq.clone();
             spawn(async move {
-                let built = crate::ui::off_thread(async move {
+                let built = blocking(move || {
                     // SAFETY: the shell decodes the wallpaper through COM on this thread.
                     unsafe {
                         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);

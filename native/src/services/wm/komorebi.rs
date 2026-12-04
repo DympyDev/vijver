@@ -194,27 +194,27 @@ pub fn focus_workspace(device: &str, index: usize) -> Result<(), String> {
 
 /// komorebi moves the focused window: focus it, move it (komorebi follows it there),
 /// cycle it to the slot, then give the focus back.
-pub async fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), String> {
+pub fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), String> {
     let snapshot = super::snapshot();
     let (device, from) = snapshot.location_of(hwnd).ok_or("window isn't managed by komorebi")?;
     let previous_focus = snapshot.focused_window;
     let previous_active = snapshot.active_on(&device).unwrap_or(from);
-    if !super::focus_window(hwnd).await? {
+    if !super::focus_window(hwnd)? {
         return Err("couldn't focus the window".into());
     }
-    super::wait_until(800, |s| s.focused_window == Some(hwnd)).await;
+    super::wait_until(800, |s| s.focused_window == Some(hwnd));
     if workspace != from {
         komorebic(&["move-to-workspace", &workspace.to_string()])?;
         let target = (device.clone(), workspace);
-        if !super::wait_until(1500, |s| s.location_of(hwnd).as_ref() == Some(&target)).await {
+        if !super::wait_until(1500, |s| s.location_of(hwnd).as_ref() == Some(&target)) {
             return Err("komorebi didn't move the window".into());
         }
     }
-    super::step_to_slot(hwnd, slot, |left| komorebic(&["cycle-move", if left { "previous" } else { "next" }])).await?;
-    super::sleep(80).await;
+    super::step_to_slot(hwnd, slot, |left| komorebic(&["cycle-move", if left { "previous" } else { "next" }]))?;
+    super::sleep(80);
     match previous_focus.filter(|f| *f != hwnd && super::win::is_window(*f)) {
         Some(f) => {
-            super::focus_window(f).await?;
+            super::focus_window(f)?;
         }
         None if previous_active != workspace => focus_workspace(&device, previous_active)?,
         None => {}

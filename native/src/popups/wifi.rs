@@ -32,11 +32,7 @@ pub fn height() -> f32 {
 /// A plain thread: NSH's `background` needs a Tokio context, which code run while a
 /// component is built (the first scan) doesn't have.
 fn act(f: impl FnOnce() -> Result<(), String> + Send + 'static) {
-    std::thread::spawn(move || {
-        if let Err(e) = f() {
-            log::warn!("wifi: {e}");
-        }
-    });
+    crate::ui::act("wifi", f);
 }
 
 fn settings(page: &'static str) {

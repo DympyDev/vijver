@@ -18,15 +18,12 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
 
 use nsh_core::element::description::SetDescription;
 use nsh_core::prelude::*;
 use nsh_platform_windows::{AppOptions, AppView, Bundle, Limits};
 use serde_json::{Value, json};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
-use windows::Win32::UI::WindowsAndMessaging::MoveWindow;
 
 use crate::theme::Theme;
 use crate::ui::*;
@@ -251,19 +248,43 @@ pub fn entry_of(dir: &std::path::Path, manifest: &Value) -> Option<String> {
     native_entry(dir, manifest)
 }
 
-/// A widget module exports its component (`export default function Counter()`);
-/// Vijver mounts it, in a frame it owns: the card's colour behind it (NSH clears
-/// child views to white or black), the full size of the card. Later the same frame
-/// can show errors, a loading state or the collapsed form.
+/// A widget module exports its component as its default export; Vijver mounts it, in
+/// a frame it owns: the card's colour behind it (NSH clears child views to white or
+/// black), the full size of the card.
+///
+/// The default export is found at the start of a line, outside comments: a named
+/// function (`export default function Counter() {…}`) stays a declaration and is
+/// mounted by its name; anything else (`export default Counter;`, an arrow or an
+/// anonymous function) becomes a constant Vijver mounts.
 fn with_frame(src: &str) -> Result<String, String> {
-    const MARK: &str = "export default function ";
-    let name: String = src
-        .find(MARK)
-        .map(|at| src[at + MARK.len()..].chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$').collect())
-        .filter(|n: &String| !n.is_empty())
-        .ok_or("a widget exports its component: `export default function MyWidget() { … }`")?;
+    const MARK: &str = "export default ";
+    let mut at = None;
+    let mut offset = 0;
+    let mut in_block_comment = false;
+    for line in src.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if in_block_comment || trimmed.starts_with("/*") {
+            in_block_comment = !line.contains("*/");
+        } else if trimmed.starts_with(MARK) {
+            at = Some(offset + (line.len() - trimmed.len()));
+            break;
+        }
+        offset += line.len();
+    }
+    let at = at.ok_or("a widget exports its component: `export default function MyWidget() { … }`")?;
+    let rest = &src[at + MARK.len()..];
+    let named: Option<String> = rest
+        .strip_prefix("function ")
+        .map(|r| r.trim_start().chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$').collect::<String>())
+        .filter(|n| !n.is_empty());
+    let (body, name) = match named {
+        // `export default function Counter` → `function Counter`, mounted as Counter.
+        Some(name) => (format!("{}{rest}", &src[..at]), name),
+        // `export default <expression>` → `const __VijverWidget = <expression>`.
+        None => (format!("{}const __VijverWidget = {rest}", &src[..at]), "__VijverWidget".to_string()),
+    };
     Ok(format!(
-        "{src}\n\n// Added by Vijver: the widget's frame.\n\
+        "{body}\n\n// Added by Vijver: the widget's frame.\n\
          import {{ mount as __mount, View as __View, token as __token }} from \"nsh\";\n\
          __mount(() => <__View style={{{{ flex: 1, backgroundColor: __token(\"card-fill\") }}}}><{name} /></__View>);\n"
     ))
@@ -330,21 +351,25 @@ thread_local! {
     static VIEWS: RefCell<HashMap<String, Rc<AppView>>> = RefCell::new(HashMap::new());
 }
 
-struct Start {
-    key: String,
-    parent: isize,
-    name: String,
+/// What a widget's view starts with: left by its card for the component that hosts
+/// it (widget_host.rs).
+pub struct Start {
+    /// The instance (`name@sidebar`): its badge, height and live view go by it.
+    pub key: String,
+    /// The sidebar's window, which takes the keyboard for the view's fields.
+    pub sidebar: isize,
+    pub name: String,
     code: String,
     capabilities: Option<String>,
     settings: Value,
     theme: String,
 }
 
-fn start(s: Start) -> Result<(), String> {
-    let parent = HWND(s.parent as *mut _);
+/// Start the widget's view in `container` (the component's window), filling it.
+pub fn start(s: Start, container: HWND) -> Result<(), String> {
     let data_dir = crate::paths::config_dir().join("widget-data").join(&s.name);
     let view = AppView::new(
-        Some(parent),
+        Some(container),
         AppOptions {
             app_id: format!("dev.vijver.widget.{}", s.name),
             data_dir: Some(data_dir),
@@ -417,10 +442,12 @@ fn start(s: Start) -> Result<(), String> {
     })));
     log::info!("widget {}: starting with capabilities {}", s.name, s.capabilities.as_deref().unwrap_or("{}"));
     // A text field in the widget: the sidebar takes the keyboard while it's edited.
-    let (sidebar, own) = (s.parent, view.hwnd().0 as isize);
+    let (sidebar, own) = (s.sidebar, view.hwnd().0 as isize);
     view.on_keyboard_focus(move |has| keyboard_wanted(sidebar, own, has));
     let bundle = Bundle::source(s.code).with_capabilities_json(s.capabilities.as_deref())?;
     view.load(bundle.into());
+    crate::widget_host::fill(container, view.hwnd());
+    view.show();
     VIEWS.with(|v| v.borrow_mut().insert(s.key, view));
     Ok(())
 }
@@ -497,27 +524,6 @@ fn send_to_views(name: &str, event: &str, data: Value) {
             send(event, data.clone());
         }
     }
-}
-
-fn place(key: &str, rect: (i32, i32, i32, i32), radius: i32, visible: bool) {
-    VIEWS.with(|v| {
-        if let Some(view) = v.borrow().get(key) {
-            if !visible {
-                // Collapsed: the card shows the widget's icon and badge instead.
-                unsafe {
-                    let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(view.hwnd(), windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
-                }
-                return;
-            }
-            let (x, y, w, h) = rect;
-            unsafe {
-                let _ = MoveWindow(view.hwnd(), x, y, w, h, true);
-                let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius * 2, radius * 2);
-                SetWindowRgn(view.hwnd(), Some(rgn), true);
-            }
-            view.show();
-        }
-    });
 }
 
 // ---------- badges (any thread) ----------
@@ -601,7 +607,7 @@ fn set_theme_all(json: String) {
     });
 }
 
-fn stop(key: String) {
+pub fn stop(key: String) {
     HOSTS.lock().unwrap().retain(|(k, _, _)| *k != key);
     if let Some(view) = VIEWS.with(|v| v.borrow_mut().remove(&key)) {
         view.stop();
@@ -726,95 +732,57 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
     // The widget's own view shows until the card starts narrowing (Pond fades it there).
     let view_shown = move || custom || progress() < 0.25;
 
-    let slot = element_ref();
-    let started = Rc::new(std::cell::Cell::new(false));
-    let last: Rc<std::cell::Cell<((i32, i32, i32, i32), bool)>> = Rc::new(std::cell::Cell::new(((0, 0, 0, 0), false)));
-    let key = Rc::new(RefCell::new(None::<String>));
-    let win = nsh_core::element::desktop::current_window();
-
-    // Place the view over the slot: on layout changes and, cheaply, on a timer
-    // (a card above it growing moves the slot without changing its own frame).
-    let sync = {
-        let (started, last, key, name, code) = (started.clone(), last.clone(), key.clone(), name.clone(), code.clone());
-        move || {
-            let Some(parent) = sidebar.get_untracked() else { return };
-            let scale = win.state().map(|s| s.scale_factor).unwrap_or(1.0);
-            let (started, last, key, name, code, capabilities) =
-                (started.clone(), last.clone(), key.clone(), name.clone(), code.clone(), capabilities());
-            let settings = settings.get_untracked();
-            let theme_tokens = theme_json(&theme());
-            let radius = (theme().card_radius * scale).round() as i32;
-            let visible = untracked(view_shown);
-            spawn(async move {
-                let Some(m) = slot.measure().await else { return };
-                let rect = (
-                    (m.page.x.0 * scale).round() as i32,
-                    (m.page.y.0 * scale).round() as i32,
-                    (m.frame.size.width.0 * scale).round() as i32,
-                    (m.frame.size.height.0 * scale).round() as i32,
-                );
-                if (rect, visible) == last.get() && started.get() {
-                    return;
-                }
-                last.set((rect, visible));
-                let k = format!("{name}@{parent}");
-                *key.borrow_mut() = Some(k.clone());
-                let first = !started.replace(true);
-                let _ = run_on_main_thread(move || {
-                    if first {
-                        if let Err(e) = start(Start { key: k.clone(), parent, name: name.clone(), code, capabilities, settings, theme: theme_tokens }) {
-                            log::warn!("widget {name}: {e}");
-                        }
-                    }
-                    place(&k, rect, radius, visible);
-                })
-                .await;
-            });
-        }
-    };
-    let sync = Rc::new(sync);
-    let tick = sync.clone();
-    set_interval(Duration::from_millis(250), move || tick());
-    // Hide or show the view as soon as the collapse crosses over, not on the next tick.
+    // The view runs in the `vijver.widget` component (widget_host.rs), which NSH
+    // places, clips and hides with the card's view. What it starts with is left under
+    // the component's key; a new key starts it again: allowing or withdrawing its
+    // permissions restarts it with what it may do now.
+    let revision = signal(0u32);
     {
-        let sync = sync.clone();
-        let shown = computed(view_shown);
-        effect(move || {
-            let _ = shown.get();
-            sync();
-        });
-    }
-    // Allowing or withdrawing its permissions restarts the view with what it may do now.
-    {
-        let (sync, started, key) = (sync.clone(), started.clone(), key.clone());
         let first = std::cell::Cell::new(true);
         effect(move || {
             let _ = consent.get();
-            if first.replace(false) {
-                return;
+            if !first.replace(false) {
+                revision.update(|r| *r += 1);
             }
-            let Some(k) = key.borrow().clone() else { return };
-            started.set(false);
-            let sync = sync.clone();
-            spawn(async move {
-                let _ = run_on_main_thread(move || stop(k)).await;
-                sync();
-            });
         });
     }
-    let on_layout = sync.clone();
-    cleanup({
-        let key = key.clone();
-        move || {
-            if let Some(k) = key.borrow_mut().take() {
-                set_height(&k, None);
-                // Queued now, not from a task: a task would belong to this card,
-                // which is going, and be cancelled before it ran, leaving the
-                // widget's window on screen. Dropping the result doesn't cancel it.
-                drop(run_on_main_thread(move || stop(k)));
+    let host_key = signal(None::<String>);
+    // The same key outside the reactive graph, for the cleanup: by the time cleanups
+    // run, this card's signals are gone.
+    let last_key = Rc::new(RefCell::new(None::<String>));
+    {
+        let (name, code, last_key) = (name.clone(), code.clone(), last_key.clone());
+        effect(move || {
+            let Some(parent) = sidebar.get() else { return };
+            let rev = revision.get();
+            let instance = format!("{name}@{parent}");
+            let key = format!("{instance}#{rev}");
+            let start = untracked(|| Start {
+                key: instance,
+                sidebar: parent,
+                name: name.clone(),
+                code: code.clone(),
+                capabilities: capabilities(),
+                settings: settings.get(),
+                theme: theme_json(&theme()),
+            });
+            crate::widget_host::prepare(key.clone(), start);
+            *last_key.borrow_mut() = Some(key.clone());
+            host_key.set(Some(key));
+        });
+    }
+    {
+        // No signals here: by the time cleanups run, this card's (and maybe its
+        // sidebar's) are gone. The key is `name@sidebar#revision`.
+        cleanup(move || {
+            if let Some(key) = last_key.borrow_mut().take() {
+                let instance = key.split('#').next().unwrap_or(&key);
+                set_height(instance, None);
+                // A start its component never took (the card went before it mounted).
+                crate::widget_host::forget(&key);
             }
-        }
-    });
+        });
+    }
 
     let badge = Rc::new(badge);
     let (b1, b2, b3) = (badge.clone(), badge.clone(), badge.clone());
@@ -839,14 +807,17 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
         .hover(move |s| s.bg(move || if view_shown() { clear } else { theme().card_hover_fill }))
         .h(move || px(lerp(height() + banner(), collapsed_height(), collapse_height(progress()))))
         .child(
-            view()
-                .element_ref(&slot)
+            native(crate::widget_host::COMPONENT)
+                .prop("key", move || json!(host_key.get()))
                 .absolute()
                 .left(px(1.0))
                 .top(px(1.0))
                 .right(px(1.0))
                 .bottom(move || px(1.0 + banner()))
-                .on_layout(move |_: &Bounds<Points>| on_layout()),
+                // NSH rounds the window with the view's corners when the view clips.
+                .rounded(move || px((theme().card_radius - 1.0).max(0.0)))
+                .overflow_hidden()
+                .hide_if(move || host_key.get().is_none() || !view_shown()),
         )
         .child(
             view()
@@ -962,6 +933,17 @@ pub fn installed() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_default_export() {
+        let named = with_frame("// export default nothing\nexport default function Clock() {}\n").unwrap();
+        assert!(named.contains("\nfunction Clock() {}") && named.contains("<Clock />"));
+        let arrow = with_frame("/* export default x\n */\nconst A = 1;\nexport default () => <View />;\n").unwrap();
+        assert!(arrow.contains("const __VijverWidget = () => <View />;") && arrow.contains("<__VijverWidget />"));
+        let reference = with_frame("function Counter() {}\nexport default Counter;\n").unwrap();
+        assert!(reference.contains("const __VijverWidget = Counter;"));
+        assert!(with_frame("const x = 'export default function Nope() {}';\n").is_err());
+    }
 
     #[test]
     fn heights_are_clamped_numbers() {

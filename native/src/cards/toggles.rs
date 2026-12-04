@@ -125,7 +125,7 @@ pub fn toggles_card(cx: SidebarCx) -> impl IntoElement {
             })
         });
         spawn(async move {
-            let result = crate::ui::off_thread(async move { crate::services::toggles::set(id, to) }).await;
+            let result = blocking(move || { crate::services::toggles::set(id, to) }).await;
             if let Ok(Err(e)) = result {
                 log::warn!("toggle {id}: {e}");
                 wanted.update(|w| {

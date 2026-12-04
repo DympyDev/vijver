@@ -27,6 +27,7 @@ mod peek;
 mod toast;
 mod ui;
 mod widget_cli;
+mod widget_host;
 mod widget_ui;
 mod widgets;
 
@@ -148,6 +149,8 @@ fn main() -> impl std::process::Termination {
     }
     // The UI sets every widget engine serves: NSH's and Vijver's own `vijver/ui`.
     platform::set_ui_sets(widgets::ui_sets());
+    // Widgets' views sit in a native component of their own (widget_host.rs).
+    platform::set_components(widget_host::register);
     platform::run_app(
         platform::AppSource::Rust(platform::Root::of::<app::App>().capabilities_json(CAPABILITIES)),
         platform::AppOptions {

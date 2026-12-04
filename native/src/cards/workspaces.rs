@@ -96,7 +96,7 @@ fn peek(cx: SidebarCx, index: usize, e: &MouseEvent) {
 }
 
 fn focus_workspace(device: String, index: usize) {
-    crate::ui::off_thread(async move {
+    blocking(move || {
         if let Err(e) = wm::focus_workspace(&device, index) {
             log::warn!("workspace {index}: {e}");
         }
@@ -104,8 +104,8 @@ fn focus_workspace(device: String, index: usize) {
 }
 
 fn focus_window(hwnd: isize) {
-    crate::ui::off_thread(async move {
-        if let Err(e) = wm::focus_window(hwnd).await {
+    blocking(move || {
+        if let Err(e) = wm::focus_window(hwnd) {
             log::warn!("window {hwnd}: {e}");
         }
     });
@@ -190,7 +190,7 @@ fn move_window(hwnd: isize, workspace: usize, slot: usize, drag: Signal<Option<D
         return;
     }
     spawn(async move {
-        let result = crate::ui::off_thread(async move { wm::move_window(hwnd, workspace, slot).await }).await;
+        let result = blocking(move || { wm::move_window(hwnd, workspace, slot) }).await;
         match result {
             Ok(Err(e)) => log::warn!("minimap: {e}"),
             Err(e) => log::warn!("minimap: {e}"),
@@ -405,7 +405,7 @@ fn number(row: Memo<Row>, card_hover: Signal<bool>) -> View {
 /// launched opens on it (LeopardWM places new windows on the active workspace).
 fn add_on(device: String, index: usize) {
     spawn(async move {
-        let switched = crate::ui::off_thread(async move { wm::focus_workspace(&device, index) }).await;
+        let switched = blocking(move || { wm::focus_workspace(&device, index) }).await;
         match switched {
             Ok(Ok(())) => crate::launcher::show(),
             Ok(Err(e)) => log::warn!("workspace {index}: {e}"),

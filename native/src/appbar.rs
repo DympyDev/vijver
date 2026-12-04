@@ -1,13 +1,17 @@
 //! Left-edge AppBar: the Windows equivalent of a layer-shell exclusive zone.
 //!
-//! Lessons from the first prototype (docs/port-log.md):
-//! - the toolkit may re-apply its own extended styles (e.g. on `show()`), dropping WS_EX_TOOLWINDOW,
-//!   and LeopardWM then tiles us. We intercept WM_STYLECHANGING and pin the styles.
+//! NSH makes the window (a `Popup`, not focusable: WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE);
+//! this adds what it has no API for, and one thing it can't do in time:
+//! - The reservation (ABM_*), its width and position, and the notifications Explorer
+//!   sends (ABN_POSCHANGED, ABN_FULLSCREENAPP).
 //! - Stay HWND_TOPMOST so the cards sit above the columns LeopardWM scrolls in behind
-//!   the strip, except while a fullscreen app owns the monitor (ABN_FULLSCREENAPP).
-//! - Clicks must not take focus from the user's app: WS_EX_NOACTIVATE + MA_NOACTIVATE,
-//!   except while a text field is being edited (`set_typing`), when the sidebar may
-//!   take focus so keystrokes reach it.
+//!   the strip, except while a fullscreen app owns the monitor or Settings covers it.
+//! - Typing (`set_typing`): while a text field in the sidebar is edited, it may take
+//!   the focus so keystrokes reach it. That has to happen at once, before taking the
+//!   foreground, so it changes WS_EX_NOACTIVATE and MA_NOACTIVATE here rather than
+//!   through NSH's `focusable` attribute, which applies on a later commit. Changing the
+//!   styles behind NSH's back is why WM_STYLECHANGING keeps them pinned: no style change
+//!   may drop WS_EX_TOOLWINDOW (LeopardWM would tile the sidebar) or the typing state.
 //! - Explorer drops the reservation when our window dies, so crashes don't leak it.
 
 use std::collections::HashMap;

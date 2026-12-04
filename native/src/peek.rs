@@ -126,11 +126,11 @@ fn text_in(size: f32, weight: FontWeight) -> impl Fn(Text) -> Text {
     move |t: Text| t.font_family(move || SharedString::from(theme().font)).text_size(px(size)).font_weight(weight).text_color(tok(|t| t.panel_text))
 }
 
-/// Focus a window through the window manager (`off_thread`: this window's handlers don't
-/// run inside the engine's runtime).
+/// Focus a window through the window manager, off the UI thread (it may wait a moment
+/// for the workspace to switch).
 fn focus(hwnd: isize) {
-    off_thread(async move {
-        if let Err(e) = wm::focus_window(hwnd).await {
+    blocking(move || {
+        if let Err(e) = wm::focus_window(hwnd) {
             log::warn!("window {hwnd}: {e}");
         }
     });

@@ -448,7 +448,7 @@ fn suggested_wallpaper() -> View {
                 }
                 busy.set(true);
                 spawn(async move {
-                    match crate::ui::off_thread(async move { wallpaper::apply(&AppHandle, &s) }).await {
+                    match blocking(move || { wallpaper::apply(&AppHandle, &s) }).await {
                         Ok(Err(e)) => log::warn!("wallpaper: {e}"),
                         Err(e) => log::warn!("wallpaper: {e:?}"),
                         _ => {}
@@ -868,7 +868,7 @@ pub fn app_updates(close: impl Fn() + Copy + 'static) -> View {
 pub fn information() -> View {
     let info = signal(None::<SystemInfo>);
     spawn(async move {
-        if let Ok(i) = crate::ui::off_thread(async { crate::services::sysinfo::system_info() }).await {
+        if let Ok(i) = blocking(move || { crate::services::sysinfo::system_info() }).await {
             info.set(i);
         }
     });
@@ -976,7 +976,7 @@ fn updates() -> View {
     let install = move || {
         spawn(async move {
             // The new version starts once this one has quit.
-            if let Ok(Ok(())) = crate::ui::off_thread(async { crate::services::self_update::install(&AppHandle) }).await {
+            if let Ok(Ok(())) = blocking(move || { crate::services::self_update::install(&AppHandle) }).await {
                 nsh_core::element::desktop::quit();
             }
         });
@@ -1004,7 +1004,7 @@ fn updates() -> View {
                                 .child(ui(move || SharedString::from(status()), 13.0).line_height(px(18.0)).opacity(0.65).hide_if(move || status().is_empty())),
                         )
                         .child(pill("Check now", false, move || {
-                            crate::ui::off_thread(async { crate::services::self_update::check(&AppHandle) });
+                            blocking(move || { crate::services::self_update::check(&AppHandle) });
                         }).hide_if(move || busy() || can_install()))
                         .child(pill(move || SharedString::from(format!("Update to {}", latest())), true, install).hide_if(move || !can_install())),
                 )

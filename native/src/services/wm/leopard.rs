@@ -272,7 +272,7 @@ fn lwm_run(args: &[&str]) -> Result<(), String> {
 /// only move the *focused* window, so: focus it, `move-to-workspace`, step its column
 /// to `slot` with `move left/right`, then give focus back to whatever had it (Pond
 /// moves without focusing). Workspaces are 0-based here.
-pub async fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), String> {
+pub fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), String> {
     if workspace >= WORKSPACE_COUNT {
         return Err("no such workspace".into());
     }
@@ -283,20 +283,20 @@ pub async fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(
     let floating = model().lock().unwrap().floating.contains(&hwnd);
     log::info!("minimap: move window to workspace {} slot {slot}", workspace + 1);
 
-    if !super::focus_window(hwnd).await? {
+    if !super::focus_window(hwnd)? {
         return Err("couldn't focus the window".into());
     }
-    super::wait_until(800, |s| s.focused_window == Some(hwnd)).await;
+    super::wait_until(800, |s| s.focused_window == Some(hwnd));
 
     if workspace != from {
         lwm_run(&["move-to-workspace", &(workspace + 1).to_string()])?;
         let target = (device.clone(), workspace);
-        if !super::wait_until(1500, |s| s.location_of(hwnd).as_ref() == Some(&target)).await {
+        if !super::wait_until(1500, |s| s.location_of(hwnd).as_ref() == Some(&target)) {
             return Err("LeopardWM didn't move the window".into());
         }
         // Follow it there so it can be positioned.
-        super::focus_window(hwnd).await?;
-        super::wait_until(800, |s| s.focused_window == Some(hwnd)).await;
+        super::focus_window(hwnd)?;
+        super::wait_until(800, |s| s.focused_window == Some(hwnd));
     }
 
     if !floating {
@@ -305,17 +305,17 @@ pub async fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(
             if model().lock().unwrap().order.get(&(device.clone(), workspace)).is_some_and(|o| o.contains(&hwnd)) {
                 break;
             }
-            super::sleep(30).await;
+            super::sleep(30);
         }
-        super::step_to_slot(hwnd, slot, |left| lwm_run(&["move", if left { "left" } else { "right" }])).await?;
+        super::step_to_slot(hwnd, slot, |left| lwm_run(&["move", if left { "left" } else { "right" }]))?;
     }
 
     // Give focus back: to the window that had it, or (if that was the dragged one) to
     // the workspace you were looking at.
-    super::sleep(80).await;
+    super::sleep(80);
     match previous_focus.filter(|f| *f != hwnd && super::win::is_window(*f)) {
         Some(f) => {
-            super::focus_window(f).await?;
+            super::focus_window(f)?;
         }
         None if previous_active != workspace => focus_workspace(previous_active)?,
         None => {}

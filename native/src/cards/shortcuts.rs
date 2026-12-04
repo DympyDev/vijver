@@ -54,7 +54,7 @@ pub fn shortcuts() -> impl IntoElement {
     effect(move || {
         let _ = opts().apps.len();
         spawn(async move {
-            if let Ok(list) = crate::ui::off_thread(async { apps::launcher_apps() }).await {
+            if let Ok(list) = blocking(move || { apps::launcher_apps() }).await {
                 index.set(list);
             }
         });

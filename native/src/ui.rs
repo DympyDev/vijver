@@ -3,7 +3,6 @@
 //! every surface follows the theme without per-card styling.
 
 use std::cell::Cell;
-use std::time::Duration;
 
 use nsh_core::prelude::*;
 
@@ -59,28 +58,57 @@ pub fn install_progress(collapsed: bool) -> Signal<f32> {
     p
 }
 
-/// Animate `p` to `to` over Pond's 300 ms with bezier (0.2, 0, 0, 1).
-/// NSH animates paint properties natively but not layout, so the collapse is a
-/// per-frame progress the cards lay out from (as the Svelte cards do).
+thread_local! {
+    /// The animation running on each animated signal: a newer one ends the one before.
+    static ANIMATIONS: std::cell::RefCell<Vec<(Signal<f32>, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Start a new animation of `p`, ending any running one; its number.
+fn next_run(p: Signal<f32>) -> u64 {
+    ANIMATIONS.with(|a| {
+        let mut a = a.borrow_mut();
+        match a.iter_mut().find(|(s, _)| *s == p) {
+            Some((_, n)) => {
+                *n += 1;
+                *n
+            }
+            None => {
+                a.push((p, 1));
+                1
+            }
+        }
+    })
+}
+
+fn running(p: Signal<f32>, run: u64) -> bool {
+    ANIMATIONS.with(|a| a.borrow().iter().any(|(s, n)| *s == p && *n == run))
+}
+
+/// Animate `p` to `to` over Pond's 300 ms with bezier (0.2, 0, 0, 1), one step per
+/// display frame (NSH's `next_frame`). NSH's own layout animation has preset curves
+/// only, and the cards' two-stage corner and opacity ramps need the progress itself, so
+/// the collapse is a per-frame progress the cards lay out from (as the Svelte cards do).
 pub fn animate_progress(p: Signal<f32>, to: f32) {
     let from = p.get_untracked();
     if (from - to).abs() < f32::EPSILON {
         return;
     }
-    let start = std::time::Instant::now();
+    let run = next_run(p);
     let total = 300.0 * (from - to).abs();
-    let handle: std::rc::Rc<Cell<Option<Spawned<()>>>> = Default::default();
-    let h = handle.clone();
-    let task = set_interval(Duration::from_millis(16), move || {
-        let t = (start.elapsed().as_secs_f32() * 1000.0 / total).min(1.0);
-        p.set(from + (to - from) * ease(t));
-        if t >= 1.0 {
-            if let Some(task) = h.take() {
-                task.cancel();
+    spawn(async move {
+        let start = std::time::Instant::now();
+        loop {
+            let _ = next_frame().await;
+            if !running(p, run) {
+                return;
+            }
+            let t = (start.elapsed().as_secs_f32() * 1000.0 / total).min(1.0);
+            p.set(from + (to - from) * ease(t));
+            if t >= 1.0 {
+                return;
             }
         }
     });
-    handle.set(Some(task));
 }
 
 /// cubic-bezier(0.2, 0, 0, 1).
@@ -506,7 +534,7 @@ pub fn app_icon(key: &str) -> Option<String> {
         let key = key.to_string();
         Owner::detached().run(|| spawn(async move {
             let k = key.clone();
-            if let Ok(Some(url)) = off_thread(async move { crate::services::icons::app_icon(k) }).await {
+            if let Ok(Some(url)) = blocking(move || { crate::services::icons::app_icon(k) }).await {
                 map.update(|m| {
                     m.insert(key, url);
                 });
@@ -516,28 +544,13 @@ pub fn app_icon(key: &str) -> Option<String> {
     None
 }
 
-/// Runs `future` on a Tokio runtime's threads, as NSH's `background` does, but from
-/// anywhere: on NSH's runtime when this thread is in its context (inside a task), else on
-/// a small one of Vijver's own. NSH enters its runtime only while it polls tasks, so
-/// `background` called straight from a handler panicked ("no reactor running") whenever
-/// the event came outside that, as a click on the minimap with the peek open did.
-pub fn off_thread<F>(future: F) -> tokio::task::JoinHandle<F::Output>
-where
-    F: std::future::Future + Send + 'static,
-    F::Output: Send + 'static,
-{
-    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) => handle.spawn(future),
-        Err(_) => RUNTIME
-            .get_or_init(|| {
-                tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .thread_name("vijver-tasks")
-                    .enable_time()
-                    .build()
-                    .expect("tokio runtime")
-            })
-            .spawn(future),
-    }
+
+/// Do `f` on NSH's blocking threads from a click or a key (it waits on Windows: a
+/// launch, a radio, a setting) and log what went wrong, under `what`. Fire and forget.
+pub fn act(what: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    drop(blocking(move || {
+        if let Err(e) = f() {
+            log::warn!("{what}: {e}");
+        }
+    }));
 }

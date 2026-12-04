@@ -219,18 +219,18 @@ pub fn focus_workspace(device: &str, index: usize) -> Result<(), String> {
 
 /// Move a window by its container id, without focusing it: to the workspace, then step
 /// it to the slot.
-pub async fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), String> {
+pub fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), String> {
     let id = names().lock().unwrap().containers.get(&hwnd).cloned().ok_or("window isn't managed by GlazeWM")?;
     let (device, from) = super::snapshot().location_of(hwnd).ok_or("window isn't managed by GlazeWM")?;
     if workspace != from {
         let name = workspace_name(&device, workspace)?;
         command(&["--id", &id, "move", "--workspace", &name])?;
         let target = (device.clone(), workspace);
-        if !super::wait_until(1500, |s| s.location_of(hwnd).as_ref() == Some(&target)).await {
+        if !super::wait_until(1500, |s| s.location_of(hwnd).as_ref() == Some(&target)) {
             return Err("GlazeWM didn't move the window".into());
         }
     }
-    super::step_to_slot(hwnd, slot, |left| command(&["--id", &id, "move", "--direction", if left { "left" } else { "right" }])).await
+    super::step_to_slot(hwnd, slot, |left| command(&["--id", &id, "move", "--direction", if left { "left" } else { "right" }]))
 }
 
 #[cfg(test)]

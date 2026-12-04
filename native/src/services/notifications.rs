@@ -520,13 +520,7 @@ pub fn notifications_activate(app: AppHandle, id: u32) -> Result<(), String> {
     let exe = rx.recv_timeout(Duration::from_secs(2)).ok().flatten();
     crate::shell::popup::close(&app);
     let focused = match super::wm::find_app_window(&item.aumid, exe.as_deref()) {
-        // LeopardWM's focus waits with tokio timers: a small runtime of its own.
-        Some(hwnd) => tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .map_err(|e| e.to_string())?
-            .block_on(super::wm::focus_window(hwnd))
-            .unwrap_or(false),
+        Some(hwnd) => super::wm::focus_window(hwnd).unwrap_or(false),
         None => false,
     };
     if !focused && !item.aumid.is_empty() {

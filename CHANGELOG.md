@@ -5,7 +5,13 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 ## [Unreleased]
 
 ### Changed
+- Third-party widgets sit in their cards through NSH (a native component) instead of being moved there by Vijver four times a second: a widget follows its card at once when the cards above it grow, the sidebar collapses or a widget is added, and its corners follow the card's.
+- Settings' segmented choices (Every screen or Main screen, Show or Hide, …) work from the keyboard: Tab to them, the arrow keys between the options, Space or Return to pick.
+- Less work while idle: the Bluetooth panel only animates while a device connects or it searches, and the sidebar's collapse animation runs on the display's frames.
 - Built on NSH 0.8.1 (from a build of early 0.8 development): a week of its performance and bug fixes, among them lower memory use on Windows (DirectWrite layouts and Direct2D resources are released when no longer needed) and tooltips placed right next to a sidebar.
+
+### Fixed
+- A widget whose default export isn't `export default function Name() {…}` runs too: `export default Name;`, an arrow function or an anonymous one.
 
 ## [0.6.0] - 2026-12-04
 

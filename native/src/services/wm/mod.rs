@@ -380,7 +380,7 @@ pub fn focus_workspace(device: &str, index: usize) -> Result<(), String> {
 
 /// Bring a window to the front, switching to its workspace first when it's on one that
 /// isn't shown (a tiling WM hides those windows).
-pub async fn focus_window(hwnd: isize) -> Result<bool, String> {
+pub fn focus_window(hwnd: isize) -> Result<bool, String> {
     if !win::is_window(hwnd) {
         return Ok(false);
     }
@@ -391,18 +391,18 @@ pub async fn focus_window(hwnd: isize) -> Result<bool, String> {
     // Windows switches desktops itself when a window on another one comes to the front.
     if let (Some((device, index)), false) = (switch_to, kind() == Some(Kind::Windows)) {
         focus_workspace(&device, index)?;
-        sleep(60).await;
+        sleep(60);
     }
     Ok(win::foreground(hwnd))
 }
 
 /// The minimap's drag: move a window to workspace `workspace` on its screen, at tiled
 /// position `slot`.
-pub async fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), String> {
+pub fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), String> {
     match kind() {
-        Some(Kind::Leopard) => leopard::move_window(hwnd, workspace, slot).await,
-        Some(Kind::Glaze) => glaze::move_window(hwnd, workspace, slot).await,
-        Some(Kind::Komorebi) => komorebi::move_window(hwnd, workspace, slot).await,
+        Some(Kind::Leopard) => leopard::move_window(hwnd, workspace, slot),
+        Some(Kind::Glaze) => glaze::move_window(hwnd, workspace, slot),
+        Some(Kind::Komorebi) => komorebi::move_window(hwnd, workspace, slot),
         _ => Err(format!("{} can't move windows", kind().map_or("No window manager", Kind::name))),
     }
 }
@@ -437,32 +437,32 @@ pub(crate) fn slot_of(snapshot: &Snapshot, hwnd: isize) -> Option<(usize, usize)
 }
 
 /// Poll the shared snapshot until `ok` holds or `ms` passes.
-pub(crate) async fn wait_until(ms: u64, ok: impl Fn(&Snapshot) -> bool) -> bool {
+pub(crate) fn wait_until(ms: u64, ok: impl Fn(&Snapshot) -> bool) -> bool {
     for _ in 0..ms / 30 {
         if ok(&shared().lock().unwrap().snapshot) {
             return true;
         }
-        sleep(30).await;
+        sleep(30);
     }
     ok(&shared().lock().unwrap().snapshot)
 }
 
 /// Step a window to `slot` among its workspace's tiled windows with `step(left)`, the
 /// WM's "move left/right" for the focused window.
-pub(crate) async fn step_to_slot(hwnd: isize, slot: usize, step: impl Fn(bool) -> Result<(), String>) -> Result<(), String> {
+pub(crate) fn step_to_slot(hwnd: isize, slot: usize, step: impl Fn(bool) -> Result<(), String>) -> Result<(), String> {
     if let Some((index, count)) = slot_of(&snapshot(), hwnd) {
         let target = slot.min(count.saturating_sub(1));
         let (left, times) = if target < index { (true, index - target) } else { (false, target - index) };
         for _ in 0..times {
             step(left)?;
-            sleep(40).await;
+            sleep(40);
         }
     }
     Ok(())
 }
 
-pub(crate) async fn sleep(ms: u64) {
-    tokio::time::sleep(Duration::from_millis(ms)).await;
+pub(crate) fn sleep(ms: u64) {
+    std::thread::sleep(Duration::from_millis(ms));
 }
 
 /// Run a CLI (a WM's), no console window; its stdout, or stderr as the error.

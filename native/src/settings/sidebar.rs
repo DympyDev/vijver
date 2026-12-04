@@ -83,7 +83,7 @@ fn apps_field(widget: String, max: usize, current: impl Fn() -> Vec<String> + 's
     };
     let index = signal(Vec::<App>::new());
     spawn(async move {
-        if let Ok(list) = crate::ui::off_thread(async { apps::launcher_apps() }).await {
+        if let Ok(list) = blocking(move || { apps::launcher_apps() }).await {
             index.set(list);
         }
     });
@@ -309,7 +309,7 @@ fn consent_block(name: String, manifest: Value) -> View {
 
 /// Run a blocking install call on a thread.
 fn in_background(f: impl FnOnce() + Send + 'static) {
-    std::thread::spawn(f);
+    drop(blocking(f));
 }
 
 /// A newer version from the widget's update file: Update downloads and offers it below.
@@ -356,7 +356,7 @@ fn update_block(id: String, version: String) -> View {
                     downloading.set(true);
                     let id = id3.clone();
                     spawn(async move {
-                        let _ = crate::ui::off_thread(async move { crate::services::widget_install::download_update(&id) }).await;
+                        let _ = blocking(move || { crate::services::widget_install::download_update(&id) }).await;
                         downloading.set(false);
                     });
                 })),
@@ -434,7 +434,7 @@ fn from_vijver() -> View {
             .child(pill(move || SharedString::from(if getting.get() == Some(id) { "Getting…" } else { "Install" }), false, move || {
                 getting.set(Some(id));
                 spawn(async move {
-                    let _ = crate::ui::off_thread(async move { first_party::install(id) }).await;
+                    let _ = blocking(move || { first_party::install(id) }).await;
                     getting.set(None);
                 });
             }))
@@ -537,7 +537,7 @@ fn install_section() -> View {
                             }
                             installing.set(true);
                             spawn(async move {
-                                let _ = crate::ui::off_thread(async { install::install_offer() }).await;
+                                let _ = blocking(move || { install::install_offer() }).await;
                                 installing.set(false);
                             });
                         }))

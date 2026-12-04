@@ -29,11 +29,7 @@ pub fn height(state: Option<&BluetoothState>) -> f32 {
 
 /// Run a Bluetooth command off the UI thread (pairing waits for the device).
 fn act(f: impl FnOnce() -> Result<(), String> + Send + 'static) {
-    std::thread::spawn(move || {
-        if let Err(e) = f() {
-            log::warn!("bluetooth: {e}");
-        }
-    });
+    crate::ui::act("bluetooth", f);
 }
 
 fn open_settings() {
@@ -113,7 +109,17 @@ pub fn bluetooth() -> impl IntoElement {
     let page = signal(Page::Devices);
     let hovered = signal(None::<String>);
     let blink = signal(false);
-    set_interval(Duration::from_millis(400), move || blink.update(|b| *b = !*b));
+    // Blinks only while something shows it (a device connecting, discovery running), so
+    // an idle panel draws nothing.
+    set_interval(Duration::from_millis(400), move || {
+        let animating = untracked(|| {
+            let s = s();
+            !s.busy.is_empty() || s.discovering
+        });
+        if animating || blink.get_untracked() {
+            blink.update(|b| *b = !*b);
+        }
+    });
 
     // Discovery runs only while the Nearby page shows (and stops when the panel closes).
     effect(move || {

@@ -71,28 +71,38 @@ pub fn heading(title: &'static str) -> Text {
 }
 
 /// A segmented choice (the widget settings' `choice`).
+/// One of a few options, as a row of segments (Pond's). nsh-base's `ToggleGroup` and
+/// `Toggle` give it the keyboard (one Tab stop, the arrow keys between the options,
+/// Space or Return to pick) and its role for screen readers; the look is Vijver's.
 pub fn choice(options: Vec<(String, String)>, current: impl Fn() -> String + 'static, on_pick: impl Fn(String) + Clone + 'static) -> View {
+    use nsh_base::{toggle, toggle_group};
     let current = std::rc::Rc::new(current);
-    let mut v = view().flex_row().gap(px(4.0)).p(px(3.0)).rounded(px(10.0)).bg(tok(|t| fade(t.panel_text, 0.08)));
+    let mut row = view().flex_row().gap(px(4.0)).p(px(3.0)).rounded(px(10.0)).bg(tok(|t| fade(t.panel_text, 0.08)));
     for (value, label) in options {
         let pick = on_pick.clone();
         let value2 = value.clone();
         let current = current.clone();
         let on = std::rc::Rc::new(move || current() == value2);
-        let on2 = on.clone();
-        v = v.child(
-            view()
+        let (on1, on2) = (on.clone(), on.clone());
+        row = row.child(
+            toggle()
+                .pressed(move || on())
+                // Picking the option that's on asks to turn it off: it stays.
+                .on_change(move |pressed: &bool| {
+                    if *pressed {
+                        pick(value.clone());
+                    }
+                })
                 .px(px(12.0))
                 .h(px(28.0))
                 .justify_center()
                 .rounded(px(8.0))
-                .bg(move || if on() { theme().accent } else { Rgba { a: 0.0, ..theme().accent } })
+                .bg(move || if on1() { theme().accent } else { Rgba { a: 0.0, ..theme().accent } })
                 .hover(move |s| s.opacity(0.9))
-                .on_press(move || pick(value.clone()))
                 .child(ui(label, 13.0).font_weight(FontWeight::MEDIUM).text_color(move || if on2() { theme().on_accent } else { theme().text })),
         );
     }
-    v
+    view().child(toggle_group().axis(Some(nsh_core::geometry::Axis::Horizontal)).child(row))
 }
 
 /// A number with − and + (the widget settings' `number`); `zero` names 0 ("Never").

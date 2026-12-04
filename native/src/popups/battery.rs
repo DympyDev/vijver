@@ -167,7 +167,7 @@ pub fn battery() -> impl IntoElement {
                     }
                 })
                 .on_press(move || {
-                    crate::ui::off_thread(async move {
+                    blocking(move || {
                         if let Err(e) = power::power_set_profile(crate::hub::AppHandle, id.to_string()) {
                             log::warn!("power mode {id}: {e}");
                         }

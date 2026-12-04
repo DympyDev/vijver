@@ -7,12 +7,7 @@ use crate::ui::*;
 use nsh_core::prelude::*;
 
 fn act(f: fn() -> Result<(), String>) {
-    // Media session calls are WinRT requests: off the engine thread.
-    crate::ui::off_thread(async move {
-        if let Err(e) = f() {
-            log::warn!("media: {e}");
-        }
-    });
+    crate::ui::act("media", f);
 }
 
 fn control(name: &'static str, enabled: impl Fn() -> bool + Copy + 'static, f: fn() -> Result<(), String>) -> View {

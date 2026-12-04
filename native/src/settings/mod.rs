@@ -304,17 +304,28 @@ fn shuffled() -> [usize; 9] {
     order
 }
 
-fn reveal_style(v: View, shown: impl Fn() -> bool + Copy + 'static) -> View {
+/// When a card shows: once the cards are revealed, after its turn in the shuffled
+/// order (Pond's stagger, 28 ms apart).
+#[derive(Clone, Copy)]
+struct Reveal {
+    revealed: Signal<bool>,
+    rank: usize,
+}
+
+fn reveal_style(v: View, reveal: Reveal) -> View {
+    let shown = move || reveal.revealed.get();
     v.opacity(move || if shown() { 1.0f32 } else { 0.0 })
         .scale(move || if shown() { 1.0f32 } else { 0.86 })
         .transition()
         .duration(180.0)
+        // Staggered in; all at once out.
+        .delay(move || if shown() { reveal.rank as f32 * 28.0 } else { 0.0 })
         .pointer_events(move || if shown() { PointerEvents::Auto } else { PointerEvents::None })
 }
 
 /// A category card: square, or `half` height (two stacked in one square's place, as
 /// Appearance and Sidebar are), with the glyph at the top left and the name below.
-fn category(name: &'static str, glyph: &'static str, size: (f32, f32), half: bool, shown: impl Fn() -> bool + Copy + 'static, on_press: impl Fn() + 'static) -> View {
+fn category(name: &'static str, glyph: &'static str, size: (f32, f32), half: bool, reveal: Reveal, on_press: impl Fn() + 'static) -> View {
     let hovered = signal(false);
     let updates = crate::hub::subscribe::<crate::services::self_update::SelfUpdate>("self-update");
     // The half card's glyph and name a little smaller, so both fit its 127 px.
@@ -371,11 +382,11 @@ fn category(name: &'static str, glyph: &'static str, size: (f32, f32), half: boo
                     .child(ui("Update", 12.0).font_weight(FontWeight::MEDIUM).text_color(tok(|t| t.on_accent)))
                     .hide_if(move || name != "Information" || !updates.get().is_some_and(|s| s.status == "available" && s.latest.is_some())),
             ),
-        shown,
+        reveal,
     )
 }
 
-fn session_button(name: &'static str, glyph: &'static str, color: fn(&crate::theme::Theme) -> Rgba, dot: bool, shown: impl Fn() -> bool + Copy + 'static, action: &'static str) -> View {
+fn session_button(name: &'static str, glyph: &'static str, color: fn(&crate::theme::Theme) -> Rgba, dot: bool, reveal: Reveal, action: &'static str) -> View {
     let hovered = signal(false);
     let deep = |c: Rgba| {
         let l = crate::theme::luminance(c);
@@ -439,7 +450,7 @@ fn session_button(name: &'static str, glyph: &'static str, color: fn(&crate::the
                     .transition_opacity()
                     .pointer_events(PointerEvents::None),
             ),
-        shown,
+        reveal,
     )
 }
 
@@ -736,29 +747,17 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
 
 fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
     let ranks = shuffled();
-    let step = signal(-1i32);
+    let revealed = signal(false);
     let page = move || pages().get().last().copied();
-    // The stagger runs each time the cards show.
-    let stagger = move || {
-        step.set(-1);
-        let task = std::rc::Rc::new(Cell::new(None::<Spawned<()>>));
-        let t = task.clone();
-        task.set(Some(set_interval(Duration::from_millis(28), move || {
-            if step.get_untracked() >= 8 {
-                if let Some(task) = t.take() {
-                    task.cancel();
-                }
-            } else {
-                step.update(|s| *s += 1);
-            }
-        })));
-    };
+    // The stagger runs each time the cards show: hidden, then revealed on the next
+    // frame, so their transitions run (each after its rank's delay).
     effect(move || {
         if page().is_none() {
-            stagger();
+            revealed.set(false);
+            request_animation_frame(move |_| revealed.set(true));
         }
     });
-    let shown = move |slot: usize| move || step.get() >= ranks[slot] as i32;
+    let shown = move |slot: usize| Reveal { revealed, rank: ranks[slot] };
     on_key_with("escape", KeyOptions { when: When::Always, ..Default::default() }, move |_| back());
 
     let categories = view()
@@ -852,7 +851,7 @@ fn pick_widget_zip() {
     // one of its own.
     Owner::detached().run(|| {
         spawn(async move {
-            let _ = crate::ui::off_thread(async move { rx.recv() }).await;
+            let _ = blocking(move || { rx.recv() }).await;
             SCROLL_END.with(|s| s.set(true));
             open(cx, "sidebar");
         })

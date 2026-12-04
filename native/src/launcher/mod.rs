@@ -552,7 +552,7 @@ fn shortcut_pins(config: &Config) -> Vec<String> {
 }
 
 fn set_pinned(app_id: String, pin: bool) {
-    blocking(move || {
+    act(move || {
         let mut pins = shortcut_pins(&crate::config::current(&AppHandle));
         pins.retain(|id| *id != app_id);
         if pin {
@@ -564,7 +564,7 @@ fn set_pinned(app_id: String, pin: bool) {
 
 /// Hide an app from the launcher, or show it again (`[launcher] hidden`).
 fn set_hidden(app_id: String, hide: bool) {
-    blocking(move || {
+    act(move || {
         let mut list = crate::config::current(&AppHandle).launcher.hidden;
         list.retain(|id| *id != app_id);
         if hide {
@@ -582,12 +582,8 @@ fn open_with(path: &str) -> Result<(), String> {
     unsafe { SHOpenWithDialog(None, &info) }.map_err(|e| e.to_string())
 }
 
-fn blocking(f: impl FnOnce() -> Result<(), String> + Send + 'static) {
-    std::thread::spawn(move || {
-        if let Err(e) = f() {
-            log::warn!("launcher: {e}");
-        }
-    });
+fn act(f: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    crate::ui::act("launcher", f);
 }
 
 fn run(item: &Item) {
@@ -597,13 +593,13 @@ fn run(item: &Item) {
     }
     match item.action.clone() {
         Action::App(id) => {
-            blocking(move || apps::launcher_launch(id));
+            act(move || apps::launcher_launch(id));
             hide(false);
         }
         Action::System(action) => {
             // Lock and sleep take the screen; the focus shouldn't jump back first.
             hide(!matches!(action, "lock" | "sleep"));
-            blocking(move || apps::system_action(action.to_string()));
+            act(move || apps::system_action(action.to_string()));
         }
         Action::ToggleSidebar => {
             hide(true);
@@ -611,33 +607,33 @@ fn run(item: &Item) {
         }
         Action::OpenConfig => {
             hide(false);
-            blocking(|| crate::services::open_uri(&crate::paths::config_file().to_string_lossy()));
+            act(|| crate::services::open_uri(&crate::paths::config_file().to_string_lossy()));
         }
         Action::WindowsSettings => {
             hide(false);
-            blocking(|| crate::services::open_uri("ms-settings:"));
+            act(|| crate::services::open_uri("ms-settings:"));
         }
         Action::Profile(name) => {
             hide(true);
-            blocking(move || crate::config::use_profile(&AppHandle, &name));
+            act(move || crate::config::use_profile(&AppHandle, &name));
         }
         Action::Theme(id) => {
             hide(true);
-            blocking(move || crate::config::set_string(&AppHandle, "theme", &id));
+            act(move || crate::config::set_string(&AppHandle, "theme", &id));
         }
         Action::Copy(text) => {
             hide(true);
-            blocking(move || crate::services::clipboard::set_text(&text));
+            act(move || crate::services::clipboard::set_text(&text));
         }
         Action::Web(url) => {
             hide(false);
-            blocking(move || apps::open_url(url));
+            act(move || apps::open_url(url));
         }
         // Unfolded by the launcher itself (it owns the state).
         Action::ShowHidden => {}
         Action::File(path) => {
             hide(false);
-            blocking(move || crate::services::open_uri(&path));
+            act(move || crate::services::open_uri(&path));
         }
     }
 }
@@ -653,7 +649,7 @@ fn launcher() -> impl IntoElement {
     let history = signal(apps::launcher_history());
     // The app index waits for its first scan: off the UI thread.
     spawn(async move {
-        if let Ok(list) = crate::ui::off_thread(async { apps::launcher_apps() }).await {
+        if let Ok(list) = blocking(move || { apps::launcher_apps() }).await {
             apps_list.set(list);
         }
     });
@@ -755,7 +751,7 @@ fn launcher() -> impl IntoElement {
         }
         spawn(async move {
             let key = id.clone();
-            let exe = crate::ui::off_thread(async move { apps::launcher_target(&key) }).await.ok().flatten();
+            let exe = blocking(move || { apps::launcher_target(&key) }).await.ok().flatten();
             targets.update(|t| {
                 t.insert(id, exe.clone());
             });
