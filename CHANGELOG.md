@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-04
+
 ### Added
 - A [theme gallery](https://vijver-shell.app/themes/): every built-in, example and shared theme with a preview, who made it, and *Open in Vijver* to install it in one click. Share your own from the online theme editor with *Submit to the gallery*, which opens a pull request on GitHub; a check on it catches what would break the install and warns about hard-to-read text. Gallery themes are CC0. See [Theme gallery](https://vijver-shell.app/use/theme-gallery/).
 
