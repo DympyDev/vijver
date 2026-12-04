@@ -140,7 +140,9 @@ fn theme_offer() -> View {
 /// dark), and the tiles in either slot are marked.
 fn theme_grid(config: ReadSignal<Option<Config>>, light_slot: Signal<bool>, edit: impl Fn(Option<String>, String) + Copy + 'static) -> View {
     let mut grid = view().flex_row().flex_wrap().gap(px(14.0)).px(px(30.0));
-    let tile_name = |label: SharedString| ui(label, 13.0).font_weight(FontWeight::MEDIUM);
+    // One line, ending in an ellipsis when it's longer than the tile. Only the name shrinks
+    // (NSH's items don't by default, as in React Native), so the tags after it keep their room.
+    let tile_name = |label: SharedString| ui(label, 13.0).font_weight(FontWeight::MEDIUM).number_of_lines(1).flex_shrink(1.0).min_w(px(0.0));
     let following = move || config.get().is_some_and(|c| c.appearance.follow_windows);
     for s in crate::theme::summaries() {
         let t = crate::theme::from_draft(&s.id, &s.label, s.glass, &s.tokens);
@@ -187,6 +189,7 @@ fn theme_grid(config: ReadSignal<Option<Config>>, light_slot: Signal<bool>, edit
                 )
                 .child(
                     view()
+                        .w_full()
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))

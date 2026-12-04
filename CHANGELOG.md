@@ -4,6 +4,9 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Fixed
+- A long theme name in Settings → Appearance ends in an ellipsis instead of running into the next tile.
+
 ## [0.5.2] - 2026-12-04
 
 ### Added
