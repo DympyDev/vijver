@@ -310,18 +310,25 @@ fn in_background(f: impl FnOnce() + Send + 'static) {
     drop(blocking(f));
 }
 
-/// A newer version from the widget's update file: Update downloads and offers it below.
+/// A newer version from the widget's update file: Update downloads it and offers it
+/// right here (what it is, what it asks for, Update or Cancel), then says how it went.
 fn update_block(id: String, version: String) -> View {
-    use crate::services::widget_install::UpdatesState;
+    use crate::services::widget_install::{Offer, UpdatesState};
     let updates = hub::subscribe::<UpdatesState>("widget-updates");
-    let (id1, id2, id3) = (id.clone(), id.clone(), id.clone());
+    let offer = hub::subscribe::<Offer>("widget-offer");
+    let (id1, id2, id3, id4) = (id.clone(), id.clone(), id.clone(), id.clone());
     let available = computed(move || updates.get().and_then(|u| u.available.get(&id1).cloned()));
     let error = computed(move || updates.get().and_then(|u| u.errors.get(&id2).cloned()));
+    // Its download, offered: shown below in place of the Update row.
+    let offered = computed(move || offer.get().and_then(|o| o.inspection).is_some_and(|i| i.id == id4));
     let downloading = signal(false);
+    // Pressed here: what happened (downloaded, updated, or why not) shows here too.
+    let asked = signal(false);
+    let message = computed(move || if asked.get() { offer.get().and_then(|o| o.message) } else { None });
     view()
         .gap(px(6.0))
         // Nothing to say: no gap of its own in the row's body either.
-        .hide_if(move || available.get().is_none() && error.get().is_none())
+        .hide_if(move || available.get().is_none() && error.get().is_none() && !offered.get() && message.get().is_none())
         .child(
             view()
                 .flex_row()
@@ -330,7 +337,7 @@ fn update_block(id: String, version: String) -> View {
                 .p(px(12.0))
                 .rounded(px(12.0))
                 .bg(tok(|t| fade(t.accent, 0.12)))
-                .hide_if(move || available.get().is_none())
+                .hide_if(move || available.get().is_none() || offered.get())
                 .child(
                     view()
                         .flex_1()
@@ -352,6 +359,7 @@ fn update_block(id: String, version: String) -> View {
                         return;
                     }
                     downloading.set(true);
+                    asked.set(true);
                     let id = id3.clone();
                     spawn(async move {
                         let _ = blocking(move || crate::services::widget_install::download_update(&id)).await;
@@ -359,11 +367,103 @@ fn update_block(id: String, version: String) -> View {
                     });
                 })),
         )
+        .child(offer_panel(Some(id)))
+        .child(ui(move || SharedString::from(message.get().unwrap_or_default()), 13.0).px(px(4.0)).hide_if(move || message.get().is_none()))
         .child(
             ui(move || SharedString::from(format!("Couldn't check for updates: {}", error.get().unwrap_or_default())), 12.0)
                 .opacity(0.6)
                 .hide_if(move || error.get().is_none()),
         )
+}
+
+/// What's offered to install (a picked .zip, or an update downloaded): what it is, what
+/// it asks for, and Install (Update) or Cancel. `only`: just an offer of that widget
+/// (on its own page); `None` for any (Settings → Sidebar).
+fn offer_panel(only: Option<String>) -> impl IntoElement {
+    use crate::services::widget_install::{self as install, Offer};
+    let offer = hub::subscribe::<Offer>("widget-offer");
+    let inspection = computed(move || offer.get().and_then(|o| o.inspection).filter(|i| only.as_ref().is_none_or(|id| *id == i.id)));
+    let installing = signal(false);
+
+    each(
+        move || inspection.get().into_iter().collect::<Vec<_>>(),
+        |i: &install::Inspection| i.token.clone(),
+        move |i, _| {
+            let i = i.get_untracked();
+            let note = |text: String| ui(text, 12.0).line_height(px(17.0)).opacity(0.7);
+            let mut what = view()
+                .flex_1()
+                .gap(px(3.0))
+                .child(ui(i.name.clone(), 14.0).font_weight(FontWeight::SEMIBOLD))
+                .child(note(format!(
+                    "{} · {} files, {}",
+                    [(!i.version.is_empty()).then(|| format!("version {}", i.version)), (!i.author.is_empty()).then(|| format!("by {}", i.author))]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    i.files,
+                    size(i.bytes)
+                )));
+            if !i.description.is_empty() {
+                what = what.child(note(i.description.clone()));
+            }
+            what = what.child(note(match &i.replaces {
+                Some(v) => format!("Replaces the installed {v}; its settings and data stay."),
+                None => "New widget.".into(),
+            }));
+            let asks = &i.asks;
+            if asks.is_empty() && !i.open {
+                what = what.child(note("It doesn't ask for any permissions.".into()));
+            } else {
+                what = what.child(note("It will ask to:".into()));
+                if !asks.fetch.is_empty() {
+                    what = what.child(note(format!("· connect to {}", asks.fetch.join(", "))));
+                }
+                if !asks.exec.is_empty() {
+                    what = what.child(note(format!("· run {}, with any arguments", asks.exec.join(", "))));
+                }
+                if let Some(cmd) = &asks.backend {
+                    what = what.child(note(format!("· keep running {cmd} in the background")));
+                }
+                if i.open {
+                    what = what.child(note("· open links in your browser".into()));
+                }
+                if !asks.is_empty() {
+                    what = what.child(note(if i.permissions_changed {
+                        "These changed since the installed version, so it waits for your OK again.".into()
+                    } else if i.replaces.is_some() {
+                        "The same as the installed version's, so what you allowed stays.".into()
+                    } else {
+                        "You'll be asked to allow these before it can use them.".into()
+                    }));
+                }
+            }
+            let label = if i.replaces.is_some() { "Update" } else { "Install" };
+            view()
+                .flex_row()
+                .gap(px(12.0))
+                .p(px(14.0))
+                .rounded(px(12.0))
+                .bg(tok(|t| fade(t.accent, 0.12)))
+                .child(what)
+                .child(
+                    view()
+                        .gap(px(6.0))
+                        .child(pill(move || SharedString::from(if installing.get() { "Installing…" } else { label }), true, move || {
+                            if installing.get_untracked() {
+                                return;
+                            }
+                            installing.set(true);
+                            spawn(async move {
+                                let _ = blocking(install::install_offer).await;
+                                installing.set(false);
+                            });
+                        }))
+                        .child(pill("Cancel", false, || in_background(install::cancel_offer))),
+                )
+        },
+    )
 }
 
 /// Remove an installed widget (to the Recycle Bin): click twice.
@@ -455,101 +555,31 @@ fn install_section() -> View {
     let offer = hub::subscribe::<Offer>("widget-offer");
     let updates = hub::subscribe::<UpdatesState>("widget-updates");
     let revision = hub::subscribe::<u64>("widgets-revision");
-    let inspection = computed(move || offer.get().and_then(|o| o.inspection));
     let message = computed(move || offer.get().and_then(|o| o.message));
     let updatable = computed(move || {
         let _ = revision.get();
         install::any_updatable()
     });
-    let installing = signal(false);
-
-    let panel = each(
-        move || inspection.get().into_iter().collect::<Vec<_>>(),
-        |i: &install::Inspection| i.token.clone(),
-        move |i, _| {
-            let i = i.get_untracked();
-            let note = |text: String| ui(text, 12.0).line_height(px(17.0)).opacity(0.7);
-            let mut what = view()
-                .flex_1()
-                .gap(px(3.0))
-                .child(ui(i.name.clone(), 14.0).font_weight(FontWeight::SEMIBOLD))
-                .child(note(format!(
-                    "{} · {} files, {}",
-                    [(!i.version.is_empty()).then(|| format!("version {}", i.version)), (!i.author.is_empty()).then(|| format!("by {}", i.author))]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    i.files,
-                    size(i.bytes)
-                )));
-            if !i.description.is_empty() {
-                what = what.child(note(i.description.clone()));
-            }
-            what = what.child(note(match &i.replaces {
-                Some(v) => format!("Replaces the installed {v}; its settings and data stay."),
-                None => "New widget.".into(),
-            }));
-            let asks = &i.asks;
-            if asks.is_empty() && !i.open {
-                what = what.child(note("It doesn't ask for any permissions.".into()));
-            } else {
-                what = what.child(note("It will ask to:".into()));
-                if !asks.fetch.is_empty() {
-                    what = what.child(note(format!("· connect to {}", asks.fetch.join(", "))));
-                }
-                if !asks.exec.is_empty() {
-                    what = what.child(note(format!("· run {}, with any arguments", asks.exec.join(", "))));
-                }
-                if let Some(cmd) = &asks.backend {
-                    what = what.child(note(format!("· keep running {cmd} in the background")));
-                }
-                if i.open {
-                    what = what.child(note("· open links in your browser".into()));
-                }
-                if !asks.is_empty() {
-                    what = what.child(note(if i.permissions_changed {
-                        "These changed since the installed version, so it waits for your OK again.".into()
-                    } else {
-                        "You'll be asked to allow these before it can use them.".into()
-                    }));
-                }
-            }
-            let label = if i.replaces.is_some() { "Update" } else { "Install" };
-            view()
-                .flex_row()
-                .gap(px(12.0))
-                .p(px(14.0))
-                .rounded(px(12.0))
-                .bg(tok(|t| fade(t.accent, 0.12)))
-                .child(what)
-                .child(
-                    view()
-                        .gap(px(6.0))
-                        .child(pill(move || SharedString::from(if installing.get() { "Installing…" } else { label }), true, move || {
-                            if installing.get_untracked() {
-                                return;
-                            }
-                            installing.set(true);
-                            spawn(async move {
-                                let _ = blocking(install::install_offer).await;
-                                installing.set(false);
-                            });
-                        }))
-                        .child(pill("Cancel", false, || in_background(install::cancel_offer))),
-                )
-        },
-    );
+    let panel = offer_panel(None);
 
     let checked_ago = move || {
-        let Some(at) = updates.get().and_then(|u| u.checked) else { return String::new() };
+        let Some(u) = updates.get() else { return String::new() };
+        let Some(at) = u.checked else { return String::new() };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(at);
         let minutes = now.saturating_sub(at) / 60;
-        match minutes {
-            0 => "Checked just now".into(),
+        let when = match minutes {
+            0 => "Checked just now".to_string(),
             1..=59 => format!("Checked {minutes} min ago"),
             m if m < 48 * 60 => format!("Checked {} h ago", m / 60),
             m => format!("Checked {} days ago", m / 60 / 24),
+        };
+        // What it found: the widgets with an update say so after their names.
+        match (u.available.len(), u.errors.len()) {
+            (0, 0) => format!("{when}: all up to date"),
+            (0, 1) => format!("{when}: one couldn't be checked"),
+            (0, e) => format!("{when}: {e} couldn't be checked"),
+            (1, _) => format!("{when}: 1 update"),
+            (n, _) => format!("{when}: {n} updates"),
         }
     };
     let checking = move || updates.get().is_some_and(|u| u.checking);
@@ -659,7 +689,18 @@ fn round_button(glyph: &'static str, label_size: f32, on_press: impl Fn() + 'sta
         .child(ui(glyph, label_size).opacity(0.7))
 }
 
-/// Third-party and Needs permission tags after a widget's name.
+/// "Update 1.0.0" after the name of a widget a newer version is out for (Update is on
+/// its page).
+fn update_tag(id: String) -> Text {
+    use crate::services::widget_install::UpdatesState;
+    let updates = hub::subscribe::<UpdatesState>("widget-updates");
+    let version = computed(move || updates.get().and_then(|u| u.available.get(&id).map(|a| a.version.clone())));
+    ui(move || SharedString::from(format!("Update {}", version.get().unwrap_or_default())), 11.0)
+        .text_color(tok(|t| t.accent))
+        .hide_if(move || version.get().is_none())
+}
+
+/// Third-party, Needs permission and Update tags after a widget's name.
 fn tags(info: &Info) -> View {
     let third = info.third_party;
     let missing = info.missing;
@@ -670,6 +711,7 @@ fn tags(info: &Info) -> View {
         .child(ui("Third-party", 11.0).opacity(0.45).hide_if(move || !third || missing))
         .child(ui("Not installed", 11.0).text_color(tok(|t| t.status_warning)).hide_if(move || !missing))
         .child(pending_tag(info.name.clone(), info.third_party))
+        .child(update_tag(info.name.clone()))
 }
 
 /// Settings → Sidebar, `height` tall, in two columns that scroll on their own: on the

@@ -4,6 +4,12 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Changed
+- Settings → Sidebar shows widget updates where you look first: an *Update 1.0.0* tag after the widget's name, in the sidebar's list and among the widgets to add, and what the last check found after its time ("Checked just now: 1 update").
+
+### Fixed
+- Updating a widget from its own page: Update downloaded the new version but offered it only on the Sidebar page, so the widget's page went back to Update. The offer (what it is, what it asks for, Update or Cancel) now shows on the widget's page, then how it went ("Updated Docker to 1.0.0."). An update that asks for nothing new says that what you allowed stays.
+
 ## [0.8.1] - 2026-12-04
 
 ### Fixed

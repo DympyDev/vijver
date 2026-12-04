@@ -10,7 +10,7 @@ The shell: sidebar on every screen (or the main one) with clock/calendar/battery
 
 ## Next
 
-- **next**: Hands-on checks still open: a successful widget update download; launcher file search with Everything running (only the Windows index was tried); the quick toggles for airplane mode, Wi-Fi and the mobile hotspot (their states read right, but switching them was left untried, as it cuts the network).
+- **next**: Hands-on checks still open: launcher file search with Everything running (only the Windows index was tried). (Checked on 0.8: the quick toggles for airplane mode, Wi-Fi, Bluetooth and the mobile hotspot switch correctly, and a widget update downloads and installs.)
 
 ## Identity
 
