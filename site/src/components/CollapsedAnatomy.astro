@@ -1,0 +1,34 @@
+---
+// The collapsed card: icon and badge (Vijver draws them), or the widget's own 46 pt
+// strip with "collapsed": "custom". Twice their size.
+---
+
+<figure class="vj-diagram">
+	<svg viewBox="0 0 560 200" role="img" aria-labelledby="collapsed-anatomy-title">
+		<title id="collapsed-anatomy-title">
+			Collapsed, the card is 48 points wide. Vijver draws the widget's icon at 24 points, with its badge below it when there is one, making the card 64 points tall instead of 48. A widget with collapsed set to custom draws its own 46 point wide view instead.
+		</title>
+
+		<!-- Icon only: 48 × 48 → 96 × 96. -->
+		<rect x="40" y="40" width="96" height="96" rx="24" class="vj-d-card" />
+		<rect x="64" y="64" width="48" height="48" rx="10" class="vj-d-text" />
+		<text x="88" y="160" text-anchor="middle" class="vj-d-label">icon</text>
+		<text x="88" y="178" text-anchor="middle" class="vj-d-note">48 × 48</text>
+
+		<!-- Icon and badge: 48 × 64 → 96 × 128. -->
+		<rect x="180" y="24" width="96" height="128" rx="24" class="vj-d-card" />
+		<rect x="204" y="48" width="48" height="48" rx="10" class="vj-d-text" />
+		<rect x="214" y="108" width="28" height="20" rx="4" class="vj-d-row" />
+		<text x="228" y="123" text-anchor="middle" class="vj-d-badge">3</text>
+		<text x="228" y="176" text-anchor="middle" class="vj-d-label">icon and badge</text>
+		<text x="228" y="194" text-anchor="middle" class="vj-d-note">48 × 64, up to 4 characters</text>
+
+		<!-- Custom: the widget draws 46 wide. -->
+		<rect x="340" y="24" width="96" height="128" rx="24" class="vj-d-card" />
+		<rect x="342" y="26" width="92" height="124" rx="22" class="vj-d-pad" />
+		<text x="388" y="94" text-anchor="middle" class="vj-d-note">your view</text>
+		<text x="388" y="176" text-anchor="middle" class="vj-d-label">"collapsed": "custom"</text>
+		<text x="388" y="194" text-anchor="middle" class="vj-d-note">46 wide, your height</text>
+	</svg>
+	<figcaption>Collapsed, at twice its size: what Vijver draws for you, and what a widget draws itself with <code>"collapsed": "custom"</code>.</figcaption>
+</figure>

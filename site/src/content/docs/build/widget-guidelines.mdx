@@ -1,0 +1,176 @@
+---
+title: Widget guidelines
+description: How to make a widget that looks and behaves like part of Vijver, under every theme.
+---
+
+import CardAnatomy from '../../../components/CardAnatomy.astro';
+import CollapsedAnatomy from '../../../components/CollapsedAnatomy.astro';
+import Shot from '../../../components/Shot.astro';
+import doTokens from '../../../assets/guidelines/do-tokens.png';
+import dontColours from '../../../assets/guidelines/dont-colours.png';
+import dontCramped from '../../../assets/guidelines/dont-cramped.png';
+import checklistDark from '../../../assets/guidelines/checklist-dark.png';
+import collapsed from '../../../assets/guidelines/collapsed.png';
+import weather from '../../../assets/guidelines/builtin-weather.png';
+import toggles from '../../../assets/guidelines/builtin-toggles.png';
+import system from '../../../assets/guidelines/builtin-system.png';
+
+Vijver's built-in cards share a few measurements and habits. A widget that follows them looks like part of the sidebar under every theme, light or dark, glass or solid, and the person using it doesn't have to learn it separately. This page is mostly advice, with the reasons behind it. How to build a widget is in the [Widget API](/build/widget-api/); the [Checklist example](https://github.com/DympyDev/vijver/tree/main/examples/widgets/checklist) follows everything here.
+
+## Five rules
+
+These are the ones to keep even when you skip the rest:
+
+1. **Take every colour, font and radius from the theme**: `token("…")` or `vijver/ui`'s components, never a hex value. A widget that hard-codes its colours looks right under one theme and wrong under the others.
+2. **Fit the card.** It's 156 points wide. Give it a `height` in `widget.json`, and set it again with `host.post("height", n)` when your content grows or shrinks. Nothing scrolls sideways.
+3. **Work collapsed.** Give the widget an `icon` (an SVG glyph) and, when there's something to count, a badge.
+4. **Answer every state**: loading, empty, an error and a missing setting each get a short line that says what's going on.
+5. **Ask for what you need, and say why.** List only the permissions you use, and say in `description` what goes over the network.
+
+## The card
+
+<CardAnatomy />
+
+- **Width**: the card is 156 points; your view is the 154 inside its 1-point outline. With 10 points of padding, that leaves 134 for content.
+- **Height**: `height` in `widget.json` (84 if you leave it out), or what you set with `host.post("height", n)`, from 32 to 480. It's the card's height, so your view is 2 points shorter.
+- **Fill**: Vijver paints the card in `card-fill` behind your view. Leave your outer view transparent and don't draw a background of your own. On glass themes the card is opaque while your widget shows, so don't rely on seeing through it.
+- **Corners**: the card is rounded by the theme's `card-radius` and clips your view to it. Round anything inside more gently (Vijver's rows use about 60 % of it, at most 6 points).
+- **Below your view**: when your widget waits for permission, Vijver adds a 28-point "Needs permission · Review" bar under it, and a 22-point line when its backend stopped. You don't draw these, and you don't need to leave room for them.
+
+## Spacing
+
+| What | Points | Used by |
+|---|---|---|
+| Padding inside the card | 10 | every built-in card |
+| Gap between groups | 8 (6 when tight) | rows of tiles, a header and a list |
+| Rows | 28 high, 2 apart | Profiles, Docker, the Checklist |
+| Controls | 28 (`StepButton`) | the stopwatch, the counter |
+| Tiles in a strip | 28, 8 apart, 4 to a row | Shortcuts, Profiles, Quick toggles |
+
+Align to the padding: text and controls start at 10, not at 4 or 14, so your widget lines up with the card above and below it.
+
+## Type
+
+Use `vijver/ui`'s `Label`, or the same sizes with `token("font")`:
+
+| `Label variant` | Size | For |
+|---|---|---|
+| `caption` | 11, at 55 % | a heading above a value ("CPU", "Today"), a note, a time |
+| `body` | 12 | secondary text, details |
+| `title` | 13, medium | a row's name, the main line |
+| `value` | 28, `font-clock` | the one number the widget is about (a count, a temperature) |
+
+- **Nothing smaller than 11.** At sidebar distance smaller text is hard to read, and the theme's fonts aren't drawn for it.
+- **One line, then an ellipsis**, for names and titles: the card is narrow, and wrapping makes rows uneven. `Label` does this by default (`lines`).
+- **Faint text through opacity, not grey.** A caption is `card-text` at 55 %, so it stays readable on light cards as well as dark ones.
+- **The theme's fonts only**: `font` for text, `font-clock` for big numbers. `font-display` is for Vijver's own headings; a widget rarely needs it.
+
+<div class="vj-pair">
+	<Shot src={checklistDark} alt="The Checklist widget on the Unthemed theme: a caption, a toggle, two rows and a field, evenly spaced." verdict="do" caption="10 points of padding, a caption over 13-point rows, one font." />
+	<Shot src={dontCramped} alt="A cramped widget: no padding, an 8-point monospace heading, a large bold serif line and tiny wrapped text." verdict="dont" caption="No padding, 8- and 9-point text, three fonts, a bold line louder than everything around it." />
+</div>
+
+## Colour
+
+| Token | For |
+|---|---|
+| `card-text` | all text and glyphs (faint ones at 55 %) |
+| `card-control`, `card-control-hover`, `card-control-selected` | buttons, rows and fields: at rest, hovered, chosen |
+| `accent` and `on-accent` | the one thing in focus (the selected profile, the primary button) and text on it |
+| `status-good`, `-warning`, `-caution`, `-danger`, `-special` | what something's state is (running, low, failed); not decoration |
+| `card-outline` | lines inside the card, sparingly |
+
+Themes decide every one of these, including whether the card is light. Status colours are deeper on light themes so they stay readable; if you take them from the theme, you get that for free.
+
+<div class="vj-pair">
+	<Shot src={doTokens} alt="The Checklist on the Light theme: a light card with dark text, matching the cards around it." verdict="do" caption="On the Light theme, a widget made of tokens turns light with everything else." />
+	<Shot src={dontColours} alt="A widget with hard-coded colours on the Light theme: a dark block among light cards." verdict="dont" caption="Hard-coded colours stay dark on the Light theme (and would be invisible text on a light card the other way round)." />
+</div>
+
+## Components
+
+`vijver/ui` draws the sidebar's own controls in the theme's colours, so use them before building your own:
+
+| Component | Props | Events |
+|---|---|---|
+| `Label` | `text`, `variant` (`caption`, `body`, `title`, `value`), `lines` (1; 0 for no limit), `status` | |
+| `Row` | `title`, `detail`, `status` (a dot before the title), `selected` | `onPress` |
+| `Toggle` | `value` | `onChange` with `{ value }`: what it asks to change to |
+| `StepButton` | `glyph`, `selected` | `onPress` |
+| `Meter` | `value` (0 to 1), `status` | |
+
+```tsx
+import { Label, Row, Toggle } from "vijver/ui";
+
+<Label text="Today" variant="caption" />
+<Row title="Water the plants" detail="done" status="good" onPress={() => flip(id)} />
+<Toggle value={showDone()} onChange={({ value }) => showDone.set(value)} />
+```
+
+For a text field, use `Input` from `nsh/base`, styled like a row: 28 high, 12-point text, `card-control-hover` behind it and 8 points inside. A field gives the keyboard back to the window you came from after Enter, so to add several things in a row the person clicks it again.
+
+## Height
+
+A widget whose content changes size (a list, an error line that comes and goes) sets its card's height with `host.post("height", n)`. Work it out from your own layout, and remember the 2 points of outline:
+
+```tsx
+effect(() => {
+  const rows = Math.min(items().length, 6);
+  // outline 2, padding 10 + 10, a 24-point header, rows of 28 two apart, gaps of 6
+  host.post("height", 2 + 10 + 24 + 6 + rows * 28 + Math.max(rows - 1, 0) * 2 + 10);
+});
+```
+
+- Change it when the content changes, not on every tick: a card that jumps while you look at the sidebar is distracting.
+- Cap it, and let the rest scroll (`Scroll` from `nsh`), as the Checklist does with its *Rows shown* setting. The sidebar is shared with other widgets.
+- `host.post("height", null)` goes back to the manifest's `height`.
+
+## Collapsed
+
+<CollapsedAnatomy />
+
+- **Give an icon**: an SVG in your folder, named by `icon` in `widget.json`. Vijver draws it at 24 points in the card's text colour, as its own icons are, so draw it in one colour (white, say) with no background. A PNG or JPEG is drawn as it is, which rarely suits both light and dark themes. Without an icon, the card shows your name's first letter.
+- **A badge for a count**: `host.post("badge", "3")`, up to 4 characters, shows under the icon (the card grows to 64 points). Clear it with `null` when there's nothing to count, instead of showing 0.
+- **`"collapsed": "custom"`** only when your widget has a real compact form, like a meter that still makes sense 46 points wide. Your view then stays as the sidebar collapses, so it has to work at both widths.
+
+<div class="vj-pair">
+	<Shot src={collapsed} alt="Collapsed cards on the Light theme: the Checklist's icon with the badge 2, two widgets without an icon shown by their initials, and the Counter's icon." caption="The Checklist's icon and badge, two widgets without an icon (H and C), the Counter's icon." />
+</div>
+
+## States
+
+Each state gets one short line in the card, never an empty card or a spinner that stays:
+
+| State | What to show | Like |
+|---|---|---|
+| Loading | one line ("Loading weather…") in a short card, which grows once when the data arrives; don't let it jump back and forth | Weather |
+| Empty | what's missing ("No containers", "Nothing to do") | Docker, the Checklist |
+| Needs setup | what to set ("Set your place"); the widget's settings are a click away in Settings → Sidebar | Weather |
+| Error | one line in `status-danger` at the bottom, the rest of the card as it was | Docker, Claude Code |
+| Not running | what isn't running, with a button that starts it when you can | Docker |
+
+Vijver shows the permission and backend states itself (above), so you don't need to.
+
+## Behaviour
+
+- **Light at rest.** Update as often as the thing you show changes, and no more: every few seconds for a monitor, every half hour for weather. Vijver runs your widget even while the sidebar is collapsed.
+- **Settings apply at once.** Listen with `host.on("settings", …)` instead of reading them only at the start; people try a setting and look at the card.
+- **A click does the obvious thing**: open what the row is about, flip what the toggle shows. Put anything destructive behind a second click or a setting.
+- **Keep your data in `Storage`**, so it survives restarts and updates, and stays in Vijver's folder for your widget.
+- **Say what leaves the PC.** If your widget fetches anything, its `description` says what it sends and where, as Weather's does ("Only the place name and its coordinates are sent").
+
+## Learn from the built-in cards
+
+<div class="vj-pair">
+	<Shot src={weather} alt="The Weather card: the place as a caption, a large temperature, a line of conditions and four hourly columns." caption="Weather: a caption, one large value, then detail in smaller steps." />
+	<Shot src={toggles} alt="The Quick toggles card: two rows of round tiles, the ones that are on filled in the accent colour." caption="Quick toggles: 28-point tiles, 8 apart, the accent only for what's on." />
+	<Shot src={system} alt="The System monitor card: four rows, each with a caption, a value and a small bar graph." caption="System monitor: rows with a caption, a value and a status-coloured graph." />
+</div>
+
+## Before you share it
+
+- Try it under **Unthemed**, **Light** and **Sepia** (Settings → Appearance), and collapsed.
+- Empty it: no data, no network, no settings changed.
+- Give it long text: a long name, a long error.
+- Don't allow its permissions, and check what it shows.
+- Check that its settings' defaults make sense for someone who never opens them.

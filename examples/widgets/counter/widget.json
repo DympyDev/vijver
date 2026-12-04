@@ -6,6 +6,7 @@
   "description": "A tally counter that remembers its count. An example of a third-party widget.",
   "api": "native-1",
   "entry": "index.tsx",
+  "icon": "icon.svg",
   "height": 84,
   "settings": [
     { "key": "label", "label": "Label", "kind": "text", "default": "Counter" },

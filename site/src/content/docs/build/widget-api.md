@@ -3,7 +3,7 @@ title: Widget API
 description: Make a third-party widget for Vijver's sidebar in TSX.
 ---
 
-A third-party widget is a folder with a `widget.json` and one TSX module. Vijver compiles the module itself (no Node, no build step), runs it in a sandboxed engine of its own inside its card, and gives it Vijver's theme and controls, so it looks like the built-in cards under every theme. The [Counter example](https://github.com/DympyDev/vijver/tree/main/examples/widgets/counter) is a complete one in about 40 lines.
+A third-party widget is a folder with a `widget.json` and one TSX module. Vijver compiles the module itself (no Node, no build step), runs it in a sandboxed engine of its own inside its card, and gives it Vijver's theme and controls, so it looks like the built-in cards under every theme. The [Counter example](https://github.com/DympyDev/vijver/tree/main/examples/widgets/counter) is a complete one in about 40 lines, and the [Checklist](https://github.com/DympyDev/vijver/tree/main/examples/widgets/checklist) uses every `vijver/ui` component. How to make one look and behave like part of Vijver: [Widget guidelines](/build/widget-guidelines/).
 
 ## The folder
 
@@ -39,8 +39,8 @@ counter\
 |---|---|
 | `id`, `name`, `version`, `author`, `description` | Who it is. `id` is lowercase letters, digits, `-` or `_` (at most 40), not a built-in widget's name; `name` is required. |
 | `entry` | The TSX module (default `index.tsx` beside the manifest). |
-| `height` | The card's height while expanded, in points (default 84). |
-| `icon` | An image in the folder, shown on the collapsed card (its name's initial otherwise). |
+| `height` | The card's height while expanded, in points (default 84); the widget can change it while it runs (`host.post("height", n)`, below). |
+| `icon` | An image in the folder, shown on the collapsed card (its name's initial otherwise). An SVG is drawn in the card's text colour, as Vijver's own icons are; a PNG or JPEG as it is. |
 | `collapsed` | `"custom"` keeps the widget's own view while the sidebar is collapsed, instead of the icon and badge. |
 | `settings` | Its settings, shown in Settings and stored in `config.toml` under `[widgets.<id>]`: `toggle`, `text`, `number` (with `min`, `max`, `step`) or `choice` (with `options`), each with a `default` and optionally a `note`. |
 | `capabilities` | What the engine may do beyond drawing: `openUrl` (with `schemes`), `network` (with `hosts`, after you allow it). |
@@ -76,9 +76,10 @@ export default function Counter() {
 ```
 
 - **Theme.** `token("<name>")` gives Vijver's tokens, updated live when the theme changes: `card-fill`, `card-text`, `card-outline`, `card-control`, `card-control-hover`, `card-control-selected`, `card-radius`, `control-roundness`, `accent`, `on-accent`, `text`, `font`, `font-display`, `font-clock`, `status-good`, `status-warning`, `status-caution`, `status-danger`, `status-special` (and the shadcn-style `background`, `foreground`, `primary`, `muted-foreground`, `border`, `radius`). The card is drawn opaque behind the widget in `card-fill`.
-- **`vijver/ui`.** `StepButton` (`glyph`, `selected`, `onPress`): the sidebar's round step button. `Meter` (`value` 0–1, `status`: `good`, `warning`, `caution`, `danger`, `special`): a 4 px level bar.
+- **`vijver/ui`.** The sidebar's own controls, in the theme's colours (details and examples in the [guidelines](/build/widget-guidelines/#components)): `Label` (`text`, `variant`: `caption`, `body`, `title`, `value`; `lines`, `status`), text in the sidebar's type scale. `Row` (`title`, `detail`, `status`, `selected`, `onPress`): a 28 px list row. `Toggle` (`value`, `onChange` with `{ value }`): Vijver's switch. `StepButton` (`glyph`, `selected`, `onPress`): the round step button. `Meter` (`value` 0–1, `status`: `good`, `warning`, `caution`, `danger`, `special`): a 4 px level bar.
 - **Settings.** `host.params.settings` holds the values when it starts (defaults under what you set); `host.on("settings", …)` hears every change.
 - **Badge.** `host.post("badge", "3")` shows up to four characters on the collapsed card; `null` clears it.
+- **Height.** `host.post("height", 160)` sets the card's height while expanded, from 32 to 480 points (the view inside is 2 points shorter: the card's outline); `null` goes back to the manifest's `height`. For content that grows and shrinks, such as a list.
 - **Storage.** `Storage.getItem` / `setItem` keep data per widget, in `%APPDATA%\vijver\widget-data\<id>`.
 - **Log.** `host.post("log", "…")` writes a line to Vijver's log (`%LOCALAPPDATA%\vijver\logs\vijver.log`).
 - **Keyboard.** Text fields (`Input`) take the keyboard while they're focused and give it back to the window you came from afterwards.

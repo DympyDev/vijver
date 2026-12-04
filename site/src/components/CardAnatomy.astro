@@ -1,0 +1,52 @@
+---
+// The expanded card's measurements, drawn at twice their size. Colours follow the
+// site's theme (Starlight's variables), so it reads in light and dark mode.
+---
+
+<figure class="vj-diagram">
+	<svg viewBox="0 0 560 330" role="img" aria-labelledby="card-anatomy-title">
+		<title id="card-anatomy-title">
+			The expanded card: 156 points wide with a 1 point outline, the widget's view 154 wide inside it, 10 points of padding, a caption, a value and a row of 28 point controls.
+		</title>
+		<defs>
+			<marker id="ca-arrow" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+				<path d="M0,0 L8,4 L0,8 z" class="vj-d-ink" />
+			</marker>
+		</defs>
+
+		<!-- The card: 156 × 120 at 2× → 312 × 240, at (40, 40). -->
+		<rect x="40" y="40" width="312" height="240" rx="24" class="vj-d-card" />
+		<!-- Padding: the 10 pt inset. -->
+		<rect x="62" y="62" width="268" height="196" rx="4" class="vj-d-pad" />
+
+		<!-- Content: a caption, a value and three controls. -->
+		<rect x="62" y="64" width="80" height="16" rx="3" class="vj-d-text vj-d-faint" />
+		<text x="150" y="77" class="vj-d-note">caption 11</text>
+		<rect x="62" y="96" width="120" height="52" rx="4" class="vj-d-text" />
+		<text x="190" y="128" class="vj-d-note">value 28</text>
+		<rect x="62" y="166" width="268" height="56" rx="10" class="vj-d-row" />
+		<text x="78" y="199" class="vj-d-note">row 28 · title 13 · detail 12</text>
+
+		<!-- Width: 156 card, 134 inside the padding. -->
+		<line x1="40" y1="20" x2="352" y2="20" class="vj-d-dim" marker-start="url(#ca-arrow)" marker-end="url(#ca-arrow)" />
+		<text x="196" y="14" text-anchor="middle" class="vj-d-label">156 card (154 inside the outline)</text>
+		<line x1="62" y1="300" x2="330" y2="300" class="vj-d-dim" marker-start="url(#ca-arrow)" marker-end="url(#ca-arrow)" />
+		<text x="196" y="320" text-anchor="middle" class="vj-d-label">134 for content</text>
+
+		<!-- Padding callout. -->
+		<line x1="40" y1="250" x2="62" y2="250" class="vj-d-dim" marker-start="url(#ca-arrow)" marker-end="url(#ca-arrow)" />
+		<text x="22" y="246" text-anchor="end" class="vj-d-label">10</text>
+
+		<!-- Height. -->
+		<line x1="372" y1="40" x2="372" y2="280" class="vj-d-dim" marker-start="url(#ca-arrow)" marker-end="url(#ca-arrow)" />
+		<text x="384" y="150" class="vj-d-label">height</text>
+		<text x="384" y="168" class="vj-d-note">widget.json, or</text>
+		<text x="384" y="184" class="vj-d-note">host.post("height", n)</text>
+		<text x="384" y="200" class="vj-d-note">32 to 480</text>
+
+		<!-- Radius. -->
+		<path d="M352,64 q0,-24 -24,-24" class="vj-d-accent" />
+		<text x="384" y="58" class="vj-d-label">card-radius</text>
+	</svg>
+	<figcaption>The expanded card, at twice its size. Measurements are in points; the theme sets the radius and every colour.</figcaption>
+</figure>

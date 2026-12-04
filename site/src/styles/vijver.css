@@ -141,6 +141,98 @@ h1#_top {
 	box-shadow: 0 16px 40px rgba(0, 0, 0, 0.3);
 }
 
+/* Diagrams (src/components/*Anatomy.astro): drawn in the site's own colours. */
+.vj-diagram {
+	margin-block: 2rem;
+}
+.vj-diagram svg {
+	width: 100%;
+	max-width: 36rem;
+	height: auto;
+	font-family: var(--sl-font);
+}
+.vj-diagram figcaption {
+	font-size: var(--sl-text-sm);
+	color: var(--sl-color-gray-3);
+	margin-top: 0.5rem;
+}
+.vj-d-card {
+	fill: var(--sl-color-gray-6);
+	stroke: var(--sl-color-gray-5);
+	stroke-width: 2;
+}
+.vj-d-pad {
+	fill: none;
+	stroke: var(--sl-color-accent);
+	stroke-width: 1.5;
+	stroke-dasharray: 5 4;
+}
+.vj-d-text {
+	fill: var(--sl-color-gray-4);
+	opacity: 0.55;
+}
+.vj-d-faint {
+	opacity: 0.3;
+}
+.vj-d-row {
+	fill: var(--sl-color-gray-5);
+}
+.vj-d-dim {
+	stroke: var(--sl-color-gray-3);
+	stroke-width: 1.5;
+}
+.vj-d-ink {
+	fill: var(--sl-color-gray-3);
+}
+.vj-d-accent {
+	fill: none;
+	stroke: var(--sl-color-accent);
+	stroke-width: 3;
+}
+.vj-d-label {
+	fill: var(--sl-color-white);
+	font-size: 15px;
+	font-weight: 500;
+}
+.vj-d-note {
+	fill: var(--sl-color-gray-2);
+	font-size: 13px;
+}
+.vj-d-badge {
+	fill: var(--sl-color-white);
+	font-size: 14px;
+	font-weight: 600;
+}
+
+/* Screenshots side by side (the guidelines' examples and do / don't pairs). */
+.vj-pair {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 1.5rem;
+	align-items: flex-start;
+	margin-block: 1.5rem;
+}
+.vj-pair figure {
+	margin: 0;
+}
+.vj-pair figcaption {
+	font-size: var(--sl-text-sm);
+	color: var(--sl-color-gray-3);
+	margin-top: 0.5rem;
+	max-width: 17rem;
+}
+.vj-pair .vj-do,
+.vj-pair .vj-dont {
+	font-weight: 600;
+	display: block;
+}
+.vj-pair .vj-do {
+	color: var(--vj-good);
+}
+.vj-pair .vj-dont {
+	color: #e5484d;
+}
+
 .sl-markdown-content table {
 	display: table;
 	width: 100%;

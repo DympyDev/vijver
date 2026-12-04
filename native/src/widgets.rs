@@ -299,6 +299,11 @@ pub fn theme_json(t: &Theme) -> String {
         "status-caution": hex(t.status_caution),
         "status-danger": hex(t.status_danger),
         "status-special": hex(t.status_special),
+        // vijver/ui's Toggle: the knob and the mark on it, as Settings draws them.
+        "toggle-on": hex(t.el.toggle_on),
+        "toggle-off": hex(t.el.toggle_off),
+        "toggle-on-mark": hex(crate::ui::deep(t.el.toggle_on)),
+        "toggle-off-mark": hex(crate::ui::deep(t.el.toggle_off)),
     });
     json!({ "cssVars": { "theme": vars } }).to_string()
 }
@@ -352,6 +357,10 @@ fn start(s: Start) -> Result<(), String> {
         };
         set_badge(&key, text);
     });
+    // The height of its card while expanded, for content that grows and shrinks (a
+    // list, an error line); null goes back to the manifest's `height`.
+    let key = s.key.clone();
+    host.handle("height", move |call| set_height(&key, height_from(call.data())));
     // Programs and the backend (API 3; services/widget_backend.rs checks consent):
     // answered from a thread, as they take a while.
     let name = s.name.clone();
@@ -518,6 +527,38 @@ fn set_badge(key: &str, text: Option<String>) {
     crate::hub::publish(&crate::hub::AppHandle, "widget-badges", &snapshot);
 }
 
+// ---------- heights (any thread) ----------
+
+/// The tallest and shortest a widget may make its card (`host.post("height", n)`).
+pub const MIN_HEIGHT: f32 = 32.0;
+pub const MAX_HEIGHT: f32 = 480.0;
+
+/// Every widget instance's own height, once it set one (`name@sidebar` → points),
+/// published as `widget-heights` for the cards.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Heights(pub std::collections::BTreeMap<String, f32>);
+
+static HEIGHTS: std::sync::Mutex<Option<Heights>> = std::sync::Mutex::new(None);
+
+/// A height a widget asked for: a number of points, clamped to what a card may be; null
+/// (or anything else) goes back to the manifest's `height`.
+fn height_from(data: &Value) -> Option<f32> {
+    data.as_f64().filter(|h| h.is_finite()).map(|h| (h as f32).round().clamp(MIN_HEIGHT, MAX_HEIGHT))
+}
+
+fn set_height(key: &str, height: Option<f32>) {
+    let snapshot = {
+        let mut guard = HEIGHTS.lock().unwrap();
+        let heights = guard.get_or_insert_with(Heights::default);
+        match height {
+            Some(h) => heights.0.insert(key.to_string(), h),
+            None => heights.0.remove(key),
+        };
+        heights.clone()
+    };
+    crate::hub::publish(&crate::hub::AppHandle, "widget-heights", &snapshot);
+}
+
 /// The widget's icon file (`icon` in widget.json) as a `data:` URL, if it has one.
 fn icon_url(dir: &std::path::Path, manifest: &Value) -> Option<String> {
     let file = manifest.get("icon").and_then(Value::as_str)?;
@@ -589,7 +630,17 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
             return crate::cards::placeholder_card(format!("{name}: compile error"));
         }
     };
-    let height = widget.manifest.get("height").and_then(Value::as_f64).unwrap_or(84.0) as f32;
+    // Its height while expanded: what it last asked for (`host.post("height", n)`), else
+    // the manifest's.
+    let manifest_height = widget.manifest.get("height").and_then(Value::as_f64).unwrap_or(84.0) as f32;
+    let heights = crate::hub::subscribe::<Heights>("widget-heights");
+    let height = {
+        let name = name.clone();
+        move || {
+            let own = sidebar.get().and_then(|p| heights.get().and_then(|h| h.0.get(&format!("{name}@{p}")).copied()));
+            own.unwrap_or(manifest_height)
+        }
+    };
     // Your consent to what it asks for (`widget-consent.json`, shared with the Tauri app).
     let consents = crate::hub::subscribe::<Consents>("widget-consents");
     let consent = {
@@ -603,7 +654,7 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
         move || {
             let mut caps = declared_capabilities(&name, &manifest, untracked(|| consent.get()) == Consent::Granted);
             if let Value::Object(map) = &mut caps {
-                map.insert("host".into(), json!(["badge", "exec", "backend.call", "log"]));
+                map.insert("host".into(), json!(["badge", "height", "exec", "backend.call", "log"]));
             }
             Some(caps.to_string())
         }
@@ -737,6 +788,7 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
         let key = key.clone();
         move || {
             if let Some(k) = key.borrow_mut().take() {
+                set_height(&k, None);
                 spawn(async move {
                     let _ = run_on_main_thread(move || stop(k)).await;
                 });
@@ -765,7 +817,7 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
     card()
         .bg(move || if view_shown() { clear } else { theme().card_fill })
         .hover(move |s| s.bg(move || if view_shown() { clear } else { theme().card_hover_fill }))
-        .h(move || px(lerp(height + banner(), collapsed_height(), collapse_height(progress()))))
+        .h(move || px(lerp(height() + banner(), collapsed_height(), collapse_height(progress()))))
         .child(
             view()
                 .element_ref(&slot)
@@ -843,6 +895,12 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
                 .pointer_events(PointerEvents::None)
                 .hide_if(move || custom || progress() < 0.56)
                 .child(match icon {
+                    // An SVG is a glyph: drawn in the card's text colour, as Vijver's own
+                    // icons are, so it reads on light and dark themes. A PNG or JPEG is
+                    // drawn as it is.
+                    Some(url) if url.starts_with("data:image/svg+xml") => {
+                        image(url).w(px(24.0)).h(px(24.0)).object_fit(nsh_core::ResizeMode::Contain).tint_color(tok(|t| t.card_text)).into_element()
+                    }
                     Some(url) => image(url).w(px(24.0)).h(px(24.0)).object_fit(nsh_core::ResizeMode::Contain).into_element(),
                     None => view()
                         .w(px(24.0))
@@ -883,6 +941,16 @@ pub fn installed() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn heights_are_clamped_numbers() {
+        assert_eq!(height_from(&json!(120)), Some(120.0));
+        assert_eq!(height_from(&json!(99.6)), Some(100.0));
+        assert_eq!(height_from(&json!(4)), Some(MIN_HEIGHT));
+        assert_eq!(height_from(&json!(5000)), Some(MAX_HEIGHT));
+        assert_eq!(height_from(&Value::Null), None);
+        assert_eq!(height_from(&json!("120")), None);
+    }
 
     #[test]
     fn consent_signature_matches_the_tauri_app() {

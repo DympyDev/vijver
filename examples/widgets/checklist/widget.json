@@ -1,0 +1,14 @@
+{
+  "id": "checklist",
+  "name": "Checklist",
+  "version": "1.0.0",
+  "author": "Vijver example",
+  "description": "A short list of things to do today. An example of vijver/ui's Row, Toggle and Label, and of a widget that sets its own height.",
+  "entry": "index.tsx",
+  "icon": "icon.svg",
+  "height": 120,
+  "settings": [
+    { "key": "title", "label": "Title", "kind": "text", "default": "Today" },
+    { "key": "rows", "label": "Rows shown", "kind": "number", "default": 6, "min": 2, "max": 12, "step": 1, "note": "More items scroll." }
+  ]
+}

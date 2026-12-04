@@ -37,6 +37,9 @@ use nsh_core::prelude::*;
 fn native(registry: &mut Registry) {
     registry.register::<widget_ui::StepButton>();
     registry.register::<widget_ui::Meter>();
+    registry.register::<widget_ui::Label>();
+    registry.register::<widget_ui::Row>();
+    registry.register::<widget_ui::Toggle>();
 }
 mod win;
 

@@ -420,7 +420,7 @@ pub fn mix(c: Rgba, to: Rgba, t: f32) -> Rgba {
 }
 
 /// derive.ts `deep`: a darker shade of a light colour, a lighter one of a dark colour.
-fn deep(c: Rgba) -> Rgba {
+pub fn deep(c: Rgba) -> Rgba {
     if crate::theme::luminance(c) > 0.3 { mix(c, Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, 0.3) } else { mix(c, Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, 0.22) }
 }
 

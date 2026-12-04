@@ -4,6 +4,12 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Added
+- For widget authors: [widget guidelines](https://vijver-shell.app/build/widget-guidelines/) (the card's measurements, type, colour, the collapsed card, states, with do's and don'ts); three `vijver/ui` components, `Label`, `Row` and `Toggle`; `host.post("height", n)`, so a widget can grow and shrink its card with its content; and a Checklist example widget that uses them all.
+
+### Changed
+- A widget's SVG icon is drawn in the card's text colour on the collapsed card, as Vijver's own icons are, so it reads on light and dark themes (PNG and JPEG icons are drawn as they are). The Counter example has an icon now.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added
