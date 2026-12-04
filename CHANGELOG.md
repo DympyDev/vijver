@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-04
+
 ### Added
 - An [online theme editor](https://vijver-shell.app/themes/editor/): Vijver's theme editor in the browser, with a preview of the sidebar, a panel and the launcher, Fill in colours and the contrast check, undo, and the theme in the page's address to share. *Open in Vijver* installs a theme: Vijver registers `vijver:` links, shows the theme with a preview in Settings → Appearance and asks first (Install and use, Install, Not now). A theme's wallpaper can be a link to an image (https): the editor shows it behind the preview, and Vijver downloads it when you set it, from the install prompt (*Set its wallpaper too*) or with *Use* in Settings → Appearance, saying first which site it comes from. The site also has a JSON schema for theme files and the bundled and example themes as JSON, for tools and AI assistants.
 - For widget authors: [widget guidelines](https://vijver-shell.app/build/widget-guidelines/) (the card's measurements, type, colour, the collapsed card, states, with do's and don'ts); three `vijver/ui` components, `Label`, `Row` and `Toggle`; `host.post("height", n)`, so a widget can grow and shrink its card with its content; and a Checklist example widget that uses them all.
