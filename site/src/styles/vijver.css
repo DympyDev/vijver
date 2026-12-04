@@ -141,6 +141,55 @@ h1#_top {
 	box-shadow: 0 16px 40px rgba(0, 0, 0, 0.3);
 }
 
+/* The home page sections' actions: a row under the text, with a pill for the main
+   action (the theme editor) and an arrow link for "more about this". */
+.sl-markdown-content .vj-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.75rem 1.5rem;
+	margin-top: 1.5rem;
+}
+.sl-markdown-content .vj-cta {
+	display: inline-flex;
+	align-items: center;
+	padding: 0.6rem 1.15rem;
+	border-radius: 999px;
+	background: var(--sl-color-accent);
+	color: var(--sl-color-black);
+	font-weight: 600;
+	line-height: 1.2;
+	text-decoration: none;
+	transition: background 0.15s;
+}
+.sl-markdown-content .vj-cta:hover {
+	background: var(--sl-color-accent-high);
+	color: var(--sl-color-black);
+}
+:root[data-theme='light'] .sl-markdown-content .vj-cta,
+:root[data-theme='light'] .sl-markdown-content .vj-cta:hover {
+	color: #fff;
+}
+.sl-markdown-content .vj-more {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	color: var(--sl-color-text-accent);
+	font-weight: 600;
+	line-height: 1.2;
+	text-decoration: none;
+}
+.sl-markdown-content .vj-more::after {
+	content: '→';
+	transition: transform 0.15s;
+}
+.sl-markdown-content .vj-more:hover {
+	color: var(--sl-color-white);
+}
+.sl-markdown-content .vj-more:hover::after {
+	transform: translateX(3px);
+}
+
 /* Diagrams (src/components/*Anatomy.astro): drawn in the site's own colours. */
 .vj-diagram {
 	margin-block: 2rem;

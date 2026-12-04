@@ -188,12 +188,96 @@ mod tests {
 
 // ---------- suggested wallpapers (a theme's `"wallpaper"`) ----------
 
-/// A theme's suggested wallpaper: an image file, or a CSS linear gradient Vijver
-/// renders at the screen's size.
+/// A theme's suggested wallpaper: an image file, a CSS linear gradient Vijver renders at
+/// the screen's size, or an https link to an image, downloaded when you use it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Suggestion {
     File(std::path::PathBuf),
     Gradient(String),
+    Url(String),
+}
+
+/// The most a wallpaper download may be.
+const MAX_DOWNLOAD: u64 = 25 * 1024 * 1024;
+
+/// An https link to an image, as a theme may suggest one: no spaces, a host.
+pub fn is_url(value: &str) -> bool {
+    value.len() <= 2000 && value.strip_prefix("https://").is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/')) && !value.contains(char::is_whitespace)
+}
+
+/// The host a link downloads from ("images.example.com"), to say so before it does.
+pub fn host_of(url: &str) -> &str {
+    let rest = url.strip_prefix("https://").unwrap_or(url);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    host.rsplit('@').next().unwrap_or(host)
+}
+
+/// Where a link's image is kept, by its first bytes (JPEG, PNG or BMP, what Windows sets).
+fn kind_of(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("png")
+    } else if bytes.starts_with(b"BM") {
+        Some("bmp")
+    } else {
+        None
+    }
+}
+
+/// The downloaded copy of a link's image, without its extension (one file per link).
+fn url_stem(url: &str) -> std::path::PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    url.hash(&mut h);
+    crate::paths::local_dir().join("wallpapers").join(format!("url-{:016x}", h.finish()))
+}
+
+/// The link's image, if it was downloaded before.
+fn downloaded(url: &str) -> Option<std::path::PathBuf> {
+    let stem = url_stem(url);
+    ["jpg", "png", "bmp"].into_iter().map(|ext| stem.with_extension(ext)).find(|p| p.is_file())
+}
+
+/// Download a link's image into Vijver's wallpapers folder: https only (redirects too),
+/// at most 25 MB in a minute, and only a JPEG, PNG or BMP. Blocks.
+fn download(url: &str) -> Result<std::path::PathBuf, String> {
+    use std::os::windows::process::CommandExt;
+    if !is_url(url) {
+        return Err("the wallpaper isn't an https link".into());
+    }
+    let stem = url_stem(url);
+    std::fs::create_dir_all(stem.parent().ok_or("no folder")?).map_err(|e| e.to_string())?;
+    let part = stem.with_extension("part");
+    let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| "C:\\Windows".into());
+    let max = MAX_DOWNLOAD.to_string();
+    let agent = format!("Vijver/{}", env!("CARGO_PKG_VERSION"));
+    let out = std::process::Command::new(system.join("System32").join("curl.exe"))
+        .args(["-s", "-S", "--fail", "-L", "--proto", "=https", "--proto-redir", "=https", "--max-time", "60", "--max-filesize", &max, "-A", &agent, "-o"])
+        .arg(&part)
+        .arg(url)
+        .creation_flags(0x0800_0000)
+        .output()
+        .map_err(|e| format!("curl.exe: {e}"))?;
+    if !out.status.success() {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("couldn't download the wallpaper: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    let mut head = [0u8; 8];
+    let kind = {
+        use std::io::Read;
+        let mut f = std::fs::File::open(&part).map_err(|e| e.to_string())?;
+        let n = f.read(&mut head).map_err(|e| e.to_string())?;
+        kind_of(&head[..n])
+    };
+    let Some(ext) = kind else {
+        let _ = std::fs::remove_file(&part);
+        return Err("the wallpaper link isn't a JPEG, PNG or BMP image".into());
+    };
+    let path = stem.with_extension(ext);
+    std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
+    log::info!("wallpaper: downloaded {} from {}", path.display(), host_of(url));
+    Ok(path)
 }
 
 /// `%NAME%` replaced with the environment variable (as Windows paths write them).
@@ -222,6 +306,9 @@ pub fn suggestion(value: &str, theme_dir: Option<&std::path::Path>) -> Option<Su
     }
     if value.starts_with("linear-gradient(") {
         return parse_gradient(value).map(|_| Suggestion::Gradient(value.to_string()));
+    }
+    if value.starts_with("https://") {
+        return is_url(value).then(|| Suggestion::Url(value.to_string()));
     }
     let path = std::path::PathBuf::from(expand_env(value));
     let path = if path.is_absolute() { path } else { theme_dir?.join(path) };
@@ -303,10 +390,12 @@ fn render_gradient(spec: &str, w: u32, h: u32) -> Option<Vec<u8>> {
 }
 
 /// A small picture of the suggestion for the Appearance page, as `ui::app_icon` takes
-/// it: a data URL for a gradient, the shell's thumbnail key for a file.
+/// it: a data URL for a gradient, the shell's thumbnail key for a file (a link's once
+/// it's downloaded; until you use it, nothing is fetched).
 pub fn thumbnail_key(s: &Suggestion) -> Option<String> {
     match s {
         Suggestion::File(p) => Some(format!("thumb:{}", p.display())),
+        Suggestion::Url(u) => downloaded(u).map(|p| format!("thumb:{}", p.display())),
         Suggestion::Gradient(g) => {
             use base64::Engine;
             let (w, h) = (160, 100);
@@ -329,6 +418,7 @@ fn file_of(s: &Suggestion) -> std::path::PathBuf {
     match s {
         Suggestion::File(p) => p.clone(),
         Suggestion::Gradient(g) => rendered_path(g),
+        Suggestion::Url(u) => downloaded(u).unwrap_or_else(|| url_stem(u).with_extension("jpg")),
     }
 }
 
@@ -338,11 +428,18 @@ pub fn in_use(s: &Suggestion, current: &str) -> bool {
 }
 
 /// Make the suggestion the desktop wallpaper (rendering a gradient first, at the
-/// primary screen's size). Blocks: call it off the UI thread.
+/// primary screen's size; downloading a link's image the first time). Blocks: call it
+/// off the UI thread.
 pub fn apply(app: &AppHandle, s: &Suggestion) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE};
-    let path = file_of(s);
+    let path = match s {
+        Suggestion::Url(u) => match downloaded(u) {
+            Some(p) => p,
+            None => download(u)?,
+        },
+        _ => file_of(s),
+    };
     if let Suggestion::Gradient(g) = s {
         if !path.is_file() {
             // SAFETY: plain metric queries.
@@ -379,6 +476,20 @@ mod suggestion_tests {
         assert!(suggestion("linear-gradient(nonsense)", None).is_none());
         assert_eq!(expand_env("%NO_SUCH_VAR_X%\\a"), "%NO_SUCH_VAR_X%\\a");
         assert!(suggestion("does-not-exist.jpg", Some(std::path::Path::new("C:\\"))).is_none());
+        // Links: https only, with a host, no spaces.
+        assert_eq!(suggestion("https://images.example.com/a.jpg", None), Some(Suggestion::Url("https://images.example.com/a.jpg".into())));
+        assert!(suggestion("http://images.example.com/a.jpg", None).is_none());
+        assert!(suggestion("https:///a.jpg", None).is_none());
+        assert!(suggestion("https://example.com/a b.jpg", None).is_none());
+        assert_eq!(host_of("https://user@images.example.com:443/a.jpg?x=1"), "images.example.com:443");
+    }
+
+    #[test]
+    fn knows_images_by_their_first_bytes() {
+        assert_eq!(kind_of(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
+        assert_eq!(kind_of(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]), Some("png"));
+        assert_eq!(kind_of(b"BM\0\0"), Some("bmp"));
+        assert_eq!(kind_of(b"<html>"), None);
     }
 
     #[test]

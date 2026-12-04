@@ -1,0 +1,37 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import ThemeEditor from '../../components/editor/ThemeEditor.svelte';
+---
+
+<StarlightPage
+	frontmatter={{
+		title: 'Theme editor',
+		description: 'Make a Vijver theme in your browser, with a live preview of the shell, and open it in Vijver.',
+		template: 'splash',
+		tableOfContents: false,
+	}}
+>
+	<p class="vj-lede">
+		Make a theme for Vijver here, with the same tokens and checks as the editor in Settings → Appearance. Start from a bundled theme or from two colours; the preview follows every change.
+		The page's address holds your theme, so it's also a link to share. When it's ready, <strong>Open in Vijver</strong> installs it (Vijver asks first), or download it into
+		<code>%APPDATA%\vijver\themes</code>. Every token is explained in <a href="/reference/theme-tokens/">Theme tokens</a>.
+	</p>
+	<div class="vj-editor-wrap not-content">
+		<ThemeEditor client:load />
+	</div>
+</StarlightPage>
+
+<style>
+	.vj-lede {
+		max-width: 52rem;
+		color: var(--sl-color-gray-2);
+	}
+	/* The splash template's column is narrow for an editor: use the page's width. */
+	.vj-editor-wrap {
+		margin-top: 1.5rem;
+		width: min(1400px, calc(100vw - 3rem));
+		position: relative;
+		left: 50%;
+		transform: translateX(-50%);
+	}
+</style>

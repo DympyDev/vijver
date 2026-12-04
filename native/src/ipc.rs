@@ -66,6 +66,26 @@ fn focused_sidebar() -> Option<SidebarCx> {
     })
 }
 
+/// Open Settings at `page` on the screen you're working on (UI thread).
+pub fn open_settings(page: &'static str) {
+    match focused_sidebar() {
+        Some(cx) => crate::settings::open(cx, page),
+        None => log::warn!("settings: no sidebar"),
+    }
+}
+
+/// A `vijver:` link (a theme link) as a launch argument.
+pub fn link(arg: &str) -> Option<&str> {
+    arg.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("vijver:")).then_some(arg)
+}
+
+/// The link Vijver was started with, when no Vijver ran yet: opened once a sidebar is up.
+static STARTUP_LINK: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub fn set_startup_link(url: String) {
+    *STARTUP_LINK.lock().unwrap() = Some(url);
+}
+
 /// Listen for second launches (call once, in the app root).
 pub fn listen() {
     spawn(async {
@@ -75,9 +95,19 @@ pub fn listen() {
             if launch.args.first().map(String::as_str) == Some("ipc") {
                 let args = launch.args[1..].to_vec();
                 dispatch(&args);
+            } else if let Some(url) = launch.args.first().and_then(|a| link(a)) {
+                crate::services::theme_install::open(url);
             }
         }
     });
+    // Started by a link: open it once the sidebars are there.
+    if STARTUP_LINK.lock().unwrap().is_some() {
+        set_timeout(std::time::Duration::from_secs(2), || {
+            if let Some(url) = STARTUP_LINK.lock().unwrap().take() {
+                crate::services::theme_install::open(&url);
+            }
+        });
+    }
 }
 
 fn blocking(f: impl FnOnce() -> Result<(), String> + Send + 'static) {

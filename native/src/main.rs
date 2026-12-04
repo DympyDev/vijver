@@ -80,6 +80,14 @@ fn main() -> impl std::process::Termination {
             services::self_update::wait_for(pid);
         }
     }
+    // `vijver "vijver://theme?…"`: a theme link (services/theme_install.rs). A running
+    // Vijver gets the command line from NSH's single instance; one that starts now
+    // opens it once it's up.
+    if let Some(url) = args.get(1).and_then(|a| ipc::link(a)) {
+        if !ipc::running() {
+            ipc::set_startup_link(url.to_string());
+        }
+    }
     // Only the launch that runs the shell writes the log file.
     logging::init(!ipc::running() && ipc::parse(std::env::args()).is_none());
     // `vijver ipc …` with no instance running: say so instead of starting a shell.
@@ -128,6 +136,7 @@ fn main() -> impl std::process::Termination {
         services::self_update::init(&app);
         services::files::init(&app);
         services::toggles::init(&app);
+        services::theme_install::register_links();
     }
     // The UI sets every widget engine serves: NSH's and Vijver's own `vijver/ui`.
     platform::set_ui_sets(widgets::ui_sets());

@@ -22,7 +22,7 @@ Decided in November 2026: the name stays Vijver. It's for tech-savvy Windows use
 
 ## Themes
 
-- **planned**: An online theme editor and marketplace: make, preview, share and install themes in the browser, with one-click install into Vijver. LLM-friendly by design, so someone can hand their AI of choice a URL and get a theme back: a page that documents the format and tokens in plain text, a JSON schema, and themes as plain JSON at stable URLs. Needs the landing/docs site (Distribution) first, or alongside.
+- **planned**: A theme gallery: themes people share, at stable URLs and in the online editor's "Based on" list, submitted as pull requests to a themes folder in the repo (the [editor](https://vijver-shell.app/themes/editor/), install links, the schema and the bundled themes as JSON are done).
 
 ## Widgets
 

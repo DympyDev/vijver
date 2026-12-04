@@ -11,7 +11,7 @@ Vijver started as a port of [Butterfly Pond](https://github.com/bflycomputer/pon
 - **Sidebar** on every screen (it reserves the left edge and collapses to a slim column): clock and calendar, battery and power modes, a workspace minimap for LeopardWM, GlazeWM, komorebi or Windows desktops, media, notifications from Windows' notification center, installs and app updates through winget, and widgets: shortcuts, stopwatch and timer, system monitor, weather, quick toggles, Docker, Claude Code, sidebar profiles. Third-party widgets in TSX, sandboxed.
 - **Panels** for Wi-Fi, sound and Bluetooth, and volume, brightness and keyboard-layout indicators.
 - **Launcher** (Alt+Space): Start-menu apps, files and folders (Everything or Windows' index), a calculator, session commands, themes and web search, with actions on every result.
-- **Themes**: five bundled, following Windows light and dark if you like, and a theme editor.
+- **Themes**: five bundled, following Windows light and dark if you like, a theme editor, and an [online one](https://vijver-shell.app/themes/editor/) that installs into Vijver with a link.
 - **Settings** for all of it, writing one `config.toml`; and updates for Vijver itself from the GitHub releases.
 
 What's next is in [ROADMAP.md](ROADMAP.md).

@@ -28,7 +28,10 @@ Test switches: `VIJVER_START_COLLAPSED=1` starts collapsed; `VIJVER_OPEN_POPUP=c
 the primary screen whichever screen has the focus; `VIJVER_DRY_MOVES=1` logs minimap drops instead of moving windows;
 `VIJVER_SCREENSHOTS_DIR=<folder>` watches that folder for new screenshots instead of the Screenshots one;
 `VIJVER_EXTRA_CARDS=docker` adds cards to the top stack in memory only (config.toml isn't written; editing the
-Sidebar page in Settings meanwhile would save them); `NSH_FPS=hidden` logs NSH's frame statistics once a second.
+Sidebar page in Settings meanwhile would save them); `NSH_FPS=hidden` logs NSH's frame statistics once a second;
+`VIJVER_REGISTER_LINKS=1` lets a debug build register `vijver:` theme links for itself (release builds always do;
+remove `HKCUSoftwareClassesijver` afterwards, or start a release build, to give them back). A link opened while
+no Vijver runs starts Vijver with the normal `%APPDATA%`, not a test one.
 
 Notifications need package identity: `pwsh scripts/identity.ps1` registers the sparse package (`package/`) against
 `target\debug`, `-Release` against `target\release`, `-Remove` undoes it (needs Developer Mode; restart Vijver

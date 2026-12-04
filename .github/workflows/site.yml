@@ -9,6 +9,10 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      # The theme editor reads Vijver's themes and icons, and the example themes.
+      - "native/themes/**"
+      - "native/assets/icons/**"
+      - "examples/themes/**"
       - ".github/workflows/site.yml"
   workflow_dispatch:
 
@@ -29,6 +33,13 @@ jobs:
         with:
           # Every page's "Last updated" comes from its git history.
           fetch-depth: 0
+      # The theme editor's port of the shell's theme code, against the shell's own
+      # vectors (native/src/settings/vectors.rs).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci && npm test
+        working-directory: site
       - uses: withastro/action@v6
         with:
           path: site

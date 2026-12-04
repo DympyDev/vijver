@@ -16,6 +16,8 @@ mod derive;
 mod editor;
 mod pages;
 mod palette;
+#[cfg(test)]
+mod vectors;
 mod sidebar;
 pub mod widgets;
 
@@ -121,6 +123,18 @@ pub fn open(cx: SidebarCx, page: &'static str) {
     }
     pages().set(if page.is_empty() { Vec::new() } else { vec![page] });
     state().set(Some(Open { cx, previous, revision }));
+}
+
+/// Build the open page again: a page reads the files it shows (the theme grid, its
+/// themes) when it's built, so after one changes underneath it.
+pub fn reload_page() {
+    let p = pages();
+    let now = p.get_untracked();
+    if now.is_empty() {
+        return;
+    }
+    p.set(Vec::new());
+    p.set(now);
 }
 
 pub fn close(give_back: bool) {

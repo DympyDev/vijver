@@ -3,7 +3,7 @@ title: Theme tokens
 description: The theme file format and every token a theme can set.
 ---
 
-A theme is a JSON file in `%APPDATA%\vijver\themes\<id>.json`; the file name is its id. How to pick and edit themes: [Themes](/use/themes/).
+A theme is a JSON file in `%APPDATA%\vijver\themes\<id>.json`; the file name is its id. How to pick and edit themes: [Themes](/use/themes/); to make one in your browser: the [theme editor](/themes/editor/).
 
 ## The theme file
 
@@ -30,7 +30,7 @@ A theme is a JSON file in `%APPDATA%\vijver\themes\<id>.json`; the file name is 
 | `description` | One line, shown as the tile's tooltip. |
 | `style` | `"glass"`: sidebar cards are translucent over a blur of what's behind them, popups and the settings overlay get the system blur too. `"solid"`: opaque cards. Inherited when left out. |
 | `extends` | Another theme id (bundled or yours) to start from. |
-| `wallpaper` | A wallpaper that suits the theme (optional): an image file, absolute (`%SystemRoot%`-style variables work) or next to the theme file, or a CSS `linear-gradient(<angle>deg, <colour> <pos>%, …)` that Vijver renders at the screen's size. **Settings → Appearance** shows it for the theme in use, with **Use** to make it the desktop wallpaper; nothing changes until you click it. A theme without one suggests the wallpaper of the theme it extends. Light and Dark suggest Windows 11's own Bloom wallpapers; the others suggest gradients in their colours. |
+| `wallpaper` | A wallpaper that suits the theme (optional): an image file, absolute (`%SystemRoot%`-style variables work) or next to the theme file, a CSS `linear-gradient(<angle>deg, <colour> <pos>%, …)` that Vijver renders at the screen's size, or an `https://` link to a JPEG, PNG or BMP image. **Settings → Appearance** shows it for the theme in use, with **Use** to make it the desktop wallpaper; nothing changes until you click it. A link's image is downloaded only then (up to 25 MB, https only, checked to be an image), into `%LOCALAPPDATA%ijverwallpapers`, and the row says which site it comes from before you do. Themes installed from a link may suggest a gradient or a link, never a file on your PC. A theme without one suggests the wallpaper of the theme it extends. Light and Dark suggest Windows 11's own Bloom wallpapers; the others suggest gradients in their colours. |
 | `tokens` | Only what this theme changes. |
 
 **Inheritance:** a theme starts from `extends`, and anything still missing comes from Unthemed (which sets every semantic token), so every theme covers every surface even if it sets one token. Ids starting with `_` are hidden from the picker, for building blocks other themes extend.
@@ -94,3 +94,15 @@ A theme can also restyle single parts of the shell with these per-element colour
 | | `update-available` | The updates badge | `accent` |
 
 Any colour value works here, including `"windows"`. A token Vijver doesn't know (a typo, say) changes nothing; the editor lists it under *Not used*, where you can reset it.
+
+## For tools and AI assistants
+
+Everything here is also available as plain data, so a script or an AI assistant can make a theme without reading this page:
+
+- **The schema**: [`/schema/theme.json`](/schema/theme.json), a JSON Schema of a theme file with every token, its kind, range and what it styles. It's built from the same token list Vijver uses.
+- **The themes**: [`/themes/index.json`](/themes/index.json) lists Vijver's bundled themes and the examples, each as a plain theme file at `/themes/<id>.json` (for example [`/themes/sepia.json`](/themes/sepia.json)), to read or start from.
+- **This documentation as text**: [`/llms.txt`](/llms.txt) and [`/llms-full.txt`](/llms-full.txt).
+
+To try a theme, paste its JSON into the [theme editor](/themes/editor/) (*Open a theme…*): the preview shows it, the contrast check runs, and *Open in Vijver* installs it.
+
+A good prompt names the file format and points at the schema: *"Make a Vijver theme (JSON, format 2, see https://vijver-shell.app/schema/theme.json) that extends `dark`, with a deep green accent and warm card text."*

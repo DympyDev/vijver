@@ -1,0 +1,45 @@
+---
+// The header's right side: Docs and the Theme editor, to switch between them from any
+// page, then Starlight's own social icons. Replaces Starlight's SocialIcons (see
+// astro.config.mjs), which also renders in the mobile menu.
+import Default from '@astrojs/starlight/components/SocialIcons.astro';
+
+const path = Astro.url.pathname;
+const links = [
+	{ label: 'Docs', href: '/start/install/', current: !path.startsWith('/themes/editor') && path !== '/' },
+	{ label: 'Theme editor', href: '/themes/editor/', current: path.startsWith('/themes/editor') },
+];
+---
+
+<nav class="vj-header-links" aria-label="Site">
+	{
+		links.map((l) => (
+			<a href={l.href} aria-current={l.current ? 'page' : undefined}>
+				{l.label}
+			</a>
+		))
+	}
+</nav>
+<Default />
+
+<style>
+	.vj-header-links {
+		display: flex;
+		gap: 1.25rem;
+		align-items: center;
+		margin-inline-end: 0.75rem;
+	}
+	.vj-header-links a {
+		color: var(--sl-color-gray-2);
+		text-decoration: none;
+		font-size: var(--sl-text-sm);
+		font-weight: 500;
+		white-space: nowrap;
+	}
+	.vj-header-links a:hover {
+		color: var(--sl-color-white);
+	}
+	.vj-header-links a[aria-current='page'] {
+		color: var(--sl-color-text-accent);
+	}
+</style>

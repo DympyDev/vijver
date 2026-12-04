@@ -7,7 +7,7 @@ A theme is a JSON file of design tokens. One theme restyles the sidebar, popups,
 
 - **Bundled themes** live in [`native/themes`](https://github.com/DympyDev/vijver/tree/main/native/themes) (compiled into the app): `unthemed` (the default: solid dark, Pond's classic look), `light` and `dark` (close to Windows 11's light and dark mode, glass, Segoe UI Variable), `sepia` (warm brown glass) and `grayscale` (solid neutral greys).
 - **More themes** to copy into your themes folder are in [`examples/themes`](https://github.com/DympyDev/vijver/tree/main/examples/themes): `daylight`, `hazel`, `wisteria` and `north` (Pond's glass themes, Vijver's bundled set until November 2026) and `linen` (light glass). Hazel, Wisteria and North extend Daylight, so copy that one too.
-- **Your themes** go in `%APPDATA%\vijver\themes\<id>.json` (the file name is the id). The easiest way to make one is the theme editor (below); files you drop in that folder show up in **Settings → Appearance** right away too. A user theme with a bundled id replaces the bundled one.
+- **Your themes** go in `%APPDATA%\vijver\themes\<id>.json` (the file name is the id). The easiest way to make one is the theme editor (below); files you drop in that folder show up in **Settings → Appearance** the next time you open it. A user theme with a bundled id replaces the bundled one.
 
 ## Following Windows light and dark
 
@@ -32,5 +32,13 @@ In **Settings → Appearance**, hover a theme and choose **Customize** (bundled 
 - **Contrast:** text that's hard to read on its background (below 4.5:1, WCAG AA) gets a note under its row and a line under the buttons; clicking the line opens that token. Pairs checked: text and panel text on the panel fill, card text on the card fill, text on the accent. A see-through fill is checked over both a white and a black window behind it, and the worse counts.
 - Changes show across the whole shell right away. **Undo** and **Redo** (Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z, outside text fields) step through them; a slider drag or a run of typing is one step, and so is Fill in or Paste JSON. Leave the editor (Escape or the back button) without saving and everything returns to the saved theme.
 - **Save** writes a user theme with only the tokens you changed (customizing a bundled theme always makes a new one); **Save as new** forks a theme of yours; **Delete** removes it (click twice). **Copy JSON** and **Paste JSON** share themes through the clipboard; **Themes folder** opens the folder.
+
+## In your browser
+
+The [online theme editor](/themes/editor/) is the same editor in a web page, with a preview of the sidebar, a panel and the launcher: start from any bundled or example theme, or from two colours, and see the contrast check as you go. The page's address holds your theme, so copying it shares the theme. When it's ready:
+
+- **Open in Vijver** installs it: Vijver (0.5 or later) shows the theme's name and asks before it saves it to your themes folder, then you can use it at once. If the theme suggests a wallpaper (a gradient, or a link to an image the preview shows), *Install and use* sets that too, unless you turn off *Set its wallpaper too*.
+- **Download** saves the file, to put in `%APPDATA%\vijver\themes` yourself.
+- **Copy JSON** puts it on the clipboard, for **Paste JSON** in Vijver's own editor.
 
 The file format and every token: [Theme tokens](/reference/theme-tokens/).

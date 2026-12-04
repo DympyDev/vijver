@@ -31,6 +31,7 @@ pub mod widget_watch;
 pub mod widget_install;
 pub mod sysinfo;
 pub mod sysmon;
+pub mod theme_install;
 pub mod toggles;
 pub mod wallpaper;
 pub mod wifi;

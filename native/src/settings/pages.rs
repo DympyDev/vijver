@@ -58,6 +58,81 @@ pub(super) fn preview(t: Theme, selected: bool) -> View {
         )
 }
 
+/// A theme a link offers (services/theme_install.rs): its tile, its name and what it
+/// is, and the choice to install it (and use it) or not. Nothing is written before.
+fn theme_offer() -> View {
+    use crate::services::theme_install::{self, Offer};
+    let offer = hub::subscribe::<Option<Offer>>("theme-offer");
+    let current = move || offer.get().flatten();
+    view().px(px(30.0)).pb(px(12.0)).hide_if(move || current().is_none()).child(each(
+        move || current().into_iter().collect::<Vec<_>>(),
+        |o: &Offer| o.file.to_string(),
+        move |o, _| {
+            let o = o.get_untracked();
+            let t = crate::theme::preview_offered(&o.file, &o.bases);
+            let bases = o.bases.len();
+            let note = match bases {
+                0 => "From a theme link. It's saved as a new theme in your themes folder; nothing else changes until you use it.".to_string(),
+                n => format!(
+                    "From a theme link. It's saved as a new theme in your themes folder, with the {} it builds on; nothing else changes until you use it.",
+                    if n == 1 { "theme".to_string() } else { format!("{n} themes") }
+                ),
+            };
+            let set_wallpaper = signal(true);
+            let wallpaper_note = match o.wallpaper.as_deref() {
+                Some(w) if crate::services::wallpaper::is_url(w) => {
+                    format!("Set its wallpaper too (with Install and use; the image comes from {})", crate::services::wallpaper::host_of(w))
+                }
+                _ => "Set its wallpaper too (with Install and use)".to_string(),
+            };
+            view()
+                .flex_row()
+                .gap(px(18.0))
+                .p(px(16.0))
+                .rounded(move || px(theme().panel_radius.max(8.0)))
+                .border_1()
+                .border_color(tok(|t| t.accent))
+                .bg(tok(|t| t.panel_row))
+                .child(preview(t, false))
+                .child(
+                    view()
+                        .flex_1()
+                        .gap(px(6.0))
+                        .child(ui(format!("Install “{}”?", o.label), 18.0).font_family(move || SharedString::from(theme().font_display)))
+                        .child(ui(o.description.clone(), 13.0).opacity(0.75).hide_if({
+                            let empty = o.description.trim().is_empty();
+                            move || empty
+                        }))
+                        .child(ui(note, 12.0).opacity(0.55).line_height(px(17.0)))
+                        // Its wallpaper, with Install and use: on unless you turn it off.
+                        // A link's image is fetched only then, and from where it says.
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(10.0))
+                                .pt(px(4.0))
+                                .hide_if({
+                                    let none = o.wallpaper.is_none();
+                                    move || none
+                                })
+                                .child(toggle(move || set_wallpaper.get(), || false, 0.12, move |on| set_wallpaper.set(on)))
+                                .child(ui(wallpaper_note.clone(), 12.0).opacity(0.75).line_height(px(17.0)).flex_1()),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .gap(px(8.0))
+                                .pt(px(6.0))
+                                .child(pill("Install and use", true, move || theme_install::answer(true, true, set_wallpaper.get_untracked())))
+                                .child(pill("Install", false, || theme_install::answer(true, false, false)))
+                                .child(pill("Not now", false, || theme_install::answer(false, false, false))),
+                        ),
+                )
+        },
+    ))
+}
+
 /// The theme grid: a tile per theme (bundled and the user's), drawn with its own tokens;
 /// click one to use it. Hovering shows Edit (your themes) or Customize (bundled ones,
 /// saved as a new theme of yours); the last tile starts a new theme from the current one.
@@ -202,6 +277,7 @@ pub fn appearance(navigate: impl Fn(&'static str) + Copy + 'static, edit: impl F
                     .hide_if(move || !following()),
                 ),
         )
+        .child(theme_offer())
         .child(theme_grid(config, light_slot, edit))
         .child(
             view()
@@ -255,9 +331,13 @@ fn suggested_wallpaper() -> View {
     let suggestion = computed(move || crate::theme::wallpaper(&theme().id));
     let busy = signal(false);
     let in_use = move || suggestion.get().zip(current.get()).is_some_and(|(s, c)| wallpaper::in_use(&s, &c.path));
-    // A file's thumbnail comes from the shell (async); a gradient's is drawn here.
+    // A file's thumbnail comes from the shell (async), as does a link's once Use has
+    // downloaded it (the wallpaper changing is when); a gradient's is drawn here.
     let thumb = move || match suggestion.get() {
-        Some(s @ Suggestion::File(_)) => wallpaper::thumbnail_key(&s).and_then(|k| app_icon(&k)),
+        Some(s @ (Suggestion::File(_) | Suggestion::Url(_))) => {
+            let _ = current.get();
+            wallpaper::thumbnail_key(&s).and_then(|k| app_icon(&k))
+        }
         Some(s) => wallpaper::thumbnail_key(&s),
         None => None,
     };
@@ -296,7 +376,19 @@ fn suggested_wallpaper() -> View {
             })
             .opacity(move || if in_use() { 0.5f32 } else { 1.0 }),
         );
-    row(control_row("Suggested wallpaper", move || SharedString::from(format!("From {}", theme().label)), control)).hide_if(move || suggestion.get().is_none())
+    // A link not yet downloaded says where Use downloads it from (nothing is fetched
+    // before); after that, like the rest, which theme it's from.
+    let from = move || {
+        let _ = current.get();
+        match suggestion.get() {
+            Some(s @ Suggestion::Url(_)) if wallpaper::thumbnail_key(&s).is_none() => {
+                let Suggestion::Url(u) = &s else { unreachable!() };
+                format!("From {}", wallpaper::host_of(u))
+            }
+            _ => format!("From {}", theme().label),
+        }
+    };
+    row(control_row("Suggested wallpaper", move || SharedString::from(from()), control)).hide_if(move || suggestion.get().is_none())
 }
 
 // ---------- System ----------

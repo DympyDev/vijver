@@ -563,6 +563,95 @@ pub fn to_json(draft: &Draft, id: Option<&str>) -> String {
     serde_json::to_string_pretty(&Value::Object(json)).unwrap_or_default()
 }
 
+/// How a theme someone offers (a theme link) would look: its tokens over its `extends`
+/// chain, where the themes it came with (`bases`) come before the ones on this PC.
+pub fn preview_offered(file: &Value, bases: &[(String, Value)]) -> Theme {
+    let lookup = |id: &str| bases.iter().find(|(b, _)| b == id).map(|(_, v)| v.clone()).or_else(|| read_file(id));
+    let mut chain = vec![file.clone()];
+    let mut next = file.get("extends").and_then(Value::as_str).map(str::to_string);
+    let mut seen = Vec::new();
+    while let Some(id) = next.take() {
+        if seen.contains(&id) || seen.len() > 8 {
+            break;
+        }
+        let Some(f) = lookup(&id) else { break };
+        next = f.get("extends").and_then(Value::as_str).map(str::to_string);
+        seen.push(id);
+        chain.push(f);
+    }
+    if !seen.iter().any(|s| s == FALLBACK) {
+        chain.extend(read_file(FALLBACK));
+    }
+    let mut tokens = Tokens::new();
+    let mut glass = None;
+    for f in chain.iter().rev() {
+        if let Some(Value::Object(t)) = f.get("tokens") {
+            tokens.extend(t.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        match f.get("style").and_then(Value::as_str) {
+            Some("glass") => glass = Some(true),
+            Some("solid") => glass = Some(false),
+            _ => {}
+        }
+    }
+    let label = file.get("label").and_then(Value::as_str).unwrap_or("Theme").to_string();
+    from_tokens("", label, glass.unwrap_or(true), &tokens)
+}
+
+/// The wallpaper a theme someone offered suggests: its own, else the one of a theme it
+/// extends (from `bases`, then this PC), as written.
+pub fn offered_wallpaper(file: &Value, bases: &[(String, Value)]) -> Option<String> {
+    let lookup = |id: &str| bases.iter().find(|(b, _)| b == id).map(|(_, v)| v.clone()).or_else(|| read_file(id));
+    let mut current = Some(file.clone());
+    let mut seen = 0;
+    while let Some(f) = current.take() {
+        let own = own_wallpaper(&f);
+        if !own.trim().is_empty() {
+            return Some(own);
+        }
+        seen += 1;
+        if seen > 8 {
+            break;
+        }
+        current = f.get("extends").and_then(Value::as_str).and_then(lookup);
+    }
+    None
+}
+
+/// Save a theme someone offered (a theme link) as a new theme of yours, with the themes
+/// it extends that you don't have yet (`bases`, under their own ids). Never overwrites:
+/// the theme gets a free id from its label, unless you have this very theme already
+/// (the same link opened twice), which it then returns. Returns its id.
+pub fn install(file: &Value, bases: &[(String, Value)]) -> Result<String, String> {
+    let dir = user_dir().ok_or("no %APPDATA%")?;
+    let same = std::fs::read_dir(&dir).into_iter().flatten().flatten().find_map(|e| {
+        let path = e.path();
+        let id = path.file_stem()?.to_str()?.to_string();
+        let mine: Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+        (path.extension()? == "json" && mine == *file).then_some(id)
+    });
+    if let Some(id) = same {
+        log::info!("theme link: you have it already, as {id}");
+        return Ok(id);
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let write = |id: &str, v: &Value| {
+        let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())? + "\n";
+        std::fs::write(dir.join(format!("{id}.json")), text).map_err(|e| e.to_string())
+    };
+    for (id, base) in bases {
+        if valid_id(id) && read_file(id).is_none() {
+            write(id, base)?;
+            log::info!("theme link: saved {id} (a theme it extends)");
+        }
+    }
+    let label = file.get("label").and_then(Value::as_str).unwrap_or("Theme");
+    let id = new_id(label);
+    write(&id, file)?;
+    log::info!("theme link: saved {id}");
+    Ok(id)
+}
+
 /// Save the draft as a user theme and switch to it. Editing a user theme overwrites
 /// it; anything else (a bundled theme, a new one) gets a fresh id.
 pub fn save(draft: &Draft) -> Result<String, String> {
