@@ -3,11 +3,11 @@ title: From source
 description: Build Vijver yourself with Rust.
 ---
 
-Vijver is one Rust crate in [`app/`](https://github.com/DympyDev/vijver/tree/main/native), built on [NSH](https://nsh.dev) (Win32, Direct2D and DirectWrite, no WebView). It needs Rust (the MSVC toolchain, with the VS Build Tools' C++ workload) and LLVM for QuickJS (`winget install LLVM.LLVM`).
+Vijver is one Rust crate in [`app/`](https://github.com/DympyDev/vijver/tree/main/app), built on [NSH](https://nsh.dev) (Win32, Direct2D and DirectWrite, no WebView). It needs Rust (the MSVC toolchain, with the VS Build Tools' C++ workload) and LLVM for QuickJS (`winget install LLVM.LLVM`).
 
 ```powershell
 git clone https://github.com/DympyDev/vijver
-cd vijver\native
+cd vijver\app
 pwsh scripts/nsh.ps1                         # once: NSH's Windows crate with Vijver's patches, in .nsh\
 $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 cargo run                                    # a debug build, logging to the terminal

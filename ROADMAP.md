@@ -36,7 +36,6 @@ Decided in November 2026: the name stays Vijver. It's for tech-savvy Windows use
 Builds are meant to ship as GitHub releases so others can use Vijver.
 
 - **planned** (after the unsigned releases): An installer with a signed sparse package, so notifications work without Developer Mode and the identity script. Without signing the releases still run, but Windows SmartScreen warns on first launch and the notification features need the manual setup.
-- **idea**: A smaller exe (NSH features off, `opt-level = "s"`, widgets compiled at install time instead of shipping the bundler).
 - **idea**: Get the NSH patches (`app/patches/`) upstream, so Vijver builds against NSH as released.
 
 ## Blocked on LeopardWM
@@ -56,6 +55,7 @@ Considered and dropped, so they don't come back by accident:
 - Jumping to the exact Claude desktop session: the Claude app has no link for it. Worth another look if it gets one.
 - Enterprise Wi-Fi, "add a network" and connecting classic Bluetooth devices inside Vijver: Windows Settings handles these.
 - Clipboard history (in the launcher or as a widget): PowerToys covers it.
+- A smaller exe (December 2026): at 47 MB it's well within budget (under 75 MB is fine). Measured: most of it is NSH's core (10 MB) and component library (6 MB); Vijver's own code is 2.5 MB. Leaving out nsh-base's optional components (editors, highlighting, terminal, plot, emoji picker, which nsh-bundler turns on) saves 9 MB but needs a second NSH patch and takes them away from widgets; `opt-level = "s"` saves another 10 MB at an unmeasured cost in UI speed. Neither is worth it unless the exe nears 75 MB.
 
 ## Known Windows limitations
 
