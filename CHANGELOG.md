@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-04
+
 ### Added
 - **Settings → System → Add Vijver to PATH**, so `vijver …` works in any new terminal. It follows the folder when you move it.
 - A [vijver/ui](https://vijver-shell.app/build/vijver-ui/) reference: every component's props and events, with pictures in the Light and Dark themes.
