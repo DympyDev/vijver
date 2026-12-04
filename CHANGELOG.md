@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-05
+
 ### Added
 - The workspace overview works from the keyboard and by dragging. The arrow keys move a selection, which starts on the window you were in (left of a row's first window is the workspace's name), and Enter goes there. Drag a window to another workspace's row, or along its own, to move it: the row lights up, a bar marks where it lands, and the overview stays open to show it there (where the window manager can move windows).
 
