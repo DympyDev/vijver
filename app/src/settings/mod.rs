@@ -24,7 +24,7 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use nsh_core::desktop::{WindowAttributes, WindowCloseCause, WindowKind, WindowLevel, WindowPosition};
-use nsh_core::element::desktop::{displays, window};
+use nsh_core::element::desktop::{current_window, displays, window};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
@@ -260,10 +260,10 @@ pub fn settings_window() -> impl IntoElement {
                 let _ = run_on_main_thread(move || {
                     let bar = |h: isize| windows::Win32::Foundation::HWND(h as *mut _);
                     if let Some((h, _)) = before.filter(|(h, _)| now.map(|n| n.0) != Some(*h)) {
-                        crate::appbar::set_covered(bar(h), false);
+                        crate::appbar::set_covered(bar(h), None);
                     }
                     if let Some((h, cover)) = now {
-                        crate::appbar::set_covered(bar(h), cover);
+                        crate::appbar::set_covered(bar(h), Some(cover));
                     }
                 })
                 .await;
@@ -757,6 +757,22 @@ fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
         }
     });
     let shown = move |slot: usize| Reveal { revealed, rank: ranks[slot] };
+    // The whole screen, the sidebar's strip included (its dim covers the sidebar): NSH
+    // opens it in the work area beside the strip, so it moves itself out once it's open.
+    let win = current_window();
+    let covered = std::rc::Rc::new(Cell::new(false));
+    effect(move || {
+        if win.state().is_some_and(|s| s.visible) && !covered.replace(true) {
+            spawn(async move {
+                let _ = run_on_main_thread(|| {
+                    if let Some(hwnd) = crate::win::find_own_window("Vijver settings") {
+                        crate::win::cover_monitor(hwnd);
+                    }
+                })
+                .await;
+            });
+        }
+    });
     on_key_with("escape", KeyOptions { when: When::Always, ..Default::default() }, move |_| back());
 
     let categories = view()

@@ -48,6 +48,16 @@ pub fn monitor_rect(hwnd: HWND) -> RECT {
     }
 }
 
+/// Stretch `hwnd` over its whole monitor. NSH keeps an opening window inside the
+/// work area, beside the sidebar's reserved strip; an overlay meant to cover the
+/// sidebar too (Settings) moves itself out once it's open.
+pub fn cover_monitor(hwnd: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
+    let r = monitor_rect(hwnd);
+    // SAFETY: a plain call on one of our own windows.
+    let _ = unsafe { SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE) };
+}
+
 pub fn local_time_full() -> windows::Win32::Foundation::SYSTEMTIME {
     unsafe { GetLocalTime() }
 }

@@ -46,8 +46,9 @@ struct Bar {
     fullscreen: bool,
     /// A text field is being edited: the sidebar may take focus.
     typing: bool,
-    /// Vijver's Settings covers this screen: below it, as under a fullscreen app.
-    covered: bool,
+    /// Vijver's Settings is open on this screen (`Some`), covering the bar (`true`:
+    /// below it, as under a fullscreen app) or showing it above as a preview.
+    settings: Option<bool>,
 }
 
 static BARS: Mutex<Option<HashMap<isize, Bar>>> = Mutex::new(None);
@@ -108,7 +109,7 @@ pub fn attach(hwnd: HWND, logical_width: f64) {
         let mut abd = data(hwnd);
         SHAppBarMessage(ABM_NEW, &mut abd);
     }
-    BARS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key(hwnd), Bar { logical_width, fullscreen: false, typing: false, covered: false });
+    BARS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key(hwnd), Bar { logical_width, fullscreen: false, typing: false, settings: None });
     reposition(hwnd);
 }
 
@@ -128,24 +129,26 @@ pub fn is_fullscreen(hwnd: HWND) -> bool {
     BARS.lock().unwrap().as_ref().and_then(|b| b.get(&key(hwnd))).map(|b| b.fullscreen).unwrap_or(false)
 }
 
-/// Vijver's Settings opens over (or leaves) this bar's screen: the bar steps out of the
-/// topmost band meanwhile, so the overlay's dim covers it.
-/// (Windows reports the overlay as a fullscreen app, then takes that back at once.)
-pub fn set_covered(hwnd: HWND, on: bool) {
+/// Vijver's Settings opens over this bar's screen (`Some`), or leaves it (`None`).
+/// Covering the bar (`Some(true)`), the bar steps out of the topmost band so the
+/// overlay's dim covers it; on the pages that preview the sidebar (`Some(false)`) it
+/// comes back above. Windows reports the overlay, a topmost window over the whole
+/// monitor, as a fullscreen app: while it's open those reports are ignored.
+pub fn set_covered(hwnd: HWND, settings: Option<bool>) {
     {
         let mut guard = BARS.lock().unwrap();
         let Some(bar) = guard.as_mut().and_then(|b| b.get_mut(&key(hwnd))) else { return };
-        if bar.covered == on {
+        if bar.settings == settings {
             return;
         }
-        bar.covered = on;
+        bar.settings = settings;
     }
     reposition(hwnd);
 }
 
 fn reposition(hwnd: HWND) {
     let Some((logical, fullscreen)) =
-        BARS.lock().unwrap().as_ref().and_then(|b| b.get(&key(hwnd)).map(|b| (b.logical_width, b.fullscreen || b.covered)))
+        BARS.lock().unwrap().as_ref().and_then(|b| b.get(&key(hwnd)).map(|b| (b.logical_width, b.settings.unwrap_or(b.fullscreen))))
     else {
         return;
     };
@@ -199,9 +202,17 @@ unsafe extern "system" fn subclass_proc(
             CALLBACK_MSG => match wparam.0 as u32 {
                 ABN_POSCHANGED => reposition(hwnd),
                 ABN_FULLSCREENAPP => {
-                    if let Some(bar) = BARS.lock().unwrap().as_mut().and_then(|b| b.get_mut(&key(hwnd))) {
-                        bar.fullscreen = lparam.0 != 0;
-                    }                    reposition(hwnd);
+                    // Vijver's own Settings counts as one: not while it's open (set_covered).
+                    if let Some(bar) = BARS.lock().unwrap().as_mut().and_then(|b| b.get_mut(&key(hwnd)))
+                        && bar.settings.is_none()
+                    {
+                        let on = lparam.0 != 0;
+                        if bar.fullscreen != on {
+                            log::info!("sidebar: a fullscreen app {} its screen", if on { "covers" } else { "left" });
+                        }
+                        bar.fullscreen = on;
+                    }
+                    reposition(hwnd);
                 }
                 _ => {}
             },
