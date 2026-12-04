@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-04
+
 ### Fixed
 - Settings covers the whole screen again, the sidebar under its dim, instead of stopping at the sidebar's edge with its pages cut off (since 0.7.0, when NSH began keeping new windows beside the sidebar). On the pages that change the sidebar, it comes back above Settings as a live preview again.
 
