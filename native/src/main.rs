@@ -68,10 +68,12 @@ fn main() -> impl std::process::Termination {
     if args.get(1).map(String::as_str) == Some("update-worker") && args.len() == 4 {
         std::process::exit(services::installs::worker_main(std::path::Path::new(&args[2]), std::path::Path::new(&args[3])));
     }
-    // `vijver hook`: a Claude Code hook (services/claude_hooks.rs). Records the
-    // session's state from stdin and exits at once; never starts the shell.
+    // `vijver hook`: Claude Code's hooks as Vijver 0.5 and earlier installed them. The
+    // Claude Code widget (widgets/claude-code) has its own hook command now and takes
+    // these over; until it has, this exits at once and does nothing, so Claude Code
+    // never starts a second Vijver.
     if args.get(1).map(String::as_str) == Some("hook") {
-        std::process::exit(services::claude_hooks::hook_main());
+        std::process::exit(0);
     }
     // `vijver widget …`: the tools for widget authors (widget_cli.rs). They run here and
     // exit, before NSH would hand the command line to a running Vijver.
@@ -116,6 +118,7 @@ fn main() -> impl std::process::Termination {
         services::apps::init();
         let app = hub::AppHandle;
         config::init(&app);
+        services::first_party::adopt_claude_hooks(&app);
         services::appmode::init(&app);
         services::wm::init(&app);
         services::media::init(&app);
@@ -127,8 +130,6 @@ fn main() -> impl std::process::Termination {
         services::bluetooth::init(&app);
         services::notifications::init(&app);
         services::installs::init(&app);
-        services::claude::init(&app);
-        services::docker::init(&app);
         services::stopwatch::init(&app);
         services::weather::init(&app);
         services::screenshots::init(&app);

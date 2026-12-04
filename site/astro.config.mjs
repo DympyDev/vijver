@@ -59,6 +59,7 @@ export default defineConfig({
                 items: [
                     { label: 'Make a widget', slug: 'build/make-a-widget' },
                     { label: 'Widget API', slug: 'build/widget-api' },
+                    { label: 'vijver/ui', slug: 'build/vijver-ui' },
                     { label: 'Widget guidelines', slug: 'build/widget-guidelines' },
                     { label: 'From source', slug: 'build/from-source' },
                 ],

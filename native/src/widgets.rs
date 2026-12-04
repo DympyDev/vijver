@@ -632,6 +632,10 @@ pub fn follow_theme() {
 pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
     let sidebar = cx.hwnd;
     let Some(widget) = find(&name) else {
+        // Claude Code and Docker were built in until 0.6: offer them.
+        if let Some(w) = crate::services::first_party::known(&name) {
+            return crate::cards::first_party_card(w.name.to_string(), w.id);
+        }
         return crate::cards::placeholder_card(name);
     };
     if widget.html_only {

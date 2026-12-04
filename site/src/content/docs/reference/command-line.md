@@ -66,4 +66,4 @@ vijver widget help
 
 ## From a terminal
 
-The release folder has `vijver.com` beside `vijver.exe`. A terminal runs it for `vijver …` (Windows tries `.com` before `.exe`): it runs `vijver.exe` and waits for it, so commands print their output before the prompt comes back and leave their exit code. Shortcuts and *Start with Windows* run `vijver.exe` itself, as before. In PowerShell, type `.\vijver …` in Vijver's folder, or add the folder to your `PATH`.
+The release folder has `vijver.com` beside `vijver.exe`. A terminal runs it for `vijver …` (Windows tries `.com` before `.exe`): it runs `vijver.exe` and waits for it, so commands print their output before the prompt comes back and leave their exit code. Shortcuts and *Start with Windows* run `vijver.exe` itself, as before. To type `vijver` in any terminal, turn on **Settings → System → Add Vijver to PATH**; otherwise, in PowerShell, type `.\vijver …` in Vijver's folder.

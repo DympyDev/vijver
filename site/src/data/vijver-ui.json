@@ -1,0 +1,136 @@
+{
+  "note": "Written by native/src/widget_ui.rs (VIJVER_WRITE_UI=1 cargo test ui_reference). Don't edit.",
+  "components": [
+    {
+      "name": "Label",
+      "doc": "Text in the sidebar's type scale and the theme's fonts and colours, as the built-in cards set it.",
+      "props": [
+        {
+          "name": "text",
+          "type": "string",
+          "optional": false,
+          "doc": "What it says."
+        },
+        {
+          "name": "variant",
+          "type": "string",
+          "optional": true,
+          "doc": "`title` (13 px, medium: a row's or a section's name), `body` (12 px), `caption` (11 px, faint: a heading above a value, a note) or `value` (28 px in the clock font: the number a widget is about). `body` by default."
+        },
+        {
+          "name": "lines",
+          "type": "number",
+          "optional": true,
+          "doc": "Lines it may take before it ends in an ellipsis (1 by default); 0 for as many as it needs."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "optional": true,
+          "doc": "Coloured as a status (`good`, `warning`, `caution`, `danger`, `special`) instead of the card's text: an error line, a \"running\" note. None by default."
+        }
+      ],
+      "events": []
+    },
+    {
+      "name": "Meter",
+      "doc": "A 4 px level bar in the theme's colours (battery, quota, progress).",
+      "props": [
+        {
+          "name": "value",
+          "type": "number",
+          "optional": false,
+          "doc": "0 to 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "optional": true,
+          "doc": "A status token for the fill: `good`, `warning`, `caution`, `danger`, `special`; the accent otherwise."
+        }
+      ],
+      "events": []
+    },
+    {
+      "name": "Row",
+      "doc": "A 28 px list row, as the sidebar's own lists (Profiles, Docker): a title, an optional detail and status dot, the card's hover and selected fills.",
+      "props": [
+        {
+          "name": "title",
+          "type": "string",
+          "optional": false,
+          "doc": "Its name, on the left."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "optional": true,
+          "doc": "A short value on the right (a size, a time, a state); none by default."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "optional": true,
+          "doc": "A dot before the title in a status colour (`good`, `warning`, `caution`, `danger`, `special`): a container running, a job failed. None by default."
+        },
+        {
+          "name": "selected",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Drawn as the selected row (the one in use). Off by default."
+        }
+      ],
+      "events": [
+        {
+          "name": "onPress",
+          "type": "() => void",
+          "doc": "It was pressed."
+        }
+      ]
+    },
+    {
+      "name": "StepButton",
+      "doc": "A round card control, as the sidebar's own: 28 px, rounded by the theme's `control-roundness`, hover and selected fills from the card tokens.",
+      "props": [
+        {
+          "name": "glyph",
+          "type": "string",
+          "optional": false,
+          "doc": "The character it shows (`+`, `−`, `↺`)."
+        },
+        {
+          "name": "selected",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Drawn as the card's selected control (the primary action). Off by default."
+        }
+      ],
+      "events": [
+        {
+          "name": "onPress",
+          "type": "() => void",
+          "doc": "It was pressed."
+        }
+      ]
+    },
+    {
+      "name": "Toggle",
+      "doc": "Vijver's switch (Pond's: a dash that turns into a bar as it slides across), sized for a card: 44 × 24, the knob in the theme's `toggle-on` and `toggle-off` colours. It shows `value`; set it from `onChange`.",
+      "props": [
+        {
+          "name": "value",
+          "type": "boolean",
+          "optional": false,
+          "doc": "On or off."
+        }
+      ],
+      "events": [
+        {
+          "name": "onChange",
+          "type": "(event: { value: boolean }) => void",
+          "doc": "It was pressed: the value it asks to change to."
+        }
+      ]
+    }
+  ]
+}

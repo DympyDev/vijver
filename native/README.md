@@ -27,10 +27,10 @@ Test switches: `VIJVER_START_COLLAPSED=1` starts collapsed; `VIJVER_OPEN_POPUP=c
 `wifi`, `bluetooth`) opens that popup once the first sidebar is up; `VIJVER_LAUNCHER_PRIMARY=1` opens the launcher on
 the primary screen whichever screen has the focus; `VIJVER_DRY_MOVES=1` logs minimap drops instead of moving windows;
 `VIJVER_SCREENSHOTS_DIR=<folder>` watches that folder for new screenshots instead of the Screenshots one;
-`VIJVER_EXTRA_CARDS=docker` adds cards to the top stack in memory only (config.toml isn't written; editing the
+`VIJVER_EXTRA_CARDS=weather` adds cards to the top stack in memory only (config.toml isn't written; editing the
 Sidebar page in Settings meanwhile would save them); `NSH_FPS=hidden` logs NSH's frame statistics once a second;
 `VIJVER_REGISTER_LINKS=1` lets a debug build register `vijver:` theme links for itself (release builds always do;
-remove `HKCUSoftwareClassesijver` afterwards, or start a release build, to give them back). A link opened while
+remove `HKCU\Software\Classes\vijver` afterwards, or start a release build, to give them back). A link opened while
 no Vijver runs starts Vijver with the normal `%APPDATA%`, not a test one.
 
 Notifications need package identity: `pwsh scripts/identity.ps1` registers the sparse package (`package/`) against
@@ -59,12 +59,13 @@ src/screenshot.rs  the newest screenshot above the bottom controls (Pond's previ
 src/backdrop.rs    glass cards over the blurred wallpaper (`card-backdrop: "wallpaper"`)
 src/ipc.rs         `vijver ipc …` from a second launch (NSH single instance)
 src/shell.rs       shell state the services need from any thread (open popup, focused sidebar, keyboard)
-src/cards/         clock, workspaces (the minimap, any window manager), media, system monitor, notifications, shortcuts, installs, claude,
-                   docker, stopwatch, weather, placeholder
+src/cards/         clock, workspaces (the minimap, any window manager), media, system monitor, notifications, shortcuts, installs,
+                   stopwatch, weather, toggles, profiles, placeholder (Claude Code and Docker are widgets now: ../widgets)
 src/services/      one file per integration (wm/: an adapter per window manager; audio, Wi-Fi, notifications, winget, …); widget_backend.rs
                    (widget programs and backends), widget_install.rs (installs from a .zip via
                    %LOCALAPPDATA%\vijver\widget-staging, removal, update checks), widget_dev.rs (folders
-                   linked by `vijver widget dev`)
+                   linked by `vijver widget dev`), first_party.rs (Vijver's own widgets in ../widgets: installing
+                   them from the newest release), cli_path.rs (Add Vijver to PATH)
 src/widgets.rs     third-party widgets: compile TSX in-process, run each in a sandboxed AppView (from
                    %APPDATA%\vijver\widgets, then examples in debug builds; HTML-only ones get a
                    "needs a TSX version" card); the Widget API page on the site

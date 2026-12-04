@@ -20,7 +20,7 @@ use crate::hub::{self, AppHandle};
 
 /// Editors and unzips write in bursts: a change counts once it's this quiet.
 const SETTLE: Duration = Duration::from_millis(300);
-const IGNORED_DIRS: [&str; 5] = ["data", "cache", "logs", "node_modules", "__pycache__"];
+const IGNORED_DIRS: [&str; 6] = ["data", "cache", "logs", "node_modules", "__pycache__", "target"];
 /// Also `zip`: what `vijver widget pack` writes into the folder.
 const IGNORED_EXTENSIONS: [&str; 6] = ["log", "tmp", "swp", "swo", "bak", "zip"];
 
@@ -43,7 +43,9 @@ pub fn generation(name: &str) -> u64 {
 /// there counts.
 pub fn counts(inside: &[&str]) -> bool {
     let Some((file, dirs)) = inside.split_last() else { return false };
-    if dirs.iter().any(|d| d.starts_with('.') || IGNORED_DIRS.iter().any(|i| d.eq_ignore_ascii_case(i))) {
+    let ignored_dir = |d: &&str| d.starts_with('.') || IGNORED_DIRS.iter().any(|i| d.eq_ignore_ascii_case(i));
+    // The ignored folder itself too: a backend making its `data` folder is no change.
+    if dirs.iter().any(ignored_dir) || ignored_dir(file) {
         return false;
     }
     let ext = Path::new(file).extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -189,5 +191,7 @@ mod tests {
         assert_eq!(of(r"C:\code\my-clock\.vijver\types\nsh\index.d.ts"), None);
         assert_eq!(of(r"C:\code\my-clock\clock2-0.1.0.zip"), None);
         assert_eq!(of(r"C:\code\other\index.tsx"), None);
+        assert_eq!(of(r"C:\code\my-clock\data"), None);
+        assert_eq!(of(r"C:\code\my-clock\target"), None);
     }
 }

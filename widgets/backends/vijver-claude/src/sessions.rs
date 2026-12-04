@@ -1,28 +1,25 @@
-//! Claude Code sessions for the Claude Code widget: which sessions were active
-//! recently and what they're doing, read from Claude Code's own transcripts
-//! (`~/.claude/projects/<project>/<session>.jsonl`). Only the tail of a changed file is
-//! read (transcripts get large); nothing is sent anywhere, and only a session's title,
-//! project, branch and state reach the sidebar.
+//! Claude Code sessions: which were active recently and what they're doing, read from
+//! Claude Code's own transcripts (`~/.claude/projects/<project>/<session>.jsonl`).
+//! Only the tail of a changed file is read (transcripts get large); nothing is sent
+//! anywhere, and only a session's title, project, branch and state reach the widget.
 //!
 //! State comes from the newest message: a user message (a prompt or a tool result)
 //! means Claude is working; an assistant message that asked for a tool means a tool is
 //! running, or, once the file has been quiet for a while, that it waits for your
 //! approval; an assistant message that ended its turn means it's your turn.
 //!
-//! With Vijver's Claude Code hooks installed (claude_hooks.rs) the state comes from
-//! them instead, exactly, including permission prompts ("approval"). A hook state
-//! counts while it's at least as new as the transcript; sessions that ended are left out.
-//!
-//! Published as `claude`: { available, hooks, sessions }.
+//! With the hooks installed (hooks.rs) the state comes from them instead, exactly,
+//! including permission prompts ("approval"). A hook state counts while it's at least
+//! as new as the transcript; sessions that ended are left out.
 
-use crate::{config, hub as state};
-use serde::Serialize;
-use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use crate::hub::AppHandle;
+
+use serde_json::{Value, json};
+
+use crate::{hooks, procs};
 
 /// How much of a transcript's end is read; the newest records are always in there.
 const TAIL: u64 = 256 * 1024;
@@ -31,33 +28,9 @@ const TOOL_QUIET: Duration = Duration::from_secs(25);
 /// Sessions quiet for longer than this are idle, whatever their last state.
 const IDLE: Duration = Duration::from_secs(15 * 60);
 
-#[derive(Serialize, Clone, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Session {
-    pub id: String,
-    pub title: String,
-    pub project: String,
-    pub branch: String,
-    /// "working", "approval" (waiting for you to allow a tool; hooks only), "tool"
-    /// (inferred: a tool runs or approval is needed), "done" (your turn), "idle".
-    pub state: String,
-    /// Unix ms of the last write.
-    pub updated: i64,
-    /// The state came from a hook (exact) rather than the transcript.
-    pub exact: bool,
-}
-
-#[derive(Serialize, Clone, Default, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct ClaudeState {
-    /// Whether Claude Code's projects folder exists at all.
-    pub available: bool,
-    pub sessions: Vec<Session>,
-}
-
 /// What a transcript's tail says, cached per file until it changes.
 #[derive(Clone, Default, PartialEq)]
-struct Parsed {
+pub struct Parsed {
     title: String,
     prompt: String,
     cwd: String,
@@ -127,16 +100,15 @@ fn parse(text: &str) -> Parsed {
 
 fn one_line(s: &str, max: usize) -> String {
     let flat = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() > max {
-        format!("{}…", flat.chars().take(max - 1).collect::<String>())
-    } else {
-        flat
-    }
+    if flat.chars().count() > max { format!("{}…", flat.chars().take(max - 1).collect::<String>()) } else { flat }
 }
 
-/// Sessions written to within `recent`, newest first, at most `max`.
-fn scan(cache: &mut HashMap<PathBuf, (SystemTime, u64, Parsed)>, recent: Duration, max: usize) -> ClaudeState {
-    let Some(root) = projects_dir().filter(|d| d.is_dir()) else { return ClaudeState::default() };
+/// Transcripts seen, by file: when they were last read, how long, what they said.
+pub type Cache = HashMap<PathBuf, (SystemTime, u64, Parsed)>;
+
+/// `{ available, sessions }`: sessions written to within `recent`, newest first, at most `max`.
+pub fn scan(cache: &mut Cache, recent: Duration, max: usize) -> Value {
+    let Some(root) = projects_dir().filter(|d| d.is_dir()) else { return json!({ "available": false, "sessions": [] }) };
     let now = SystemTime::now();
     let mut files: Vec<(PathBuf, SystemTime, u64)> = std::fs::read_dir(&root)
         .into_iter()
@@ -151,11 +123,11 @@ fn scan(cache: &mut HashMap<PathBuf, (SystemTime, u64, Parsed)>, recent: Duratio
             (now.duration_since(modified).unwrap_or_default() <= recent).then(|| (e.path(), modified, meta.len()))
         })
         .collect();
-    files.sort_by(|a, b| b.1.cmp(&a.1));
+    files.sort_by_key(|f| std::cmp::Reverse(f.1));
     files.truncate(max);
     cache.retain(|p, _| files.iter().any(|f| &f.0 == p));
 
-    let sessions = files
+    let sessions: Vec<Value> = files
         .into_iter()
         .filter_map(|(path, modified, len)| {
             let fresh = matches!(cache.get(&path), Some((m, l, _)) if *m == modified && *l == len);
@@ -171,14 +143,14 @@ fn scan(cache: &mut HashMap<PathBuf, (SystemTime, u64, Parsed)>, recent: Duratio
             let quiet = now.duration_since(modified).unwrap_or_default();
             // A hook state counts when it's no older than the transcript's last write (with
             // a little slack: the hook and the transcript write at about the same time).
-            let hook = super::claude_hooks::read_state(&id).filter(|(_, at)| *at + Duration::from_secs(10) >= modified);
-            if hook.as_ref().is_some_and(|(s, _)| s == "ended") {
+            let hook = hooks::read(&id).filter(|h| h.written + Duration::from_secs(10) >= modified);
+            if hook.as_ref().is_some_and(|h| h.state == "ended") {
                 return None; // closed
             }
             let (state, exact) = match &hook {
-                Some((s, at)) => {
-                    let since = now.duration_since(*at).unwrap_or_default().min(quiet);
-                    let s = match s.as_str() {
+                Some(h) => {
+                    let since = now.duration_since(h.written).unwrap_or_default().min(quiet);
+                    let s = match h.state.as_str() {
                         "approval" => "approval",
                         "done" => "done",
                         _ if since > IDLE => "idle",
@@ -199,18 +171,18 @@ fn scan(cache: &mut HashMap<PathBuf, (SystemTime, u64, Parsed)>, recent: Duratio
             };
             let project = Path::new(&p.cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let title = [p.title.as_str(), p.prompt.as_str(), project.as_str()].into_iter().find(|t| !t.trim().is_empty()).unwrap_or("Session");
-            Some(Session {
-                id,
-                title: one_line(title, 80),
-                project,
-                branch: p.branch.clone(),
-                state: state.into(),
-                updated: ms(modified),
-                exact,
-            })
+            Some(json!({
+                "id": id,
+                "title": one_line(title, 80),
+                "project": project,
+                "branch": p.branch,
+                "state": state,
+                "updated": ms(modified),
+                "exact": exact,
+            }))
         })
         .collect();
-    ClaudeState { available: true, sessions }
+    json!({ "available": true, "sessions": sessions })
 }
 
 // ---------- opening a session ----------
@@ -222,10 +194,7 @@ fn find_transcript(id: &str) -> Option<PathBuf> {
 
 /// The Claude desktop app's main window (the claude.exe that owns one).
 fn desktop_window() -> Option<isize> {
-    super::procs::table()
-        .into_iter()
-        .filter(|(_, (_, name))| name.eq_ignore_ascii_case("claude.exe"))
-        .find_map(|(pid, _)| super::procs::main_window(pid))
+    procs::table().into_iter().filter(|(_, (_, name))| name.eq_ignore_ascii_case("claude.exe")).find_map(|(pid, _)| procs::main_window(pid))
 }
 
 /// A new terminal in the session's folder running `claude --resume <id>` (Windows
@@ -253,36 +222,25 @@ fn resume_in_terminal(id: &str, cwd: &str) -> Result<(), String> {
 /// - not running: desktop sessions bring up the Claude app (no link opens a specific
 ///   session there); other sessions resume in a new terminal, but only when the hooks
 ///   say they aren't open anywhere, since two processes on one session lose messages.
-/// Blocking: looks the session's window up and focuses it (run it on a thread).
-pub fn claude_open(app: AppHandle, id: String) -> Result<String, String> {
-    open(&app, &id)
-}
-
-fn open(app: &AppHandle, id: &str) -> Result<String, String> {
-    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+pub fn open(id: &str) -> Result<String, String> {
+    if !hooks::safe_id(id) {
         return Err("not a session id".into());
     }
     let path = find_transcript(id).ok_or("session not found")?;
     let p = parse(&read_tail(&path).ok_or("can't read the session")?);
     let desktop = p.entrypoint == "claude-desktop";
-    let focus = |w: isize| {
-        let _ = app.run_on_main_thread(move || {
-            let ok = super::win::foreground(w);
-            log::info!("claude: focus window {w:#x}: {}", if ok { "done" } else { "refused" });
-        });
-    };
-    let hook = super::claude_hooks::read(id);
+    let hook = hooks::read(id);
     if let Some(h) = &hook {
-        let table = super::procs::table();
+        let table = procs::table();
         let alive = |pid: u32, name: &str| table.get(&pid).is_some_and(|(_, n)| n.eq_ignore_ascii_case(name));
-        let running = h.state != "ended" && super::claude_hooks::claude_process(&h.processes).is_some_and(|(pid, name)| alive(*pid, name));
+        let running = h.state != "ended" && hooks::claude_process(&h.processes).is_some_and(|(pid, name)| alive(*pid, name));
         if running {
             // From Claude Code's own process up: the first live one with a window.
-            let from = super::claude_hooks::claude_process(&h.processes).and_then(|c| h.processes.iter().position(|x| x == c)).unwrap_or(0);
-            let window = h.processes[from..].iter().filter(|(pid, name)| alive(*pid, name)).find_map(|(pid, _)| super::procs::main_window(*pid));
+            let from = hooks::claude_process(&h.processes).and_then(|c| h.processes.iter().position(|x| x == c)).unwrap_or(0);
+            let window = h.processes[from..].iter().filter(|(pid, name)| alive(*pid, name)).find_map(|(pid, _)| procs::main_window(*pid));
             return match window.or_else(|| desktop.then(desktop_window).flatten()) {
                 Some(w) => {
-                    focus(w);
+                    procs::foreground(w);
                     Ok("focused".into())
                 }
                 None => Err("It's running, but its window wasn't found".into()),
@@ -291,37 +249,12 @@ fn open(app: &AppHandle, id: &str) -> Result<String, String> {
     }
     if desktop {
         let w = desktop_window().ok_or("The Claude app isn't open")?;
-        focus(w);
+        procs::foreground(w);
         return Ok("desktop".into());
     }
     if hook.is_none() {
-        return Err("Install the hooks so Vijver can tell it isn't open somewhere else".into());
+        return Err("Turn on Exact states in its settings, so it can tell the session isn't open elsewhere".into());
     }
     resume_in_terminal(id, &p.cwd)?;
     Ok("resumed".into())
-}
-
-pub fn init(app: &AppHandle) {
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let mut cache = HashMap::new();
-        let mut last: Option<ClaudeState> = None;
-        super::claude_hooks::prune();
-        loop {
-            let shown = config::current(&app).sidebar.shows("claude");
-            if shown {
-                let hours = config::widget_number(&app, "claude", "recent", 3.0).clamp(0.25, 48.0);
-                let max = config::widget_number(&app, "claude", "max", 4.0).clamp(1.0, 10.0) as usize;
-                let next = scan(&mut cache, Duration::from_secs_f64(hours * 3600.0), max);
-                if last.as_ref() != Some(&next) {
-                    state::publish(&app, "claude", &next);
-                    last = Some(next);
-                }
-            } else {
-                last = None;
-                cache.clear();
-            }
-            std::thread::sleep(Duration::from_secs(if shown { 3 } else { 5 }));
-        }
-    });
 }

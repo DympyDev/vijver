@@ -59,6 +59,7 @@ enabled = true              # volume, brightness and keyboard-layout indicators
 
 [startup]
 autostart = false           # start this copy of Vijver at sign-in
+path = false                # its folder in your user PATH, for vijver in any terminal
 
 [updates]
 check = true                # look for new Vijver releases

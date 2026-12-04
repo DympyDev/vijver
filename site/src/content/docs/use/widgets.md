@@ -70,14 +70,8 @@ A setting you never changed isn't written; the widget uses its default. A value 
 | `weather` | `place` | a town or city, looked up with Open-Meteo | `""` |
 | | `units` | `"metric"` (°C, km/h) or `"imperial"` (°F, mph) | `"metric"` |
 | | `forecast` | `"hours"`, `"days"` or `"none"` | `"hours"` |
-| `docker` | `all` | also list containers that aren't running | `true` |
-| | `rows` | containers shown, 1–12 | `6` |
-| | `interval` | seconds between checks, 2–60 | `5` |
 | `toggles` | `wifi`, `bluetooth`, `mobile`, `airplane`, `dnd`, `night_light`, `dark_mode`, `keep_awake` | show that toggle (one the PC lacks stays away anyway) | `true` |
 | | `hotspot`, `mute`, `mic_mute` | show that toggle | `false` |
-| `claude` | `recent` | hours a session counts as recent, 1–48 | `3` |
-| | `max` | sessions shown, 1–10 | `4` |
-| | `idle` | also show sessions quiet for 15 minutes without finishing | `true` |
 
 New widgets start hidden: add them in Settings → Sidebar (or add their names to `[sidebar] cards` or `bottom`).
 
@@ -87,21 +81,6 @@ New widgets start hidden: add them in Settings → Sidebar (or add their names t
 - **Stopwatch** keeps running across restarts (`stopwatch.json` in the config folder). Every stretch between start and pause (or reset, or a label change) is appended to `stopwatch-log.csv` there: start and end in UTC, hours, and the label you typed ("What are you working on?"). The card's "Today" total counts today's stretches. The timer beeps and flashes when it's done; click it to dismiss. Both can be driven from a hotkey: `vijver.exe ipc stopwatch toggle|reset|label <text>` and `vijver.exe ipc timer start [minutes]|cancel`.
 - **System monitor** samples CPU (system times), memory, the GPU's 3D engine (the performance counter Task Manager uses) and network throughput on physical adapters, only while the widget is in the sidebar. A click opens Task Manager (`click = "nothing"` turns that off).
 - **Workspaces** (the minimap) shows up to three windows per workspace; rest the pointer on a workspace (expanded or collapsed) to see every window on it beside the sidebar, with its title and app, and click one to focus it. It works with LeopardWM, GlazeWM, komorebi or Windows' own virtual desktops ([Window managers](/use/window-managers/)). The spare row (`spare_row`) is the empty workspace after the ones in use, to start a new one from.
-- **Docker** uses the `docker` CLI (on PATH, or Docker Desktop's own copy): `docker ps -a` while the widget is shown, and `docker start`/`stop` from the row's hover button. When the CLI can't reach an engine the card says Docker isn't running and offers to start Docker Desktop.
-- **Claude Code** reads Claude Code's own session files (`%USERPROFILE%\.claude\projects\*\*.jsonl`), only the last 256 KB of each recently changed one, every 3 seconds while shown. It shows the session's title (or last prompt), project and branch, and its state from the newest message: *Working* (Claude is replying or a tool is running), *Tool or approval* (a tool call has been quiet for 25 seconds: a long-running tool, or Claude Code waiting for you to allow it), *Your turn* (Claude finished) or *Idle* (quiet for 15 minutes without finishing). Nothing is sent anywhere. The state is inferred, so a slow tool can read as *Tool or approval*.
-
-  **Exact states with Claude Code hooks.** The widget's settings can install Vijver's hooks into Claude Code's user settings (`%USERPROFILE%\.claude\settings.json`; a one-time backup is kept as `settings.json.vijver-backup`). Claude Code then runs `vijver.exe hook` in the background on these events, which records the session's state in `%LOCALAPPDATA%\vijver\claude-state\<session>.json` and exits without output, so it can't block or change anything Claude does:
-
-  | Event | State |
-  |---|---|
-  | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | Working |
-  | `PermissionRequest`, `Notification` (`permission_prompt`, `elicitation_dialog`) | Needs approval |
-  | `Stop`, `StopFailure`, `SessionStart`, `Notification` (`idle_prompt`) | Your turn |
-  | `SessionEnd` | left out of the list |
-
-  A hook state is used while it's at least as new as the transcript, so sessions from before the install (or after removing the hooks) fall back to inference. The hook command is this copy of `vijver.exe` with forward slashes and no spaces (so it runs in Git Bash and PowerShell alike); after moving Vijver, the settings offer *Reinstall*. *Remove* takes out only Vijver's hooks and leaves your own.
-
-  **Opening a session.** Click a session on the card. With hook data, Vijver knows the processes behind the session (each hook records the chain of processes above it): while Claude Code's process still runs, the window hosting it comes to the front (the terminal, editor or Claude desktop app). A desktop-app session that isn't running brings up the Claude app, where it's in the session list; no documented link opens a specific local session there. Any other session that has ended (`SessionEnd`, or its process is gone) resumes in a new terminal in its folder: `claude --resume <id>` in Windows Terminal, or a console window without it. Without hook data Vijver never resumes a terminal session, because it can't tell whether it's still open somewhere, and two processes on one session lose messages.
 - **Quick toggles** is a tile per Windows switch, filled in the accent while it's on: Wi-Fi, Bluetooth, mobile data, airplane mode, mobile hotspot, Do Not Disturb, night light, dark mode, keep awake, and mute for the speakers and the microphone. Click a tile to turn it on or off; a right click opens the Wi-Fi, Bluetooth or Sound panel, or the toggle's page in Windows Settings. A toggle the PC doesn't have (mobile data without a cellular modem, a hotspot without an internet connection to share) stays away. Notes per toggle:
 
   | Toggle | How |
@@ -120,3 +99,35 @@ New widgets start hidden: add them in Settings → Sidebar (or add their names t
 ## Third-party widgets
 
 Widgets made by others are folders with a `widget.json` and a TSX module, installed from a .zip in **Settings → Sidebar**. Each runs sandboxed and asks before it fetches, runs a program or keeps a helper running. Making one: [Widget API](/build/widget-api/).
+
+## Vijver's own widgets
+
+Some widgets are for software not everyone has, so they aren't built into Vijver: they're widgets like anyone's, made with the [widget tools](/build/make-a-widget/), in the repository's [`widgets`](https://github.com/DympyDev/vijver/tree/main/widgets) folder. Install them from **Settings → Sidebar → From Vijver** (each with **Install**, then what it asks for and **Install** again). They come with every Vijver release and update with it, through the widget updates in Settings.
+
+Until Vijver 0.6 they were built in. A sidebar that had one shows a card for it, *Now separate · Install*, that installs it; its settings stay as they were, under the same `[widgets.<id>]`.
+
+| Widget | Setting | What | Default |
+|---|---|---|---|
+| `docker` | `all` | also list containers that aren't running | `true` |
+| | `rows` | containers shown, 1–12 | `6` |
+| | `interval` | seconds between checks, 2–60 | `5` |
+| `claude` | `recent` | hours a session counts as recent, 1–48 | `3` |
+| | `max` | sessions shown, 1–10 | `4` |
+| | `idle` | also show sessions quiet for 15 minutes without finishing | `true` |
+| | `hooks` | Exact states: Claude Code's hooks installed (below) | `false` |
+
+- **Docker** runs the `docker` CLI (on `PATH`; Docker Desktop puts it there), so it asks to run `docker` when you install it: `docker ps -a` every few seconds while it's in the sidebar, and `docker start`/`stop` from a row's hover button. When the CLI can't reach an engine, the card says so and a click starts Docker Desktop (`docker desktop start`, Docker Desktop 4.37 or later). Collapsed, its badge counts the running containers.
+- **Claude Code** has a small backend, `vijver-claude.exe` in its folder, so it asks to keep that running while it's shown. The backend reads Claude Code's own session files (`%USERPROFILE%\.claude\projects\*\*.jsonl`), only the last 256 KB of each recently changed one, every 3 seconds. The card shows each session's title (or last prompt), project and branch, and its state from the newest message: *Working* (Claude is replying or a tool is running), *Tool or approval* (a tool call has been quiet for 25 seconds: a long-running tool, or Claude Code waiting for you to allow it), *Your turn* (Claude finished) or *Idle* (quiet for 15 minutes without finishing). Nothing is sent anywhere. Collapsed, its badge counts the sessions waiting for you.
+
+  **Exact states.** With *Exact states* on in its settings, the widget adds hooks to Claude Code's user settings (`%USERPROFILE%\.claude\settings.json`; a one-time backup is kept as `settings.json.vijver-backup`), and turning it off takes them out again, leaving your own hooks alone. Claude Code then runs `vijver-claude.exe hook` in the background on these events, which records the session's state in `%LOCALAPPDATA%\vijver\claude-state\<session>.json` and exits without output, so it can't block or change anything Claude does:
+
+  | Event | State |
+  |---|---|
+  | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | Working |
+  | `PermissionRequest`, `Notification` (`permission_prompt`, `elicitation_dialog`) | Needs approval |
+  | `Stop`, `StopFailure`, `SessionStart`, `Notification` (`idle_prompt`) | Your turn |
+  | `SessionEnd` | left out of the list |
+
+  A hook state is used while it's at least as new as the transcript, so sessions from before (or after removing the hooks) fall back to inference. The hook command is the widget's `vijver-claude.exe` with forward slashes and no spaces (so it runs in Git Bash and PowerShell alike). If you had Vijver 0.5's hooks (`vijver.exe hook`), Vijver turns *Exact states* on for you and the widget points them at itself once it runs; until then `vijver.exe hook` does nothing.
+
+  **Opening a session.** Click a session on the card. With hook data, the widget knows the processes behind the session (each hook records the chain of processes above it): while Claude Code's process still runs, the window hosting it comes to the front (the terminal, editor or Claude desktop app). A desktop-app session that isn't running brings up the Claude app, where it's in the session list; no documented link opens a specific local session there. Any other session that has ended (`SessionEnd`, or its process is gone) resumes in a new terminal in its folder: `claude --resume <id>` in Windows Terminal, or a console window without it. Without hook data the widget never resumes a terminal session, because it can't tell whether it's still open somewhere, and two processes on one session lose messages.

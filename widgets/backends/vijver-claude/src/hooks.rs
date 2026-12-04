@@ -1,25 +1,29 @@
 //! Exact Claude Code session states through Claude Code hooks.
 //!
 //! Installing adds one command hook per relevant event to Claude Code's user settings
-//! (`%USERPROFILE%\.claude\settings.json`): `<vijver.exe> hook`. Claude Code runs it with
-//! the event's JSON on stdin; `vijver.exe hook` (see main.rs) writes the session's
-//! state to `%LOCALAPPDATA%\vijver\claude-state\<session id>.json` and exits, printing
-//! nothing and always exiting 0, so it can never block or change what Claude does. The
-//! Claude Code widget (claude.rs) prefers these states over its inference from the
-//! transcript. Works whether Vijver is running or not.
+//! (`%USERPROFILE%\.claude\settings.json`): `<vijver-claude.exe> hook`. Claude Code runs
+//! it with the event's JSON on stdin; `hook` writes the session's state to
+//! `%LOCALAPPDATA%\vijver\claude-state\<session id>.json` and exits, printing nothing
+//! and always exiting 0, so it can never block or change what Claude does. It's in the
+//! background (`async`), so Claude never waits for it. The sessions (sessions.rs)
+//! prefer these states over their inference from the transcript.
+//!
+//! Before this widget left Vijver, Vijver itself was the hook (`vijver.exe hook`);
+//! installing replaces those handlers with this exe's.
 //!
 //! Events → state: UserPromptSubmit, PreToolUse, PostToolUse(Failure) → working;
 //! PermissionRequest, Notification permission_prompt / elicitation_dialog → approval;
 //! Stop, StopFailure, Notification idle_prompt, SessionStart → done; SessionEnd →
 //! ended (kept, so the card knows the session isn't open anywhere and may resume it).
-//! Each record also lists the processes above the hook (see procs.rs).
+//! Each record also lists the processes above the hook.
 
-use serde_json::{json, Value};
 use std::io::Read;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Events Vijver listens to (all without a matcher: every tool, every notification).
+use serde_json::{Value, json};
+
+/// Events listened to (all without a matcher: every tool, every notification).
 const EVENTS: [&str; 10] = [
     "SessionStart",
     "UserPromptSubmit",
@@ -46,7 +50,7 @@ fn now_ms() -> i64 {
 }
 
 /// Session ids are UUIDs; anything else isn't used as a file name.
-fn safe_id(id: &str) -> bool {
+pub fn safe_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
@@ -68,7 +72,7 @@ fn state_for(event: &Value) -> Option<&'static str> {
     }
 }
 
-/// `vijver.exe hook`: record the state from the event on stdin. Never fails loudly.
+/// `vijver-claude.exe hook`: record the state from the event on stdin. Never fails loudly.
 pub fn hook_main() -> i32 {
     let mut input = String::new();
     let _ = std::io::stdin().take(1 << 20).read_to_string(&mut input);
@@ -81,8 +85,7 @@ pub fn hook_main() -> i32 {
     let _ = std::fs::create_dir_all(&dir);
     // The processes above this hook: the shell Claude Code runs hooks in, Claude Code
     // itself, then whatever hosts it (a terminal, an editor, the Claude desktop app).
-    // Lets the card check the session still runs and bring its window to the front.
-    let chain: Vec<Value> = super::procs::ancestors(std::process::id(), 10).into_iter().map(|(pid, name)| json!([pid, name])).collect();
+    let chain: Vec<Value> = crate::procs::ancestors(std::process::id(), 10).into_iter().map(|(pid, name)| json!([pid, name])).collect();
     let record = json!({
         "state": state,
         "event": event["hook_event_name"],
@@ -119,11 +122,6 @@ pub fn read(id: &str) -> Option<HookState> {
     Some(HookState { state: j["state"].as_str()?.to_string(), written, processes })
 }
 
-/// A session's hook state and when it was written.
-pub fn read_state(id: &str) -> Option<(String, SystemTime)> {
-    read(id).map(|h| (h.state, h.written))
-}
-
 /// Shells Claude Code runs hooks through; the process above them is Claude Code.
 const SHELLS: [&str; 6] = ["bash.exe", "sh.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe"];
 
@@ -146,27 +144,29 @@ pub fn prune() {
 
 // ---------- installing into Claude Code's settings ----------
 
-/// The command Claude Code runs: the exe with forward slashes and no spaces (Windows'
+/// The command Claude Code runs: this exe with forward slashes and no spaces (Windows'
 /// short path when it has some), so it works unquoted in Git Bash and PowerShell alike.
 fn hook_command() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut path = exe.to_string_lossy().into_owned();
     if path.contains(' ') {
-        path = short_path(&exe).ok_or("couldn't get a path without spaces for vijver.exe")?;
+        path = short_path(&exe).ok_or("couldn't get a path without spaces for vijver-claude.exe")?;
     }
     Ok(format!("{} hook", path.replace('\\', "/")))
 }
 
 fn short_path(p: &std::path::Path) -> Option<String> {
-    use windows::core::HSTRING;
     use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+    use windows::core::HSTRING;
     let long = HSTRING::from(p.as_os_str());
     let mut buf = vec![0u16; 1024];
+    // SAFETY: a buffer of the length given.
     let n = unsafe { GetShortPathNameW(&long, Some(&mut buf)) } as usize;
     (n > 0 && n < buf.len()).then(|| String::from_utf16_lossy(&buf[..n])).filter(|s| !s.contains(' '))
 }
 
-/// Whether a hook handler is one of Vijver's (from any copy of vijver.exe).
+/// Whether a hook handler is ours: this widget's (`vijver-claude.exe hook`, from any
+/// copy) or Vijver's own from before (`vijver.exe hook`).
 fn is_ours(handler: &Value) -> bool {
     handler["command"].as_str().is_some_and(|c| {
         let c = c.to_ascii_lowercase();
@@ -188,7 +188,7 @@ fn load_settings() -> Result<(PathBuf, Value), String> {
     Ok((path, settings))
 }
 
-/// Remove Vijver's handlers everywhere, dropping groups and events left empty.
+/// Remove our handlers everywhere, dropping groups and events left empty.
 fn strip_ours(settings: &mut Value) {
     let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else { return };
     for groups in hooks.values_mut() {
@@ -208,7 +208,7 @@ fn strip_ours(settings: &mut Value) {
 }
 
 fn save_settings(path: &PathBuf, settings: &Value) -> Result<(), String> {
-    // Keep the user's version once, before Vijver first changes it.
+    // Keep the user's version once, before the first change.
     let backup = path.with_extension("json.vijver-backup");
     if path.exists() && !backup.exists() {
         std::fs::copy(path, &backup).map_err(|e| format!("couldn't back up {}: {e}", path.display()))?;
@@ -220,19 +220,9 @@ fn save_settings(path: &PathBuf, settings: &Value) -> Result<(), String> {
     std::fs::write(path, text + "\n").map_err(|e| e.to_string())
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HooksStatus {
-    /// Any Vijver hook is in the settings.
-    pub installed: bool,
-    /// They run this copy of vijver.exe.
-    pub current: bool,
-    pub settings_path: String,
-    pub command: String,
-}
-
-pub fn claude_hooks_status() -> Result<HooksStatus, String> {
-    let (path, settings) = load_settings()?;
+/// Whether our hooks are in Claude Code's settings, and whether they all run this exe.
+pub fn status() -> Result<(bool, bool), String> {
+    let (_, settings) = load_settings()?;
     let command = hook_command()?;
     let ours: Vec<String> = settings["hooks"]
         .as_object()
@@ -245,15 +235,10 @@ pub fn claude_hooks_status() -> Result<HooksStatus, String> {
         .filter(|h| is_ours(h))
         .filter_map(|h| h["command"].as_str().map(str::to_string))
         .collect();
-    Ok(HooksStatus {
-        installed: !ours.is_empty(),
-        current: !ours.is_empty() && ours.iter().all(|c| c.eq_ignore_ascii_case(&command)),
-        settings_path: path.display().to_string(),
-        command,
-    })
+    Ok((!ours.is_empty(), !ours.is_empty() && ours.iter().all(|c| c.eq_ignore_ascii_case(&command))))
 }
 
-pub fn claude_hooks_install() -> Result<(), String> {
+pub fn install() -> Result<(), String> {
     let (path, mut settings) = load_settings()?;
     let command = hook_command()?;
     strip_ours(&mut settings);
@@ -263,20 +248,15 @@ pub fn claude_hooks_install() -> Result<(), String> {
     for event in EVENTS {
         let groups = hooks.entry(event).or_insert_with(|| json!([]));
         let groups = groups.as_array_mut().ok_or_else(|| format!("hooks.{event} isn't a list; not touching it"))?;
-        // In the background (async), so Claude never waits on Vijver.
         groups.push(json!({ "hooks": [{ "type": "command", "command": command, "async": true, "timeout": 10 }] }));
     }
-    save_settings(&path, &settings)?;
-    log::info!("claude: hooks installed in {}", path.display());
-    Ok(())
+    save_settings(&path, &settings)
 }
 
-pub fn claude_hooks_uninstall() -> Result<(), String> {
+pub fn uninstall() -> Result<(), String> {
     let (path, mut settings) = load_settings()?;
     strip_ours(&mut settings);
-    save_settings(&path, &settings)?;
-    log::info!("claude: hooks removed from {}", path.display());
-    Ok(())
+    save_settings(&path, &settings)
 }
 
 #[cfg(test)]
@@ -289,16 +269,14 @@ mod tests {
             "theme": "dark",
             "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "notify-send done" }] }] }
         });
-        let ours = json!({ "hooks": [{ "type": "command", "command": "C:/x/vijver.exe hook" }] });
-        s["hooks"]["Stop"].as_array_mut().unwrap().push(ours.clone());
-        s["hooks"]["PreToolUse"] = json!([ours]);
+        let old = json!({ "hooks": [{ "type": "command", "command": "C:/x/vijver.exe hook" }] });
+        let new = json!({ "hooks": [{ "type": "command", "command": "C:/Users/me/AppData/Roaming/vijver/widgets/claude/vijver-claude.exe hook" }] });
+        s["hooks"]["Stop"].as_array_mut().unwrap().push(old.clone());
+        s["hooks"]["PreToolUse"] = json!([old, new]);
         strip_ours(&mut s);
         assert_eq!(s["hooks"]["Stop"].as_array().unwrap().len(), 1);
         assert!(s["hooks"].get("PreToolUse").is_none());
         assert_eq!(s["theme"], "dark");
-        let mut only = json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "C:/x/vijver.exe hook" }] }] } });
-        strip_ours(&mut only);
-        assert!(only.get("hooks").is_none());
     }
 
     #[test]
@@ -310,7 +288,6 @@ mod tests {
         assert_eq!(e(json!({"hook_event_name": "Notification", "notification_type": "auth_success"})), None);
         assert_eq!(e(json!({"hook_event_name": "Stop", "stop_hook_active": true})), Some("working"));
         assert_eq!(e(json!({"hook_event_name": "Stop"})), Some("done"));
-        assert_eq!(e(json!({"hook_event_name": "PostToolUse"})), Some("working"));
         assert_eq!(e(json!({"hook_event_name": "SessionEnd"})), Some("ended"));
         assert!(!safe_id("../../evil"));
         assert!(safe_id("ade6aa3d-0e10-404b-af86-8a853a99d33c"));

@@ -19,6 +19,10 @@ Vijver reserves the left edge of every screen for its sidebar, so maximised wind
 
 Turn on **Settings → System → Start with Windows**. It registers the copy you're running, so turn it on again after moving the folder.
 
+## From a terminal
+
+Turn on **Settings → System → Add Vijver to PATH** to type `vijver …` in any new terminal (`vijver ipc …` to control it, `vijver widget …` to [make widgets](/build/make-a-widget/)). It adds Vijver's folder to your user `PATH` (no admin needed) and follows the folder when you move it; off takes it out again. Without it, run `.\vijver …` in Vijver's folder.
+
 ## Notifications
 
 Windows only lets packaged apps read its notification center, so reading notifications needs *package identity*. Vijver ships a small sparse package for that. Turn on Developer Mode (Windows Settings → System → For developers), then run this once in the folder you unzipped, and restart Vijver:

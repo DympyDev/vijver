@@ -680,6 +680,12 @@ pub fn system(navigate: impl Fn(&'static str) + Copy + 'static) -> View {
         .px(px(30.0))
         .gap(px(6.0))
         .child(toggle_row("Start with Windows", |c| c.startup.autostart, "startup.autostart"))
+        // `vijver ipc …` and `vijver widget …` in any new terminal (services/cli_path.rs).
+        .child(row(control_row(
+            "Add Vijver to PATH",
+            "vijver in any terminal",
+            toggle(move || c().startup.path, || false, 0.12, move |on| set_config("startup.path", toml_edit::value(on))),
+        )))
         .child(window_manager)
         .child(edit_row(
             "Launcher shortcut",

@@ -7,7 +7,7 @@ Vijver comes with the tools to make widgets: `vijver widget` starts one from a t
 
 ## The commands
 
-Run them from a terminal. In Vijver's folder that's `.\vijver widget …`; add the folder to your `PATH` to type `vijver` anywhere.
+Run them from a terminal. Turn on **Settings → System → Add Vijver to PATH** to type `vijver` anywhere; without it, run `.\vijver widget …` in Vijver's folder.
 
 ```text
 vijver widget new <folder> [--name "My widget"] [--backend powershell|node]
@@ -69,7 +69,7 @@ vijver widget pack
 
 ## Questions
 
-**`vijver` isn't found.** Run it from Vijver's folder as `.\vijver`, or add that folder to your `PATH` (Settings → System → About → Advanced system settings → Environment Variables).
+**`vijver` isn't found.** Turn on **Settings → System → Add Vijver to PATH** and open a new terminal, or run it from Vijver's folder as `.\vijver`.
 
 **`dev` says Vijver isn't running, or that it didn't confirm the link.** Start Vijver first; `dev` needs Vijver 0.6 or later.
 

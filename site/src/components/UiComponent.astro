@@ -1,0 +1,103 @@
+---
+// One vijver/ui component on the reference page: its description, how it looks under
+// the Light and Dark themes, and its props and events, from src/data/vijver-ui.json
+// (written from the Rust specs by native/src/widget_ui.rs, as the TypeScript
+// declarations are), so the page can't drift from the code.
+import { Image } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+import data from '../data/vijver-ui.json';
+
+interface Props {
+	name: string;
+}
+const { name } = Astro.props;
+const component = data.components.find((c) => c.name === name);
+if (!component) throw new Error(`vijver/ui has no ${name} (see src/data/vijver-ui.json)`);
+
+const shots = import.meta.glob<{ default: ImageMetadata }>('../assets/ui/*.png', { eager: true });
+const shot = (mode: string) => shots[`../assets/ui/${name.toLowerCase()}-${mode}.png`]?.default;
+const light = shot('light');
+const dark = shot('dark');
+/** The display scaling the shots were taken at. */
+const SCALE = 1.5;
+
+/** A doc string as HTML: escaped, with `code` spans. */
+const html = (text: string) =>
+	text
+		.replaceAll('&', '&amp;')
+		.replaceAll('<', '&lt;')
+		.replaceAll('>', '&gt;')
+		.replace(/`([^`]+)`/g, '<code>$1</code>');
+---
+
+<p set:html={html(component.doc)} />
+
+{
+	light && dark && (
+		<div class="vj-ui-shots not-content">
+			<figure>
+				<Image src={light} alt={`${name} under the Light theme`} width={Math.round(light.width / SCALE)} height={Math.round(light.height / SCALE)} densities={[1, SCALE]} />
+				<figcaption>Light</figcaption>
+			</figure>
+			<figure>
+				<Image src={dark} alt={`${name} under the Dark theme`} width={Math.round(dark.width / SCALE)} height={Math.round(dark.height / SCALE)} densities={[1, SCALE]} />
+				<figcaption>Dark</figcaption>
+			</figure>
+		</div>
+	)
+}
+
+<table>
+	<thead>
+		<tr><th>Prop</th><th>Type</th><th></th></tr>
+	</thead>
+	<tbody>
+		{
+			component.props.map((p) => (
+				<tr>
+					<td>
+						<code>{p.name}</code>
+						{!p.optional && <span class="vj-ui-required">required</span>}
+					</td>
+					<td><code>{p.type}</code></td>
+					<td set:html={html(p.doc)} />
+				</tr>
+			))
+		}
+		{
+			component.events.map((e) => (
+				<tr>
+					<td><code>{e.name}</code></td>
+					<td><code>{e.type}</code></td>
+					<td set:html={html(e.doc)} />
+				</tr>
+			))
+		}
+	</tbody>
+</table>
+
+<style>
+	.vj-ui-shots {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1rem;
+		margin-block: 1rem;
+	}
+	.vj-ui-shots figure {
+		margin: 0;
+	}
+	.vj-ui-shots img {
+		display: block;
+		border-radius: 10px;
+	}
+	.vj-ui-shots figcaption {
+		font-size: var(--sl-text-xs);
+		color: var(--sl-color-gray-3);
+		margin-top: 0.35rem;
+	}
+	.vj-ui-required {
+		margin-left: 0.4rem;
+		font-size: var(--sl-text-xs);
+		color: var(--sl-color-gray-3);
+	}
+</style>

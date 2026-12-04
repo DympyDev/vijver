@@ -219,6 +219,18 @@ pub fn follow_autostart(config: ReadSignal<Option<Config>>) {
     });
 }
 
+/// Keep the user's Path in step with `[startup] path` (in the app root). Applied at
+/// start too, so a moved folder takes its old entry's place.
+pub fn follow_path(config: ReadSignal<Option<Config>>) {
+    let last = std::rc::Rc::new(Cell::new(None::<bool>));
+    effect(move || {
+        let Some(on) = config.get().map(|c| c.startup.path) else { return };
+        if last.replace(Some(on)) != Some(on) {
+            std::thread::spawn(move || crate::services::cli_path::apply(on));
+        }
+    });
+}
+
 // ---------- the overlay ----------
 
 fn attributes() -> WindowAttributes {

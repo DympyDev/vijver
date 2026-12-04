@@ -2,8 +2,7 @@
 //! starts expanded; the widgets in it, Top then Bottom in order (arrows move them, also
 //! from one stack to the other; − takes one out); the widgets to add, searchable, with
 //! installing from a .zip, updates and the widgets folder under them. Each widget opens
-//! a page of its own (the Svelte port's `WidgetField`, `AppListField` and
-//! `ClaudeHooksField`): in the sidebar or not and where, whether it stays while
+//! a page of its own (the Svelte port's `WidgetField` and `AppListField`): in the sidebar or not and where, whether it stays while
 //! collapsed, its permissions, its settings (saved under `[widgets.<name>]` in
 //! config.toml), updates and removal.
 
@@ -176,48 +175,6 @@ fn apps_field(widget: String, max: usize, current: impl Fn() -> Vec<String> + 's
         }))
 }
 
-fn claude_hooks_field() -> View {
-    let status = signal(None::<Result<(bool, bool), String>>);
-    let refresh = move || {
-        spawn(async move {
-            let r = crate::ui::off_thread(async { crate::services::claude_hooks::claude_hooks_status().map(|s| (s.installed, s.current)) }).await;
-            status.set(Some(r.unwrap_or_else(|e| Err(e.to_string()))));
-        });
-    };
-    refresh();
-    let act = move |install: bool| {
-        spawn(async move {
-            let r = crate::ui::off_thread(async move {
-                if install { crate::services::claude_hooks::claude_hooks_install() } else { crate::services::claude_hooks::claude_hooks_uninstall() }
-            })
-            .await;
-            if let Ok(Err(e)) = r {
-                log::warn!("claude hooks: {e}");
-            }
-            refresh();
-        });
-    };
-    let label = move || {
-        SharedString::from(match status.get() {
-            None => "…".to_string(),
-            Some(Err(e)) => e,
-            Some(Ok((false, _))) => "Not installed: states are inferred from the session files.".into(),
-            Some(Ok((true, true))) => "Installed for this copy of Vijver: exact states.".into(),
-            Some(Ok((true, false))) => "Installed for another Vijver (the Tauri app's vijver.exe, say).".into(),
-        })
-    };
-    view()
-        .gap(px(8.0))
-        .child(ui(label, 12.0).line_height(px(17.0)).opacity(0.7))
-        .child(
-            view()
-                .flex_row()
-                .gap(px(8.0))
-                .child(pill(move || SharedString::from(if status.get().is_some_and(|s| s.is_ok_and(|(i, c)| i && !c)) { "Point them here" } else { "Install" }), true, move || act(true)).hide_if(move || status.get().is_some_and(|s| s.is_ok_and(|(i, c)| i && c))))
-                .child(pill("Remove", false, move || act(false)).hide_if(move || !status.get().is_some_and(|s| s.is_ok_and(|(i, _)| i)))),
-        )
-}
-
 /// One setting of `widget`.
 fn field_for(widget: String, setting: Setting, config: ReadSignal<Option<Config>>) -> View {
     let c = move || config.get().unwrap_or_default();
@@ -272,7 +229,6 @@ fn field_for(widget: String, setting: Setting, config: ReadSignal<Option<Config>
             };
             return view().gap(px(8.0)).child(label_col).child(apps_field(widget, max, cur));
         }
-        Kind::ClaudeHooks => return view().gap(px(8.0)).child(label_col).child(claude_hooks_field()),
     };
     view().flex_row().items_center().gap(px(12.0)).child(label_col).child(control)
 }
@@ -444,6 +400,58 @@ fn size(bytes: u64) -> String {
 
 /// Below the widgets: how third-party widgets work, what's offered to install (a picked
 /// .zip or a downloaded update), and Install from .zip…, Widgets folder, Check for updates.
+/// Vijver's own widgets that aren't built in (services/first_party.rs) and aren't
+/// installed: each with Install, which downloads it from Vijver's newest release and
+/// offers it below, with what it asks for.
+fn from_vijver() -> View {
+    use crate::services::first_party;
+    let revision = hub::subscribe::<u64>("widgets-revision");
+    let missing = move || {
+        let _ = revision.get();
+        first_party::WIDGETS.iter().filter(|w| crate::widgets::locate(w.id).is_none()).map(|w| w.id).collect::<Vec<_>>()
+    };
+    let getting = signal(None::<&'static str>);
+    let row = move |id: ReadSignal<&'static str>| {
+        let w = first_party::known(id.get_untracked()).expect("listed");
+        let id = w.id;
+        view()
+            .min_h(px(58.0))
+            .pl(px(20.0))
+            .pr(px(12.0))
+            .py(px(10.0))
+            .flex_row()
+            .items_center()
+            .gap(px(12.0))
+            .rounded(move || px(theme().panel_radius * 1.5))
+            .bg(tok(|t| fade(t.panel_text, 0.06)))
+            .child(
+                view()
+                    .flex_1()
+                    .gap(px(3.0))
+                    .child(ui(w.name, 15.0).opacity(0.9))
+                    .child(ui(w.description, 12.0).number_of_lines(2).opacity(0.55)),
+            )
+            .child(pill(move || SharedString::from(if getting.get() == Some(id) { "Getting…" } else { "Install" }), false, move || {
+                getting.set(Some(id));
+                spawn(async move {
+                    let _ = crate::ui::off_thread(async move { first_party::install(id) }).await;
+                    getting.set(None);
+                });
+            }))
+    };
+    view()
+        .gap(px(6.0))
+        .hide_if(move || missing().is_empty())
+        .child(heading("From Vijver"))
+        .child(
+            ui("Vijver's own widgets for software not everyone has. They install like any widget, and update with Vijver's releases.", 12.0)
+                .px(px(4.0))
+                .line_height(px(17.0))
+                .opacity(0.55),
+        )
+        .child(each(missing, |id: &&'static str| id.to_string(), move |id, _| row(id)))
+}
+
 fn install_section() -> View {
     use crate::services::widget_install::{self as install, Offer, UpdatesState};
     let offer = hub::subscribe::<Offer>("widget-offer");
@@ -659,11 +667,13 @@ fn round_button(glyph: &'static str, label_size: f32, on_press: impl Fn() + 'sta
 /// Third-party and Needs permission tags after a widget's name.
 fn tags(info: &Info) -> View {
     let third = info.third_party;
+    let missing = info.missing;
     view()
         .flex_row()
         .items_center()
         .gap(px(8.0))
-        .child(ui("Third-party", 11.0).opacity(0.45).hide_if(move || !third))
+        .child(ui("Third-party", 11.0).opacity(0.45).hide_if(move || !third || missing))
+        .child(ui("Not installed", 11.0).text_color(tok(|t| t.status_warning)).hide_if(move || !missing))
         .child(pending_tag(info.name.clone(), info.third_party))
 }
 
@@ -691,7 +701,8 @@ pub fn sidebar_page(open_widget: impl Fn(String) + Copy + 'static, height: f32) 
         let all = all();
         let (top, bottom) = stacks(&c(), &all);
         let q = query.get();
-        all.into_iter().filter(|w| !top.contains(&w.name) && !bottom.contains(&w.name) && matches(w, &q)).collect::<Vec<_>>()
+        // Not-installed ones come from From Vijver, below.
+        all.into_iter().filter(|w| !w.missing && !top.contains(&w.name) && !bottom.contains(&w.name) && matches(w, &q)).collect::<Vec<_>>()
     };
     let hidden_count = move || {
         let all = all();
@@ -800,6 +811,7 @@ pub fn sidebar_page(open_widget: impl Fn(String) + Copy + 'static, height: f32) 
                 .opacity(0.5)
                 .hide_if(move || !available().is_empty()),
         )
+        .child(from_vijver())
         .child(install_section());
     view()
         .h(px(height))
@@ -1045,7 +1057,7 @@ mod tests {
 
     #[test]
     fn searches_title_and_description() {
-        let info = Info { name: "system".into(), title: "System monitor".into(), description: "CPU, memory and network load.".into(), settings: vec![], third_party: false };
+        let info = Info { name: "system".into(), title: "System monitor".into(), description: "CPU, memory and network load.".into(), settings: vec![], third_party: false, missing: false };
         assert!(matches(&info, ""));
         assert!(matches(&info, "monitor"));
         assert!(matches(&info, "NETWORK"));

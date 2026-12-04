@@ -68,6 +68,10 @@ jobs:
       - name: Package
         run: pwsh native/scripts/package.ps1 -Version ${{ steps.version.outputs.version }}
 
+      # Vijver's own widgets (widgets/): dist/widgets/<id>.zip and <id>.json.
+      - name: Widgets
+        run: pwsh widgets/build.ps1
+
       # The zip itself (archive: false), not zipped again in an artifact zip; GitHub
       # shows its SHA-256 digest on the run's page.
       - name: Keep the build
@@ -90,5 +94,5 @@ jobs:
           $m.Groups[1].Value.Trim() + "`n`n" + (Get-Content .github/release-notes.md -Raw) | Set-Content dist/notes.md
           $flags = @()
           if ('${{ steps.version.outputs.prerelease }}' -eq 'true') { $flags += '--prerelease' }
-          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist/*.zip, dist/*.zip.sha256).FullName `
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist/*.zip, dist/*.zip.sha256, dist/widgets/*).FullName `
             --title "Vijver $version" --notes-file dist/notes.md @flags

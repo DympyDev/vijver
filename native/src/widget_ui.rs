@@ -18,7 +18,7 @@ fn token(name: &'static str) -> impl Fn() -> AdaptiveColor + 'static {
 pub struct StepButtonProps {
     /// The character it shows (`+`, `−`, `↺`).
     pub glyph: Prop<SharedString>,
-    /// Drawn as the card's selected control (the primary action).
+    /// Drawn as the card's selected control (the primary action). Off by default.
     #[prop(default = false)]
     pub selected: Prop<bool>,
 }
@@ -118,14 +118,15 @@ pub struct LabelProps {
     pub text: Prop<SharedString>,
     /// `title` (13 px, medium: a row's or a section's name), `body` (12 px), `caption`
     /// (11 px, faint: a heading above a value, a note) or `value` (28 px in the clock
-    /// font: the number a widget is about).
+    /// font: the number a widget is about). `body` by default.
     #[prop(default = SharedString::from("body"))]
     pub variant: Prop<SharedString>,
-    /// Lines it may take before it ends in an ellipsis; 0 for as many as it needs.
+    /// Lines it may take before it ends in an ellipsis (1 by default); 0 for as many as
+    /// it needs.
     #[prop(default = 1.0)]
     pub lines: Prop<f32>,
     /// Coloured as a status (`good`, `warning`, `caution`, `danger`, `special`) instead
-    /// of the card's text: an error line, a "running" note.
+    /// of the card's text: an error line, a "running" note. None by default.
     #[prop(default = SharedString::from(""))]
     pub status: Prop<SharedString>,
 }
@@ -180,10 +181,10 @@ pub struct RowProps {
     #[prop(default = SharedString::from(""))]
     pub detail: Prop<SharedString>,
     /// A dot before the title in a status colour (`good`, `warning`, `caution`,
-    /// `danger`, `special`): a container running, a job failed.
+    /// `danger`, `special`): a container running, a job failed. None by default.
     #[prop(default = SharedString::from(""))]
     pub status: Prop<SharedString>,
-    /// Drawn as the selected row (the one in use).
+    /// Drawn as the selected row (the one in use). Off by default.
     #[prop(default = false)]
     pub selected: Prop<bool>,
 }
@@ -302,4 +303,65 @@ pub fn Toggle(props: ToggleProps, cx: Scope<ToggleEvent>) -> impl IntoElement {
                     theme().color(if on() { "toggle-on-mark" } else { "toggle-off-mark" }).unwrap_or(AdaptiveColor::TRANSPARENT)
                 })),
         )
+}
+
+/// The site's `vijver/ui` reference (site/src/data/vijver-ui.json): each component's
+/// description, props and events as the specs give them, the same source as the
+/// TypeScript declarations (`vijver widget types`). The test fails when the file is
+/// out of date; `VIJVER_WRITE_UI=1 cargo test ui_reference` writes it again.
+#[cfg(test)]
+mod reference {
+    use serde_json::{Value, json};
+
+    /// One doc comment as one paragraph (the specs keep the source's line breaks).
+    fn paragraph(doc: &str) -> String {
+        doc.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    fn reference() -> Value {
+        let components: Vec<Value> = crate::registry()
+            .specs()
+            .iter()
+            .map(|c| {
+                json!({
+                    "name": c.export,
+                    "doc": paragraph(c.doc),
+                    "props": c.props.iter().map(|p| json!({
+                        "name": p.name,
+                        "type": p.ts,
+                        "optional": p.optional,
+                        "doc": paragraph(p.doc),
+                    })).collect::<Vec<_>>(),
+                    "events": c.events.iter().map(|e| {
+                        let mut name = String::from("on");
+                        let mut chars = e.name.chars();
+                        name.extend(chars.next().map(|f| f.to_ascii_uppercase()));
+                        name.push_str(chars.as_str());
+                        json!({
+                            "name": name,
+                            "type": if e.data == "void" { "() => void".to_string() } else { format!("({}: {}) => void", e.arg, e.data) },
+                            "doc": paragraph(e.doc),
+                        })
+                    }).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        json!({
+            "note": "Written by native/src/widget_ui.rs (VIJVER_WRITE_UI=1 cargo test ui_reference). Don't edit.",
+            "components": components,
+        })
+    }
+
+    #[test]
+    fn ui_reference_is_current() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../site/src/data/vijver-ui.json");
+        let now = serde_json::to_string_pretty(&reference()).unwrap() + "\n";
+        if std::env::var_os("VIJVER_WRITE_UI").is_some() {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &now).unwrap();
+            return;
+        }
+        let saved = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
+        assert!(saved == now, "site/src/data/vijver-ui.json is out of date: run `VIJVER_WRITE_UI=1 cargo test ui_reference` in native/");
+    }
 }

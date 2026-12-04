@@ -1,0 +1,71 @@
+//! Vijver's own widgets that aren't built in (the repo's `widgets/` folder): made with
+//! the widget SDK and installed like anyone's, so Vijver itself stays lean. They need
+//! software not everyone has (Claude Code, Docker). Until 0.6 they were built-in cards;
+//! their ids stayed the same, so a sidebar that had them, their settings and their
+//! stored data carry over once they're installed.
+//!
+//! Each Vijver release attaches `<id>.zip` and `<id>.json` (the update file:
+//! `{ version, download, notes }`), so `releases/latest/download/<id>.json` always
+//! names the newest; the widgets' own `updates` point there too. Installing reads it,
+//! downloads the zip and offers it in Settings → Sidebar like a picked .zip
+//! (widget_install.rs), with what it asks for.
+
+use serde_json::Value;
+
+/// One of Vijver's own external widgets.
+pub struct FirstParty {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+}
+
+pub const WIDGETS: [FirstParty; 2] = [
+    FirstParty {
+        id: "claude",
+        name: "Claude Code",
+        description: "Recent Claude Code sessions and what they're doing, with exact states through Claude Code's hooks.",
+    },
+    FirstParty {
+        id: "docker",
+        name: "Docker",
+        description: "Your containers through the docker CLI, with start and stop on hover.",
+    },
+];
+
+pub fn known(id: &str) -> Option<&'static FirstParty> {
+    WIDGETS.iter().find(|w| w.id == id)
+}
+
+/// The update file of widget `id` in Vijver's newest release.
+pub fn update_url(id: &str) -> String {
+    format!("{}/releases/latest/download/{id}.json", env!("CARGO_PKG_REPOSITORY"))
+}
+
+/// Download widget `id` from Vijver's newest release and offer it in Settings → Sidebar
+/// (or say why not, there). Blocking: run it on a thread.
+pub fn install(id: &str) {
+    super::widget_install::download_and_offer(id, || {
+        let name = known(id).map_or(id, |w| w.name);
+        let file = super::widget_install::fetch(&update_url(id), 64 * 1024).map_err(|e| format!("Couldn't get {name} from Vijver's releases: {e}"))?;
+        let v: Value = serde_json::from_slice(&file).map_err(|_| "its update file isn't JSON".to_string())?;
+        v["download"].as_str().map(str::to_string).ok_or_else(|| "its update file names no download".to_string())
+    });
+}
+
+/// Claude Code's hooks were Vijver's own before 0.6 (`vijver.exe hook` in Claude Code's
+/// settings): turn the widget's Exact states setting on once, so the widget takes them
+/// over (pointing them at its backend) instead of a first `false` leaving them stale.
+pub fn adopt_claude_hooks(app: &crate::hub::AppHandle) {
+    let config = crate::config::current(app);
+    if config.widgets.get("claude").and_then(|w| w.get("hooks")).is_some() {
+        return;
+    }
+    let Some(path) = std::env::var_os("USERPROFILE").map(|h| std::path::PathBuf::from(h).join(".claude").join("settings.json")) else { return };
+    let legacy = std::fs::read_to_string(path).is_ok_and(|text| text.to_ascii_lowercase().contains("vijver.exe hook"));
+    if legacy {
+        log::info!("claude: hooks from Vijver 0.5 found; the Claude Code widget takes them over");
+        if let Err(e) = crate::config::set_value(app, "widgets.claude.hooks", toml_edit::value(true)) {
+            log::warn!("claude: {e}");
+        }
+    }
+}

@@ -48,6 +48,7 @@ pub fn App() -> impl IntoElement {
     crate::launcher::follow_hotkey(config);
     crate::osd::follow(config);
     crate::settings::follow_autostart(config);
+    crate::settings::follow_path(config);
     let screens = move || {
         let all = displays();
         if cfg().sidebar.screens == "primary" { all.into_iter().filter(|d| d.primary).collect() } else { all }

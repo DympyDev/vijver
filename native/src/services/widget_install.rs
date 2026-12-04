@@ -46,9 +46,9 @@ const FEED_MAX: u64 = 64 * 1024;
 const FIRST_CHECK: Duration = Duration::from_secs(60);
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Names a widget can't take: the built-in widgets' and the pages'.
-pub const RESERVED: [&str; 15] = [
-    "clock", "workspaces", "media", "notifications", "installs", "shortcuts", "stopwatch", "system", "weather", "docker", "claude",
-    "profiles", "toggles", "sidebar", "widgets",
+pub const RESERVED: [&str; 13] = [
+    "clock", "workspaces", "media", "notifications", "installs", "shortcuts", "stopwatch", "system", "weather", "profiles", "toggles",
+    "sidebar", "widgets",
 ];
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -629,14 +629,26 @@ fn refresh_updates() {
 
 /// Download a widget's newer version and offer it (as a picked .zip). Blocking.
 pub fn download_update(id: &str) {
+    download_and_offer(id, || DOWNLOADS.lock().unwrap().as_ref().and_then(|d| d.get(id).cloned()).ok_or("no update for this widget (check again)".into()));
+}
+
+/// An https file, at most `max` bytes, through Windows' curl.exe. Blocking.
+pub fn fetch(url: &str, max: u64) -> Result<Vec<u8>, String> {
+    curl(url, max, None)
+}
+
+/// Download widget `id`'s zip from the URL `url` gives and offer it in Settings → Sidebar,
+/// or say there why not: an update, or one of Vijver's own widgets (first_party.rs).
+/// Blocking.
+pub fn download_and_offer(id: &str, url: impl FnOnce() -> Result<String, String>) {
     let result = (|| {
-        let url = DOWNLOADS.lock().unwrap().as_ref().and_then(|d| d.get(id).cloned()).ok_or("no update for this widget (check again)")?;
+        let url = url()?;
         let dir = staging_root()?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let zip = dir.join(format!("{}.zip", token()));
         let inspected = curl(&url, MAX_ZIP, Some(&zip)).and_then(|_| inspect(&zip));
         let _ = std::fs::remove_file(&zip);
-        let inspection = inspected.map_err(|e| format!("couldn't download the update: {e}"))?;
+        let inspection = inspected.map_err(|e| format!("couldn't download {id}: {e}"))?;
         if inspection.id != id {
             cancel(&inspection.token);
             return Err(format!("the download is a different widget (\"{}\")", inspection.id));

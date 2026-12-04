@@ -1,0 +1,4 @@
+# Built by widgets/build.ps1 (from backends/vijver-claude).
+vijver-claude.exe
+# What the backend keeps for itself.
+data/

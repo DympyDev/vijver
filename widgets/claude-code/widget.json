@@ -1,0 +1,19 @@
+{
+  "id": "claude",
+  "name": "Claude Code",
+  "version": "1.0.0",
+  "author": "Vijver",
+  "description": "Recent Claude Code sessions and what they're doing, read from Claude Code's own session files on this PC. Nothing is sent anywhere.",
+  "api": "native-1",
+  "entry": "index.tsx",
+  "icon": "icon.svg",
+  "height": 84,
+  "settings": [
+    { "key": "recent", "label": "Sessions from the last (hours)", "kind": "number", "default": 3, "min": 1, "max": 48, "step": 1 },
+    { "key": "max", "label": "At most (sessions)", "kind": "number", "default": 4, "min": 1, "max": 10, "step": 1 },
+    { "key": "idle", "label": "Idle sessions", "note": "Quiet for 15 minutes without finishing.", "kind": "toggle", "default": true },
+    { "key": "hooks", "label": "Exact states", "note": "Adds hooks to Claude Code's settings (~/.claude/settings.json, backed up first) that tell this widget exactly what each session does, approvals included. Off removes them.", "kind": "toggle", "default": false }
+  ],
+  "backend": { "program": "vijver-claude.exe", "args": [] },
+  "updates": "https://github.com/DympyDev/vijver/releases/latest/download/claude.json"
+}

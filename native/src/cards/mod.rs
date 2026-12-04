@@ -2,9 +2,7 @@
 //! `progress` (ui.rs) drives the collapse. Names that aren't built in are
 //! third-party widgets (widgets.rs).
 
-mod claude;
 mod clock;
-mod docker;
 mod installs;
 mod media;
 mod notifications;
@@ -40,8 +38,6 @@ pub fn card_for(name: &str, cx: SidebarCx) -> AnyElement {
         "system" => system::system().into_element(),
         "shortcuts" => shortcuts::shortcuts().into_element(),
         "installs" => installs::installs_card().into_element(),
-        "claude" => claude::claude_card().into_element(),
-        "docker" => docker::docker_card().into_element(),
         "stopwatch" => stopwatch::stopwatch_card(cx).into_element(),
         "weather" => weather::weather_card(cx).into_element(),
         "notifications" => notifications::notifications_card(cx).into_element(),
@@ -54,6 +50,11 @@ pub fn card_for(name: &str, cx: SidebarCx) -> AnyElement {
 /// A widget with only an HTML form: it needs a native (TSX) version.
 pub fn needs_native_card(title: String) -> AnyElement {
     placeholder::needs_native(title).into_element()
+}
+
+/// One of Vijver's own widgets, not installed: Install.
+pub fn first_party_card(title: String, id: &'static str) -> AnyElement {
+    placeholder::first_party(title, id).into_element()
 }
 
 pub fn placeholder_card(name: String) -> AnyElement {

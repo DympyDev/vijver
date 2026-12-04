@@ -5,11 +5,17 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 ## [Unreleased]
 
 ### Added
+- **Settings → System → Add Vijver to PATH**, so `vijver …` works in any new terminal. It follows the folder when you move it.
+- A [vijver/ui](https://vijver-shell.app/build/vijver-ui/) reference: every component's props and events, with pictures in the Light and Dark themes.
 - Tools for widget authors, in Vijver itself (no Node needed): `vijver widget new` starts a widget from a template (optionally with a PowerShell or Node backend), `vijver widget dev` shows it in your sidebar straight from its folder until Ctrl+C, reloading it on every save with its compile errors and log in the terminal, `vijver widget check` checks it as an install would, and `vijver widget pack` zips it to share. Your editor gets TypeScript types for `nsh`, `nsh/base`, `vijver/ui` and the theme tokens, written for the Vijver you have. See [Make a widget](https://vijver-shell.app/build/make-a-widget/).
 - `vijver.com` in the release folder, so `vijver …` in a terminal waits for the command and prints its output; self-updates bring it along.
 - Widgets can use the `crypto` and `zlib` modules: hashes, random values and Web Crypto (`crypto.randomUUID()`, `crypto.subtle`), and compression.
 
+### Changed
+- Claude Code and Docker are widgets of their own now, no longer built into Vijver: Vijver stays lean for people who don't use them. Install them from **Settings → Sidebar → From Vijver**; a sidebar that had one shows a card that installs it, and its settings carry over. They come with each release and update through the widget updates. Claude Code's *Exact states* is a setting of the widget now; if you had Vijver's hooks installed, it's turned on for you and the widget takes them over.
+
 ### Fixed
+- Saving a widget's `data` or `target` folder no longer reloads the widget (live reload and `vijver widget dev`).
 - A widget taken out of the sidebar no longer leaves its view on the screen.
 
 ## [0.5.3] - 2026-12-04

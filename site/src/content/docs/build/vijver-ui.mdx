@@ -1,0 +1,74 @@
+---
+title: vijver/ui
+description: The sidebar's own components for widgets, Label, Row, Toggle, StepButton and Meter, with their props, events and examples.
+---
+
+import UiComponent from '../../../components/UiComponent.astro';
+
+`vijver/ui` gives a widget the controls Vijver's own cards are made of, drawn in the theme's fonts and colours, so they look right under every theme, light or dark, glass or solid. Use them before building your own from `View` and `Text`; when you do build your own, follow the [Widget guidelines](/build/widget-guidelines/) and use [theme tokens](/build/widget-api/#the-module) for every colour.
+
+```tsx
+import { Label, Meter, Row, StepButton, Toggle } from "vijver/ui";
+```
+
+The props and events below come from the components' own definitions, the same ones your editor's types come from (`vijver widget types`, see [Make a widget](/build/make-a-widget/#types-in-your-editor)). Every component also takes the props any element does, such as `style`. The images show each one in the Light and Dark themes.
+
+## Label
+
+<UiComponent name="Label" />
+
+```tsx
+<Label text="Today" variant="caption" />
+<Label text={String(count())} variant="value" />
+<Label text="Couldn't reach the server" status="danger" lines={2} />
+```
+
+A card usually opens with a `caption`, as the built-in cards do. `value` is for the one number a widget is about. Long text ends in an ellipsis after `lines` lines.
+
+## Row
+
+<UiComponent name="Row" />
+
+```tsx
+<Row title="Backup" detail="done" status="good" />
+<Row title={p.name} selected={p.name === current()} onPress={() => use(p.name)} />
+```
+
+Rows are 28 points high; put them 2 apart in a list. The title takes the room the detail leaves and ends in an ellipsis, so keep details short: a time, a size, a state.
+
+## Toggle
+
+<UiComponent name="Toggle" />
+
+```tsx
+const on = signal(false);
+<Toggle value={on()} onChange={({ value }) => on.set(value)} />
+```
+
+`Toggle` shows `value` and asks to change it through `onChange`: set your signal there, or leave it as it is when the change can't happen (an action that failed).
+
+## StepButton
+
+<UiComponent name="StepButton" />
+
+```tsx
+<StepButton glyph="↺" onPress={() => change(0)} />
+<StepButton glyph="−" onPress={() => change(count() - 1)} />
+<StepButton glyph="+" selected onPress={() => change(count() + 1)} />
+```
+
+For a few small actions next to a value, as the Counter example has. Mark the main one `selected`. The glyph is a single character; for an icon, draw it yourself in the card's text colour.
+
+## Meter
+
+<UiComponent name="Meter" />
+
+```tsx
+<Meter value={used() / total()} status={used() / total() > 0.9 ? "danger" : ""} />
+```
+
+A level, from 0 to 1: a battery, a quota, a download. Give it a `status` when the level means something (nearly full, low), and leave it in the accent colour otherwise.
+
+## More
+
+For a text field, use `Input` from `nsh/base`, styled as the guidelines describe. The [Checklist example](https://github.com/DympyDev/vijver/tree/main/examples/widgets/checklist) uses `Label`, `Row` and `Toggle` together with an `Input`; the [Counter](https://github.com/DympyDev/vijver/tree/main/examples/widgets/counter) uses `StepButton`.

@@ -15,8 +15,6 @@ pub enum Kind {
     Text { default: String, placeholder: String },
     /// Pinned apps (Start-menu ids).
     Apps { max: usize },
-    /// A control of its own that isn't a config.toml value (Claude Code's hooks).
-    ClaudeHooks,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -34,6 +32,9 @@ pub struct Info {
     pub description: String,
     pub settings: Vec<Setting>,
     pub third_party: bool,
+    /// One of Vijver's own widgets (first_party.rs) a sidebar names but that isn't
+    /// installed: listed where it is, to move or take out, and installed from From Vijver.
+    pub missing: bool,
 }
 
 fn s(key: &str, label: &str, note: Option<&str>, kind: Kind) -> Setting {
@@ -49,7 +50,7 @@ fn choice(key: &str, label: &str, default: &str, options: &[(&str, &str)]) -> Se
     s(key, label, None, Kind::Choice { default: default.into(), options: options.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect() })
 }
 fn widget(name: &str, title: &str, description: &str, settings: Vec<Setting>) -> Info {
-    Info { name: name.into(), title: title.into(), description: description.into(), settings, third_party: false }
+    Info { name: name.into(), title: title.into(), description: description.into(), settings, third_party: false, missing: false }
 }
 
 /// The built-in widgets, in the order the Tauri app lists them.
@@ -163,27 +164,6 @@ pub fn builtin() -> Vec<Info> {
                 choice("forecast", "Forecast", "hours", &[("hours", "Hours"), ("days", "Days"), ("none", "None")]),
             ],
         ),
-        widget(
-            "docker",
-            "Docker",
-            "Your containers through the docker CLI, with start and stop on hover. Checked only while shown.",
-            vec![
-                toggle("all", "Stopped containers", Some("Also list containers that aren't running."), true),
-                number("rows", "Rows", None, 6.0, 1.0, 12.0, 1.0, None),
-                number("interval", "Check every", None, 5.0, 2.0, 60.0, 1.0, Some("s")),
-            ],
-        ),
-        widget(
-            "claude",
-            "Claude Code",
-            "Recent Claude Code sessions and what they're doing, read from Claude Code's own session files on this PC. Nothing is sent anywhere.",
-            vec![
-                number("recent", "Sessions from the last", None, 3.0, 1.0, 48.0, 1.0, Some("h")),
-                number("max", "At most", None, 4.0, 1.0, 10.0, 1.0, Some("sessions")),
-                toggle("idle", "Idle sessions", Some("Quiet for 15 minutes without finishing."), true),
-                s("hooks", "Exact states", None, Kind::ClaudeHooks),
-            ],
-        ),
     ]
 }
 
@@ -245,6 +225,7 @@ fn third_party(name: &str) -> Option<Info> {
         description: m.get("description").and_then(Value::as_str).unwrap_or("").into(),
         settings: m.get("settings").and_then(Value::as_array).map(|a| sanitize(a)).unwrap_or_default(),
         third_party: true,
+        missing: false,
     })
 }
 
@@ -260,6 +241,8 @@ pub fn all(config: &Config) -> Vec<Info> {
         }
         if let Some(info) = third_party(&name) {
             out.push(info);
+        } else if let Some(w) = crate::services::first_party::known(&name) {
+            out.push(Info { name, title: w.name.into(), description: w.description.into(), settings: vec![], third_party: true, missing: true });
         }
     }
     out
@@ -277,7 +260,6 @@ pub fn value(config: &Config, widget: &str, setting: &Setting) -> toml::Value {
         (Kind::Choice { default, .. }, _) | (Kind::Text { default, .. }, _) => toml::Value::String(default.clone()),
         (Kind::Apps { .. }, Some(v @ toml::Value::Array(_))) => v.clone(),
         (Kind::Apps { .. }, _) => toml::Value::Array(Vec::new()),
-        (Kind::ClaudeHooks, _) => toml::Value::Boolean(false),
     }
 }
 

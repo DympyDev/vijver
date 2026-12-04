@@ -312,6 +312,8 @@ impl Default for FeedbackConfig {
 #[serde(default)]
 pub struct StartupConfig {
     pub autostart: bool,
+    /// Vijver's folder in the user's Path (services/cli_path.rs).
+    pub path: bool,
 }
 
 /// Updates for Vijver itself (services/self_update.rs).
