@@ -20,6 +20,7 @@ pub struct Config {
     pub appearance: AppearanceConfig,
     pub sidebar: SidebarConfig,
     pub launcher: LauncherConfig,
+    pub overview: OverviewConfig,
     pub notifications: NotificationsConfig,
     pub feedback: FeedbackConfig,
     pub startup: StartupConfig,
@@ -267,6 +268,21 @@ pub struct LauncherConfig {
     pub hidden: Vec<String>,
 }
 
+/// The workspace overview (overview.rs).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OverviewConfig {
+    /// Opens and closes it; empty for none. Win+Tab is Windows' Task View, so
+    /// Win+Shift+Tab by default.
+    pub hotkey: String,
+}
+
+impl Default for OverviewConfig {
+    fn default() -> Self {
+        Self { hotkey: "Win+Shift+Tab".into() }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationsConfig {
@@ -340,6 +356,7 @@ impl Default for Config {
             appearance: AppearanceConfig::default(),
             sidebar: SidebarConfig::default(),
             launcher: LauncherConfig::default(),
+            overview: OverviewConfig::default(),
             notifications: NotificationsConfig::default(),
             feedback: FeedbackConfig::default(),
             startup: StartupConfig::default(),

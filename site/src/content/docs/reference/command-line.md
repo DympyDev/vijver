@@ -10,6 +10,7 @@ vijver ipc sidebar toggle|expand|collapse
 vijver ipc panel calendar|battery|audio|wifi|bluetooth|notifications
 vijver ipc settings toggle|close|open [appearance|sidebar|system|information|updates|theme-editor]
 vijver ipc launcher toggle|show|hide
+vijver ipc overview toggle|show|hide
 vijver ipc volume increase|decrease|muteOutput|muteInput
 vijver ipc media playPause|next|previous
 vijver ipc feedback volume|brightness|keyboard
@@ -29,6 +30,7 @@ vijver ipc app quit
 | `panel` | open or close a panel beside that sidebar |
 | `settings` | open Settings, optionally on a page |
 | `launcher` | the launcher (Alt+Space by default) |
+| `overview` | every workspace of the screen you're working on ([the overview](/use/window-managers/#the-overview), Win+Shift+Tab by default) |
 | `volume`, `media` | the default output and input, and whatever is playing |
 | `feedback` | show an indicator without changing anything |
 | `widget` | a widget's command (below); `vijver ipc widget <id>` lists the widget's commands |

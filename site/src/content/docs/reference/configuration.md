@@ -9,7 +9,7 @@ Everything lives in `%APPDATA%\vijver` and applies as soon as you save. You rare
 |---|---|
 | **Appearance** | `theme`, `[appearance]` (following Windows light and dark); the theme editor writes `themes\<id>.json` |
 | **Sidebar** | `[sidebar]` (screens, expanded at start, the widgets in each stack, profiles), `[sidebar.workspace_profiles]`, and each widget's `[widgets.<name>]` on its own page |
-| **System** | `window_manager`, `[launcher]` (shortcut, web search, hidden apps), `[notifications]` (toasts, ignored apps), `[feedback]`, `[startup]` |
+| **System** | `window_manager`, `[launcher]` (shortcut, web search, hidden apps), `[overview]` (shortcut), `[notifications]` (toasts, ignored apps), `[feedback]`, `[startup]` |
 | **Information** | `[updates]` |
 
 Editing the file by hand works just as well: Vijver notices the save and applies it, and Settings shows the new values.
@@ -49,6 +49,9 @@ profile = "Default"         # the sidebar profile in use
 hotkey = "Alt+Space"
 search_url = "https://www.google.com/search?q={query}"
 hidden = []                 # app ids left out of the launcher
+
+[overview]
+hotkey = "Win+Shift+Tab"    # every workspace at once; "" for none
 
 [notifications]
 toasts = true               # show new notifications in Vijver

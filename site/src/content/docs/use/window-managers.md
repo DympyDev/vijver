@@ -25,4 +25,10 @@ window_manager = "auto"   # or "leopardwm", "glazewm", "komorebi", "windows"
 - Drag a window to another workspace or position (where the window manager can move windows).
 - The spare row, the empty workspace after the ones in use, starts a new one (`spare_row` in the widget's settings).
 
+## The overview
+
+**Win+Shift+Tab** shows every workspace of the screen you're on at once: a row each, its windows as live pictures in the window manager's order, the one used last on each workspace outlined. Click a window to go to it, or a workspace's name to switch to it; Escape, the shortcut again or a click beside the rows closes it. It also opens from *All workspaces* in the minimap's peek, and with `vijver ipc overview toggle`. Change the shortcut in **Settings → System → Overview shortcut** (`[overview] hotkey`; empty turns it off).
+
+The pictures are Windows' own window thumbnails. A window that doesn't draw while it's out of view (some browsers stop painting when hidden) shows as it last looked; a minimised one (komorebi can hide windows that way) shows its app's icon.
+
 Sidebar profiles can follow the workspace: link workspaces to a profile in **Settings → Sidebar** and switching to one brings that profile into use ([Widgets → Profiles](/use/widgets/#profiles)).

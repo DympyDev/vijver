@@ -2,8 +2,9 @@
 //! every window on it, where the minimap has room for three icons. A window of its own
 //! beside the sidebar, level with the row, as the toast is (it never takes the focus):
 //! the workspace's name or number, then each window's icon, title and app, the one
-//! focused last marked; click one to focus it. It stays while the pointer is on the
-//! row or on it, and goes a moment after the pointer leaves both.
+//! focused last marked; click one to focus it. "All workspaces" in its header opens the
+//! overview (overview.rs) on that screen. It stays while the pointer is on the row or on
+//! it, and goes a moment after the pointer leaves both.
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -225,7 +226,29 @@ pub fn peek_window() -> impl IntoElement {
                             ON_PEEK.with(|p| p.set(false));
                             close_later();
                         })
-                        .child(text_in(12.0, FontWeight::MEDIUM)(text(title)).px(px(10.0)).pt(px(6.0)).pb(px(6.0)).opacity(0.55))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .px(px(10.0))
+                                .pt(px(6.0))
+                                .pb(px(6.0))
+                                .child(text_in(12.0, FontWeight::MEDIUM)(text(title)).flex_1().flex_shrink(1.0).number_of_lines(1).opacity(0.55))
+                                .child(
+                                    text_in(12.0, FontWeight::MEDIUM)(text("All workspaces"))
+                                        .text_color(tok(|t| t.accent))
+                                        .opacity(0.9)
+                                        .hover(|s| s.opacity(1.0))
+                                        .on_press(move || {
+                                            let device = p.get_untracked().device;
+                                            state().set(None);
+                                            match crate::ipc::sidebar_on(&device) {
+                                                Some(cx) => crate::overview::show_on(cx),
+                                                None => crate::overview::show(),
+                                            }
+                                        }),
+                                ),
+                        )
                         .child(each(windows, |w: &WindowView| w.hwnd, move |w, _| window_row(w, focused)))
                         .child(text_in(13.0, FontWeight::NORMAL)(text("No windows")).px(px(10.0)).pb(px(8.0)).opacity(0.5).hide_if(move || !windows().is_empty()))
                 })

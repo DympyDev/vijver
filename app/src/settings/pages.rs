@@ -696,6 +696,19 @@ pub fn system(navigate: impl Fn(&'static str) + Copy + 'static) -> View {
             |v| !v.is_empty(),
         ))
         .child(edit_row(
+            "Overview shortcut",
+            Box::new(move || {
+                let k = c().overview.hotkey;
+                if k.trim().is_empty() { "Off".into() } else { k }
+            }),
+            "overview-hotkey",
+            |c| c.overview.hotkey.clone(),
+            "Win+Shift+Tab",
+            "Every workspace at once. Like Win+Shift+Tab; empty for none. Press Enter to apply.",
+            "overview.hotkey",
+            |_| true,
+        ))
+        .child(edit_row(
             "Web search",
             Box::new(search_host),
             "search",

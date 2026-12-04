@@ -5,6 +5,7 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 ## [Unreleased]
 
 ### Added
+- A workspace overview: **Win+Shift+Tab** shows every workspace of the screen you're on at once, a row each, with its windows as live pictures (Windows' own thumbnails) in the window manager's order. Click a window to go to it or a workspace's name to switch to it; Escape, the shortcut again or a click beside the rows closes it. It also opens from *All workspaces* in the minimap's peek and with `vijver ipc overview toggle|show|hide`. The shortcut is in **Settings → System** (`[overview] hotkey`, empty for none).
 - Three `vijver/ui` components for widgets: `Field`, a text field with `onChange` and `onSubmit`; `Segmented`, one of a few options as segments, with the arrow keys between them; and `Tile`, a round switch as the Quick toggles widget's, with a tooltip. Each has its props, events and pictures under the Light and Dark themes on the site's vijver/ui page, and types for editors through `vijver widget types`.
 
 ### Changed

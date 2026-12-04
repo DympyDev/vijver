@@ -46,6 +46,7 @@ pub fn App() -> impl IntoElement {
     crate::widgets::follow_theme();
     crate::ipc::listen();
     crate::launcher::follow_hotkey(config);
+    crate::overview::follow_hotkey(config);
     crate::osd::follow(config);
     crate::settings::follow_autostart(config);
     crate::settings::follow_path(config);
@@ -61,6 +62,7 @@ pub fn App() -> impl IntoElement {
         .child(crate::peek::peek_window())
         .child(crate::osd::osd_window())
         .child(crate::settings::settings_window())
+        .child(crate::overview::overview_window())
 
 }
 

@@ -14,6 +14,7 @@ mod ipc;
 mod launcher;
 mod logging;
 mod osd;
+mod overview;
 mod paths;
 mod popup;
 mod popups;
@@ -22,6 +23,7 @@ mod services;
 mod settings;
 mod shell;
 mod theme;
+mod thumbnail;
 mod peek;
 mod toast;
 mod ui;
@@ -63,6 +65,12 @@ const CAPABILITIES: &str = r#"{
   "openUrl": true,
   "windows": { "overlay": true }
 }"#;
+
+/// Vijver's native components: widget views in their cards, window thumbnails.
+fn components(c: &platform::Components) {
+    widget_host::register(c);
+    thumbnail::register(c);
+}
 
 /// A release build has no console of its own: write to the one it was run from.
 fn parent_console() {
@@ -171,7 +179,7 @@ fn main() -> impl std::process::Termination {
     // The UI sets every widget engine serves: NSH's and Vijver's own `vijver/ui`.
     platform::set_ui_sets(widgets::ui_sets());
     // Widgets' views sit in a native component of their own (widget_host.rs).
-    platform::set_components(widget_host::register);
+    platform::set_components(components);
     platform::run_app(
         platform::AppSource::Rust(platform::Root::of::<app::App>().capabilities_json(CAPABILITIES)),
         platform::AppOptions {

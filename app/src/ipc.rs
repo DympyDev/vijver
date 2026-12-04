@@ -5,6 +5,7 @@
 //!   vijver ipc volume increase|decrease|muteOutput|muteInput
 //!   vijver ipc media playPause|next|previous
 //!   vijver ipc launcher toggle|show|hide
+//!   vijver ipc overview toggle|show|hide   (every workspace of the focused screen)
 //!   vijver ipc theme set <id>   (while following Windows: the current mode's theme)
 //!   vijver ipc config reload
 //!   vijver ipc notifications clear
@@ -58,6 +59,10 @@ pub fn register(cx: SidebarCx) {
 }
 
 /// The sidebar on the screen of the foreground window (Pond: niri's focused output).
+pub fn focused() -> Option<SidebarCx> {
+    focused_sidebar()
+}
+
 fn focused_sidebar() -> Option<SidebarCx> {
     let fg = crate::win::foreground();
     let device = (fg != 0).then(|| crate::win::monitor_device(windows::Win32::Foundation::HWND(fg as *mut _)));
@@ -161,6 +166,9 @@ fn dispatch(args: &[String]) {
         ["launcher", "toggle"] => crate::launcher::toggle(),
         ["launcher", "show"] => crate::launcher::show(),
         ["launcher", "hide"] => crate::launcher::hide(true),
+        ["overview", "toggle"] => crate::overview::toggle(),
+        ["overview", "show"] => crate::overview::show(),
+        ["overview", "hide"] => crate::overview::hide(),
         ["theme", "set", id] => {
             let id = id.to_string();
             // While following Windows: the current mode's theme.
