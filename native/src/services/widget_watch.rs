@@ -1,15 +1,17 @@
 //! Live reload for widget authors: the widget folders are watched, and a change to a
 //! widget's files bumps its generation in `widget-files`. Its cards build again (the
 //! TSX compiles anew) and its backend restarts (`widget_backend` keys it by the
-//! generation), as the Tauri app did.
+//! generation), as the Tauri app did. Folders linked for development
+//! (`widget_dev`, `vijver widget dev`) are watched too, while they're linked.
 //!
 //! What a backend writes for itself shouldn't restart it: changes under a dot folder,
 //! `data`, `cache`, `logs`, `node_modules` or `__pycache__`, and `.log` / `.tmp` /
-//! editor swap files, don't count.
+//! `.zip` / editor swap files, don't count.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::Mutex;
+use std::sync::mpsc::{RecvTimeoutError, Sender};
 use std::time::Duration;
 
 use notify::{EventKind, RecursiveMode, Watcher};
@@ -19,7 +21,8 @@ use crate::hub::{self, AppHandle};
 /// Editors and unzips write in bursts: a change counts once it's this quiet.
 const SETTLE: Duration = Duration::from_millis(300);
 const IGNORED_DIRS: [&str; 5] = ["data", "cache", "logs", "node_modules", "__pycache__"];
-const IGNORED_EXTENSIONS: [&str; 5] = ["log", "tmp", "swp", "swo", "bak"];
+/// Also `zip`: what `vijver widget pack` writes into the folder.
+const IGNORED_EXTENSIONS: [&str; 6] = ["log", "tmp", "swp", "swo", "bak", "zip"];
 
 /// Generation per widget (folder) name; a widget not in it is at 0.
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -36,48 +39,109 @@ pub fn generation(name: &str) -> u64 {
     hub::get::<WidgetFiles>("widget-files").map_or(0, |f| f.of(name))
 }
 
-/// The widget a changed path belongs to, if the change counts: the first folder under
-/// one of `roots`, with nothing ignored on the way down.
-fn widget_of(path: &Path, roots: &[PathBuf]) -> Option<String> {
+/// A path inside a widget's folder (its parts below the folder): whether a change
+/// there counts.
+pub fn counts(inside: &[&str]) -> bool {
+    let Some((file, dirs)) = inside.split_last() else { return false };
+    if dirs.iter().any(|d| d.starts_with('.') || IGNORED_DIRS.iter().any(|i| d.eq_ignore_ascii_case(i))) {
+        return false;
+    }
+    let ext = Path::new(file).extension().and_then(|e| e.to_str()).unwrap_or("");
+    !(file.starts_with('.') || file.ends_with('~') || IGNORED_EXTENSIONS.iter().any(|i| ext.eq_ignore_ascii_case(i)))
+}
+
+fn parts(path: &Path) -> Vec<&str> {
+    path.components().filter_map(|c| if let Component::Normal(s) = c { s.to_str() } else { None }).collect()
+}
+
+/// The widget a changed path belongs to, if the change counts: a folder linked for
+/// development, or the first folder under one of `roots`, with nothing ignored on the
+/// way down.
+fn widget_of(path: &Path, roots: &[PathBuf], linked: &[(PathBuf, String)]) -> Option<String> {
+    if let Some((rest, id)) = linked.iter().find_map(|(dir, id)| path.strip_prefix(dir).ok().map(|r| (r, id))) {
+        return counts(&parts(rest)).then(|| id.clone());
+    }
     let rest = roots.iter().find_map(|r| path.strip_prefix(r).ok())?;
-    let parts: Vec<&str> = rest.components().filter_map(|c| if let Component::Normal(s) = c { s.to_str() } else { None }).collect();
+    let parts = parts(rest);
     let (name, inside) = parts.split_first()?;
     // A file right in the widgets folder, or a widget folder made or removed: the
     // installer handles those (`widgets-revision`).
-    let (file, dirs) = inside.split_last()?;
-    if name.starts_with('.') || dirs.iter().any(|d| d.starts_with('.') || IGNORED_DIRS.iter().any(|i| d.eq_ignore_ascii_case(i))) {
-        return None;
-    }
-    let ext = Path::new(file).extension().and_then(|e| e.to_str()).unwrap_or("");
-    if file.starts_with('.') || file.ends_with('~') || IGNORED_EXTENSIONS.iter().any(|i| ext.eq_ignore_ascii_case(i)) {
+    if name.starts_with('.') || inside.is_empty() || !counts(inside) {
         return None;
     }
     Some(name.to_string())
 }
 
+/// A path as given and as `canonicalize` gives it (`\\?\` first): events may come either way.
+fn both_forms(path: &Path) -> Vec<PathBuf> {
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let plain = PathBuf::from(canonical.to_string_lossy().trim_start_matches(r"\\?\"));
+    vec![canonical, plain]
+}
+
+enum Linked {
+    Add(PathBuf, String),
+    Remove(PathBuf),
+}
+
+static LINKS: Mutex<Option<Sender<Linked>>> = Mutex::new(None);
+
+/// Watch a folder linked for development as the widget `id`.
+pub fn watch_linked(dir: PathBuf, id: String) {
+    if let Some(tx) = LINKS.lock().unwrap().as_ref() {
+        let _ = tx.send(Linked::Add(dir, id));
+    }
+}
+
+/// Stop watching a folder linked for development.
+pub fn unwatch_linked(dir: PathBuf) {
+    if let Some(tx) = LINKS.lock().unwrap().as_ref() {
+        let _ = tx.send(Linked::Remove(dir));
+    }
+}
+
 pub fn init(app: &AppHandle, roots: Vec<PathBuf>) {
     hub::publish(app, "widget-files", &WidgetFiles::default());
+    let (links_tx, links_rx) = std::sync::mpsc::channel();
+    *LINKS.lock().unwrap() = Some(links_tx);
     let app = *app;
     std::thread::spawn(move || {
         let (tx, rx) = std::sync::mpsc::channel();
         let Ok(mut watcher) = notify::recommended_watcher(tx) else { return };
-        let roots: Vec<PathBuf> = roots.into_iter().filter(|r| r.is_dir()).map(|r| r.canonicalize().unwrap_or(r)).collect();
+        let roots: Vec<PathBuf> = roots.into_iter().filter(|r| r.is_dir()).collect();
         for root in &roots {
             if let Err(e) = watcher.watch(root, RecursiveMode::Recursive) {
                 log::warn!("widgets: can't watch {}: {e}", root.display());
             }
         }
-        // `canonicalize` gives \\?\ paths; the events may come without.
-        let plain: Vec<PathBuf> = roots.iter().map(|r| PathBuf::from(r.to_string_lossy().trim_start_matches(r"\\?\"))).collect();
-        let all: Vec<PathBuf> = roots.iter().cloned().chain(plain).collect();
+        let all: Vec<PathBuf> = roots.iter().flat_map(|r| both_forms(r)).collect();
+        let mut linked: Vec<(PathBuf, String)> = Vec::new();
         let mut changed = BTreeSet::new();
         loop {
+            // Folders linked or unlinked since.
+            while let Ok(link) = links_rx.try_recv() {
+                match link {
+                    Linked::Add(dir, id) => {
+                        if let Err(e) = watcher.watch(&dir, RecursiveMode::Recursive) {
+                            log::warn!("widget {id}: can't watch {}: {e}", dir.display());
+                        }
+                        let forms = both_forms(&dir);
+                        linked.retain(|(d, _)| !forms.contains(d));
+                        linked.extend(forms.into_iter().map(|d| (d, id.clone())));
+                    }
+                    Linked::Remove(dir) => {
+                        let _ = watcher.unwatch(&dir);
+                        let forms = both_forms(&dir);
+                        linked.retain(|(d, _)| !forms.contains(d));
+                    }
+                }
+            }
             match rx.recv_timeout(SETTLE) {
                 Ok(Ok(event)) => {
                     let counts = matches!(event.kind, EventKind::Create(_) | EventKind::Remove(_))
                         || matches!(event.kind, EventKind::Modify(m) if !matches!(m, notify::event::ModifyKind::Metadata(_)));
                     if counts {
-                        changed.extend(event.paths.iter().filter_map(|p| widget_of(p, &all)));
+                        changed.extend(event.paths.iter().filter_map(|p| widget_of(p, &all, &linked)));
                     }
                 }
                 Ok(Err(_)) => {}
@@ -103,7 +167,7 @@ mod tests {
     #[test]
     fn counts_a_widgets_own_files_only() {
         let roots = [PathBuf::from(r"C:\w")];
-        let of = |p: &str| widget_of(Path::new(p), &roots);
+        let of = |p: &str| widget_of(Path::new(p), &roots, &[]);
         assert_eq!(of(r"C:\w\clock2\widget.tsx").as_deref(), Some("clock2"));
         assert_eq!(of(r"C:\w\clock2\src\backend.py").as_deref(), Some("clock2"));
         assert_eq!(of(r"C:\w\clock2\data\cache.json"), None);
@@ -114,5 +178,16 @@ mod tests {
         assert_eq!(of(r"C:\w\clock2"), None);
         assert_eq!(of(r"C:\w\notes.txt"), None);
         assert_eq!(of(r"C:\elsewhere\clock2\widget.tsx"), None);
+    }
+
+    #[test]
+    fn a_linked_folder_is_its_widget() {
+        let linked = [(PathBuf::from(r"C:\code\my-clock"), "clock2".to_string())];
+        let of = |p: &str| widget_of(Path::new(p), &[], &linked);
+        assert_eq!(of(r"C:\code\my-clock\index.tsx").as_deref(), Some("clock2"));
+        assert_eq!(of(r"C:\code\my-clock\src\backend.mjs").as_deref(), Some("clock2"));
+        assert_eq!(of(r"C:\code\my-clock\.vijver\types\nsh\index.d.ts"), None);
+        assert_eq!(of(r"C:\code\my-clock\clock2-0.1.0.zip"), None);
+        assert_eq!(of(r"C:\code\other\index.tsx"), None);
     }
 }

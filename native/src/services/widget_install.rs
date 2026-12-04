@@ -39,14 +39,14 @@ use crate::hub::{self as state, AppHandle};
 use crate::widgets::Asks;
 
 const NO_WINDOW: u32 = 0x0800_0000;
-const MAX_FILES: usize = 1000;
-const MAX_BYTES: u64 = 50 * 1024 * 1024;
+pub const MAX_FILES: usize = 1000;
+pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_ZIP: u64 = 20 * 1024 * 1024;
 const FEED_MAX: u64 = 64 * 1024;
 const FIRST_CHECK: Duration = Duration::from_secs(60);
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Names a widget can't take: the built-in widgets' and the pages'.
-const RESERVED: [&str; 15] = [
+pub const RESERVED: [&str; 15] = [
     "clock", "workspaces", "media", "notifications", "installs", "shortcuts", "stopwatch", "system", "weather", "docker", "claude",
     "profiles", "toggles", "sidebar", "widgets",
 ];
@@ -54,8 +54,9 @@ const RESERVED: [&str; 15] = [
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
-/// Bumped on every install, update and removal (`widgets-revision`).
-fn changed() {
+/// Bumped on every install, update and removal, and when a widget is linked for
+/// development (`widgets-revision`): the sidebars build their widget cards again.
+pub fn changed() {
     let n = REVISION.fetch_add(1, AtomicOrdering::Relaxed) + 1;
     state::publish(&AppHandle, "widgets-revision", &n);
     refresh_updates();
@@ -100,7 +101,7 @@ fn https(url: &str) -> Result<(), String> {
 }
 
 /// A widget folder's manifest, checked as the Tauri app checks it: (id, manifest).
-fn check(dir: &Path) -> Result<(String, Value), String> {
+pub fn check(dir: &Path) -> Result<(String, Value), String> {
     let text = std::fs::read_to_string(dir.join("widget.json")).map_err(|e| format!("widget.json: {e}"))?;
     let m: Value = serde_json::from_str(&text).map_err(|e| format!("widget.json: {e}"))?;
     let id = m.get("id").and_then(Value::as_str).unwrap_or("").to_string();

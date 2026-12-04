@@ -318,12 +318,15 @@ fn reconcile(sup: &mut Supervisor) {
     let config = crate::config::current(&AppHandle);
     let consents = state::get::<Consents>("widget-consents").unwrap_or_default();
     // Shown, allowed widgets with a backend: (folder, manifest, command line and the
-    // generation of its files, so an edit restarts it).
+    // generation of its files, so an edit restarts it). Shown: in the sidebar, or
+    // linked for development (`vijver widget dev`), which shows it.
+    let dev = super::widget_dev::ids();
     let wanted: HashMap<String, (PathBuf, Value, String)> = config
         .sidebar
         .cards
         .iter()
         .chain(&config.sidebar.bottom)
+        .chain(&dev)
         .filter_map(|name| {
             let (dir, manifest) = crate::widgets::locate(name)?;
             let (program, args) = backend_of(&manifest)?;

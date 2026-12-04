@@ -1,0 +1,4 @@
+# Written by `vijver widget types` for the Vijver you have.
+.vijver/
+# What `vijver widget pack` makes.
+*.zip

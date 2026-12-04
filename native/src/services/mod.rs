@@ -27,6 +27,7 @@ pub mod radios;
 pub mod stopwatch;
 pub mod weather;
 pub mod widget_backend;
+pub mod widget_dev;
 pub mod widget_watch;
 pub mod widget_install;
 pub mod sysinfo;

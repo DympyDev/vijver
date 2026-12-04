@@ -4,6 +4,14 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Added
+- Tools for widget authors, in Vijver itself (no Node needed): `vijver widget new` starts a widget from a template (optionally with a PowerShell or Node backend), `vijver widget dev` shows it in your sidebar straight from its folder until Ctrl+C, reloading it on every save with its compile errors and log in the terminal, `vijver widget check` checks it as an install would, and `vijver widget pack` zips it to share. Your editor gets TypeScript types for `nsh`, `nsh/base`, `vijver/ui` and the theme tokens, written for the Vijver you have. See [Make a widget](https://vijver-shell.app/build/make-a-widget/).
+- `vijver.com` in the release folder, so `vijver …` in a terminal waits for the command and prints its output; self-updates bring it along.
+- Widgets can use the `crypto` and `zlib` modules: hashes, random values and Web Crypto (`crypto.randomUUID()`, `crypto.subtle`), and compression.
+
+### Fixed
+- A widget taken out of the sidebar no longer leaves its view on the screen.
+
 ## [0.5.3] - 2026-12-04
 
 ### Changed

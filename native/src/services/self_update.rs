@@ -11,7 +11,8 @@
 //!   `vijver.old.exe` (Windows allows renaming a running exe, not replacing it), put
 //!   the new one in its place and start it with `after-update <pid>`: it waits for this
 //!   process to quit, then starts as usual and removes the old exe. Only the exe
-//!   changes; the package registration for notifications stays valid.
+//!   changes (and `vijver.com`, its command-line face, when the zip has one); the
+//!   package registration for notifications stays valid.
 //! - A build run from a Cargo `target` folder updates from git and cargo instead: it
 //!   still checks, but doesn't install.
 //!
@@ -269,7 +270,7 @@ fn cleanup() {
             .flatten()
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("vijver.old") && n.ends_with(".exe")))
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("vijver.old") && (n.ends_with(".exe") || n.ends_with(".com"))))
             .collect();
         if olds.iter().all(|p| std::fs::remove_file(p).is_ok() || !p.exists()) {
             break;
@@ -300,11 +301,39 @@ fn download(release: &Release) -> Result<PathBuf, String> {
         .filter_map(|i| archive.by_index(i).ok().and_then(|f| f.name().ok().map(|n| n.to_string())))
         .find(|n| n.rsplit(['/', '\\']).next() == Some("vijver.exe"))
         .ok_or("the zip has no vijver.exe")?;
-    let mut entry = archive.by_name(&name).map_err(|e| e.to_string())?;
     let exe = dir.join("vijver.exe");
-    let mut file = std::fs::File::create(&exe).map_err(|e| e.to_string())?;
-    std::io::copy(&mut entry, &mut file).map_err(|e| e.to_string())?;
+    {
+        let mut entry = archive.by_name(&name).map_err(|e| e.to_string())?;
+        let mut file = std::fs::File::create(&exe).map_err(|e| e.to_string())?;
+        std::io::copy(&mut entry, &mut file).map_err(|e| e.to_string())?;
+    }
+    // vijver.com, the command-line face (0.6 and later), beside it in the zip.
+    let console = name.strip_suffix("vijver.exe").map(|folder| format!("{folder}vijver.com"));
+    if let Some(mut entry) = console.and_then(|c| archive.by_name(&c).ok()) {
+        let mut file = std::fs::File::create(dir.join("vijver.com")).map_err(|e| e.to_string())?;
+        std::io::copy(&mut entry, &mut file).map_err(|e| e.to_string())?;
+    }
     Ok(exe)
+}
+
+/// Put the downloaded `vijver.com` beside the exe, if the release has one. Never fails
+/// the update: a `vijver widget dev` running through the old one keeps it busy, and
+/// the old one still works (it only starts vijver.exe).
+fn place_console(downloaded: &Path, exe: &Path) {
+    let new = downloaded.with_file_name("vijver.com");
+    if !new.exists() {
+        return;
+    }
+    let target = exe.with_file_name("vijver.com");
+    if std::fs::copy(&new, &target).is_ok() {
+        return;
+    }
+    // In use: move it aside (Windows allows renaming a running program) and try again.
+    let aside = exe.with_file_name(format!("vijver.old-{}.com", now_ms()));
+    let placed = std::fs::rename(&target, &aside).is_ok() && std::fs::copy(&new, &target).is_ok();
+    if !placed {
+        log::warn!("self-update: couldn't replace vijver.com; the old one still works");
+    }
 }
 
 /// Put `new` in place of the running exe, keeping the old one beside it, and start it
@@ -320,6 +349,7 @@ fn swap(new: &Path) -> Result<(), String> {
         let _ = std::fs::rename(&old, &exe);
         return Err(format!("can't put the new exe in place: {e}"));
     }
+    place_console(new, &exe);
     std::process::Command::new(&exe)
         .args(["after-update", &std::process::id().to_string()])
         .spawn()

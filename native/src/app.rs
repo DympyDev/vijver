@@ -143,12 +143,22 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
     // again.
     let widgets_revision = hub::subscribe::<u64>("widgets-revision");
     let widget_files = hub::subscribe::<crate::services::widget_watch::WidgetFiles>("widget-files");
-    let stack = move |names: fn(&Config) -> Vec<String>| {
+    // Widgets linked for development (`vijver widget dev`) head the top stack, unless
+    // a stack shows them already.
+    let dev_widgets = hub::subscribe::<crate::services::widget_dev::DevWidgets>("dev-widgets");
+    let stack = move |names: fn(&Config) -> Vec<String>, with_dev: bool| {
         view().pointer_events(PointerEvents::BoxNone).mt(px(-CARD_GAP)).child(each(
             move || {
                 let revision = widgets_revision.get().unwrap_or(0);
                 let files = widget_files.get().unwrap_or_default();
-                names(&cfg()).into_iter().map(|n| {
+                let config = cfg();
+                let mut list = names(&config);
+                if with_dev {
+                    let shown = |n: &String| config.sidebar.cards.contains(n) || config.sidebar.bottom.contains(n);
+                    let dev: Vec<String> = dev_widgets.get().unwrap_or_default().0.into_iter().filter(|n| !shown(n)).collect();
+                    list.splice(0..0, dev);
+                }
+                list.into_iter().map(|n| {
                     let generation = files.of(&n);
                     (n, revision, generation)
                 }).collect::<Vec<_>>()
@@ -171,14 +181,14 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
         .child(
             view()
                 .pointer_events(PointerEvents::BoxNone)
-                .child(stack(|c| c.sidebar.cards.clone()))
+                .child(stack(|c| c.sidebar.cards.clone(), true))
                 // Pond KeyboardFeedback: the layouts at the end of the top stack.
                 .child(card().hide_if(move || crate::osd::inline_on(cx.monitor.get().as_deref()) != Some("keyboard")).child(crate::osd::keyboard())),
         )
         .child(
             view()
                 .pointer_events(PointerEvents::BoxNone)
-                .child(stack(|c| c.sidebar.bottom.clone()))
+                .child(stack(|c| c.sidebar.bottom.clone(), false))
                 .child(crate::screenshot::preview(cx))
                 // Pond BrightnessFeedback: above the controls.
                 .child(card().hide_if(move || crate::osd::inline_on(cx.monitor.get().as_deref()) != Some("brightness")).child(crate::osd::brightness()))

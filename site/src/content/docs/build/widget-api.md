@@ -3,7 +3,7 @@ title: Widget API
 description: Make a third-party widget for Vijver's sidebar in TSX.
 ---
 
-A third-party widget is a folder with a `widget.json` and one TSX module. Vijver compiles the module itself (no Node, no build step), runs it in a sandboxed engine of its own inside its card, and gives it Vijver's theme and controls, so it looks like the built-in cards under every theme. The [Counter example](https://github.com/DympyDev/vijver/tree/main/examples/widgets/counter) is a complete one in about 40 lines, and the [Checklist](https://github.com/DympyDev/vijver/tree/main/examples/widgets/checklist) uses every `vijver/ui` component. How to make one look and behave like part of Vijver: [Widget guidelines](/build/widget-guidelines/).
+A third-party widget is a folder with a `widget.json` and one TSX module. Vijver compiles the module itself (no Node, no build step), runs it in a sandboxed engine of its own inside its card, and gives it Vijver's theme and controls, so it looks like the built-in cards under every theme. The [Counter example](https://github.com/DympyDev/vijver/tree/main/examples/widgets/counter) is a complete one in about 40 lines, and the [Checklist](https://github.com/DympyDev/vijver/tree/main/examples/widgets/checklist) uses every `vijver/ui` component. To start one, see it live in your sidebar while you write it, and pack it to share: [Make a widget](/build/make-a-widget/) (`vijver widget new`, `dev`, `check`, `pack`). How to make one look and behave like part of Vijver: [Widget guidelines](/build/widget-guidelines/).
 
 ## The folder
 
@@ -50,7 +50,7 @@ counter\
 
 ## The module
 
-The module's default export is the widget's component. It imports from three UI sets: `nsh` (views, text, signals, `Storage`, `host`, `token`, `openUrl`), `nsh/base` (controls such as `Input`) and `vijver/ui` (Vijver's own components). Style with `style={{ … }}` and theme tokens; Tailwind classes aren't available to single-module widgets.
+The module's default export is the widget's component. It imports from three UI sets: `nsh` (views, text, signals, `Storage`, `host`, `token`, `openUrl`), `nsh/base` (controls such as `Input`) and `vijver/ui` (Vijver's own components); and from the standard modules such as `crypto` (hashes, random values, Web Crypto: `crypto.randomUUID()`, `crypto.subtle`) and `zlib`. `vijver widget types` writes the TypeScript declarations of all of them for your editor ([Make a widget](/build/make-a-widget/#types-in-your-editor)). Style with `style={{ … }}` and theme tokens; Tailwind classes aren't available to single-module widgets.
 
 ```tsx
 import { host, signal, Storage, Text, token, View } from "nsh";
@@ -100,7 +100,7 @@ Both need your OK first (below).
 | from the backend | `{"type":"reply","id":1,"result":…}` or `{…,"error":"…"}` | resolves or rejects that call |
 | from the backend | `{"type":"log","message":"…"}` | a line in Vijver's log |
 
-**Live reload.** Saving a file in the widget's folder builds its card again and restarts its backend, so you see a change at once (a backend that had given up gets a fresh start). Changes under a dot folder, `data`, `cache`, `logs`, `node_modules` or `__pycache__`, and `.log`, `.tmp` and editor swap files, don't count: keep what your backend writes for itself there.
+**Live reload.** Saving a file in the widget's folder builds its card again and restarts its backend, so you see a change at once (a backend that had given up gets a fresh start). This holds for a widget in the widgets folder and for one shown with [`vijver widget dev`](/build/make-a-widget/#work-on-it) from wherever you keep it. Changes under a dot folder, `data`, `cache`, `logs`, `node_modules` or `__pycache__`, and `.log`, `.tmp`, `.zip` and editor swap files, don't count: keep what your backend writes for itself there.
 
 ## Permissions
 

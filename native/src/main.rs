@@ -26,6 +26,7 @@ mod theme;
 mod peek;
 mod toast;
 mod ui;
+mod widget_cli;
 mod widget_ui;
 mod widgets;
 
@@ -71,6 +72,11 @@ fn main() -> impl std::process::Termination {
     // session's state from stdin and exits at once; never starts the shell.
     if args.get(1).map(String::as_str) == Some("hook") {
         std::process::exit(services::claude_hooks::hook_main());
+    }
+    // `vijver widget …`: the tools for widget authors (widget_cli.rs). They run here and
+    // exit, before NSH would hand the command line to a running Vijver.
+    if args.get(1).map(String::as_str) == Some("widget") {
+        std::process::exit(widget_cli::main(&args[2..]));
     }
     // `vijver after-update <pid>`: the new exe a self-update put in place, started by
     // the old one (services/self_update.rs). It waits for that one to quit, then starts
@@ -130,6 +136,7 @@ fn main() -> impl std::process::Termination {
         widgets::publish_consents();
         services::widget_watch::init(&app, widgets::search_dirs());
         services::widget_backend::init(&app);
+        services::widget_dev::init(&app);
         services::widget_install::init(&app);
         services::brightness::init(&app);
         services::keyboard::init(&app);

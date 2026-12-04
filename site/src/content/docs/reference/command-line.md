@@ -42,3 +42,28 @@ vijver ipc app quit
 | `profile` | switch the sidebar profile |
 | `config reload` | read `config.toml` again (Vijver also does when the file changes) |
 | `app quit` | quit Vijver |
+
+## Widget tools
+
+`vijver widget` holds the tools for making widgets. Unlike `vijver ipc`, they run on their own, and only `dev` needs Vijver running. Details and a walkthrough: [Make a widget](/build/make-a-widget/).
+
+```text
+vijver widget new <folder> [--name "My widget"] [--backend powershell|node]
+vijver widget dev [folder]
+vijver widget check [folder]
+vijver widget pack [folder] [--out <folder>]
+vijver widget types [folder]
+vijver widget help
+```
+
+| Command | What it does |
+|---|---|
+| `new` | a new widget in `<folder>`, from a template, with an optional backend |
+| `dev` | show the widget in the running Vijver's sidebar from its folder until Ctrl+C, reloading it on every save; its compile errors and log show in the terminal |
+| `check` | check `widget.json` and compile the widget as Vijver would; exit code 1 when something's wrong |
+| `pack` | check it, then zip it as `<id>-<version>.zip` for *Install from .zip…* |
+| `types` | write the TypeScript declarations for your editor into `.vijver/` |
+
+## From a terminal
+
+The release folder has `vijver.com` beside `vijver.exe`. A terminal runs it for `vijver …` (Windows tries `.com` before `.exe`): it runs `vijver.exe` and waits for it, so commands print their output before the prompt comes back and leave their exit code. Shortcuts and *Start with Windows* run `vijver.exe` itself, as before. In PowerShell, type `.\vijver …` in Vijver's folder, or add the folder to your `PATH`.

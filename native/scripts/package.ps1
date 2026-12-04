@@ -1,5 +1,5 @@
 # Packs a release from native\target\release: dist\vijver-<version>-windows-x64.zip and
-# its .sha256, with vijver.exe, the sparse package and identity.ps1 (for the
+# its .sha256, with vijver.exe, vijver.com (its command-line face, src/console.rs), the sparse package and identity.ps1 (for the
 # notification features), a short read-me and the licences. The release workflow
 # (.github/workflows/release.yml) runs it after `cargo build --release`; it runs the same
 # locally.
@@ -15,6 +15,8 @@ if (-not $Version) {
 }
 $exe = "$native\target\release\vijver.exe"
 if (-not (Test-Path $exe)) { throw "No ${exe}: run cargo build --release first." }
+$console = "$native\target\release\vijver-console.exe"
+if (-not (Test-Path $console)) { throw "No ${console}: run cargo build --release first." }
 
 $name = "vijver-$Version-windows-x64"
 $dist = "$repo\dist"
@@ -23,6 +25,8 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force "$stage\package", "$stage\licenses" | Out-Null
 
 Copy-Item $exe $stage
+# A terminal runs vijver.com for "vijver …" (.COM comes before .EXE): it waits for vijver.exe.
+Copy-Item $console "$stage\vijver.com"
 Copy-Item "$native\package\AppxManifest.xml", "$native\package\logo.png" "$stage\package"
 Copy-Item "$native\scripts\identity.ps1" $stage
 Copy-Item "$repo\LICENSE" "$stage\LICENSE.txt"
@@ -37,6 +41,10 @@ folder. To start it at sign-in: Settings > System > Start with Windows.
 
 Unsigned build: on first launch Windows SmartScreen may say it protected your PC.
 Choose "More info", then "Run anyway".
+
+From a terminal in this folder, ".\vijver ipc …" controls it and ".\vijver widget …"
+helps make widgets (.\vijver widget help). Add the folder to PATH to type "vijver"
+anywhere.
 
 Notifications (the card, the center and toasts) need package identity. Turn on
 Developer Mode (Settings > System > For developers), then in this folder run:

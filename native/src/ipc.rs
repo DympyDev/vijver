@@ -15,6 +15,7 @@
 //!   vijver ipc timer start [minutes]|cancel
 //!   vijver ipc feedback volume|brightness|keyboard   (flash the indicator with the current value)
 //!   vijver ipc app quit
+//!   vijver ipc widget link <folder> <pid> | unlink <folder>   (for `vijver widget dev`)
 //!
 //! A second `vijver` hands its command line to the running one through NSH's
 //! single instance (`AppOptions::single_instance`: a named mutex and `WM_COPYDATA`)
@@ -229,6 +230,16 @@ fn dispatch(args: &[String]) {
             Err(_) => log::warn!("ipc: not a number of minutes: {minutes}"),
         },
         ["timer", "cancel"] => blocking(|| Ok(stopwatch::timer_cancel(AppHandle))),
+        // `vijver widget dev` (widget_cli.rs): load a widget from its folder while that runs.
+        ["widget", "link", dir, pid] => match pid.parse::<u32>() {
+            Ok(pid) => {
+                if let Err(e) = crate::services::widget_dev::link(std::path::Path::new(dir), pid) {
+                    log::warn!("widget dev: {e}");
+                }
+            }
+            Err(_) => log::warn!("ipc: widget link: not a process id: {pid}"),
+        },
+        ["widget", "unlink", dir] => crate::services::widget_dev::unlink(std::path::Path::new(dir)),
         ["app", "quit"] => nsh_core::element::desktop::quit(),
         _ => log::warn!("ipc: unknown command: {}", a.join(" ")),
     }

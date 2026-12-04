@@ -200,10 +200,16 @@ pub fn manifest_of(name: &str) -> Option<Value> {
     locate(name).map(|(_, m)| m)
 }
 
+/// Where a widget may be, in order: the folder it's linked from for development
+/// (`widget_dev`), then its folder in each of [`search_dirs`].
+fn candidates(name: &str) -> Vec<PathBuf> {
+    crate::services::widget_dev::dir_of(name).into_iter().chain(search_dirs().into_iter().map(|d| d.join(name))).collect()
+}
+
 /// A widget's folder and manifest: the first with a native form, else an HTML-only one.
 pub fn locate(name: &str) -> Option<(PathBuf, Value)> {
     let mut html_only = None;
-    for dir in search_dirs().into_iter().map(|d| d.join(name)) {
+    for dir in candidates(name) {
         let Some(manifest) = std::fs::read_to_string(dir.join("widget.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { continue };
         if native_entry(&dir, &manifest).is_some() {
             return Some((dir, manifest));
@@ -215,25 +221,34 @@ pub fn locate(name: &str) -> Option<(PathBuf, Value)> {
 
 pub fn find(name: &str) -> Option<Widget> {
     let mut html_only = None;
-    for dir in search_dirs().into_iter().map(|d| d.join(name)) {
+    for dir in candidates(name) {
         let Some(manifest) = std::fs::read_to_string(dir.join("widget.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { continue };
         let Some(entry) = native_entry(&dir, &manifest) else {
             // An HTML widget: a native form further on (an example) still wins.
             html_only.get_or_insert((dir, manifest));
             continue;
         };
-        let code = std::fs::read_to_string(dir.join(&entry)).map_err(|e| e.to_string()).and_then(|src| {
-            let src = with_frame(&src)?;
-            let sets: Vec<SetDescription> = ui_sets().iter().map(SetDescription::from).collect();
-            let started = std::time::Instant::now();
-            let out = nsh_bundler::compile_module(&entry, &src, &sets);
-            log::info!("widget {name}: compiled {} in {:?}", dir.join(&entry).display(), started.elapsed());
-            out
-        });
+        let started = std::time::Instant::now();
+        let code = compile(&dir, &entry);
+        log::info!("widget {name}: compiled {} in {:?}", dir.join(&entry).display(), started.elapsed());
         return Some(Widget { dir, manifest, code, html_only: false });
     }
     let (dir, manifest) = html_only?;
     Some(Widget { dir, manifest, code: Err("an HTML widget: no native (TSX) version".into()), html_only: true })
+}
+
+/// The widget folder's TSX module `entry`, compiled as Vijver runs it (in its frame);
+/// the error as text with a code frame otherwise. `vijver widget check` uses it too.
+pub fn compile(dir: &std::path::Path, entry: &str) -> Result<String, String> {
+    let src = std::fs::read_to_string(dir.join(entry)).map_err(|e| format!("{entry}: {e}"))?;
+    let src = with_frame(&src)?;
+    let sets: Vec<SetDescription> = ui_sets().iter().map(SetDescription::from).collect();
+    nsh_bundler::compile_module(entry, &src, &sets)
+}
+
+/// The TSX module a widget folder runs, as [`native_entry`] picks it.
+pub fn entry_of(dir: &std::path::Path, manifest: &Value) -> Option<String> {
+    native_entry(dir, manifest)
 }
 
 /// A widget module exports its component (`export default function Counter()`);
@@ -789,9 +804,10 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
         move || {
             if let Some(k) = key.borrow_mut().take() {
                 set_height(&k, None);
-                spawn(async move {
-                    let _ = run_on_main_thread(move || stop(k)).await;
-                });
+                // Queued now, not from a task: a task would belong to this card,
+                // which is going, and be cancelled before it ran, leaving the
+                // widget's window on screen. Dropping the result doesn't cancel it.
+                drop(run_on_main_thread(move || stop(k)));
             }
         }
     });
@@ -923,9 +939,10 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
         .into_element()
 }
 
-/// The native widgets there are (folder names with a `widget.json`), the user's first.
+/// The native widgets there are (folder names with a `widget.json`): the ones linked
+/// for development, then the user's, then the examples (debug builds).
 pub fn installed() -> Vec<String> {
-    let mut out = Vec::new();
+    let mut out = crate::services::widget_dev::ids();
     for dir in search_dirs() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for e in entries.flatten() {

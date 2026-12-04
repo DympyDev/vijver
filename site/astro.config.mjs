@@ -57,6 +57,7 @@ export default defineConfig({
             {
                 label: 'Build',
                 items: [
+                    { label: 'Make a widget', slug: 'build/make-a-widget' },
                     { label: 'Widget API', slug: 'build/widget-api' },
                     { label: 'Widget guidelines', slug: 'build/widget-guidelines' },
                     { label: 'From source', slug: 'build/from-source' },
