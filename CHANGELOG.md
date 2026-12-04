@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-04
+
 ### Added
 - Settings → Appearance lists the themes you installed from theme links (*Installed from theme links*), with when, Use and Remove.
 
