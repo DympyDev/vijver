@@ -16,7 +16,7 @@ use nsh_core::{TouchEvent, TouchPhase};
 use nsh_core::prelude::*;
 use serde_json::Value;
 
-use super::controls::{accordion, choice, nav_row, pill, ui};
+use super::controls::{accordion, choice, icon_pill, nav_row, pill, quiet_button, ui};
 use super::derive::{self, Kind, Meta};
 use crate::theme::{self, Draft, Summary, Tokens};
 use crate::ui::*;
@@ -408,63 +408,7 @@ fn aside(ed: Ed, on_close: impl Fn() + Copy + 'static) -> View {
             .line_height(px(17.0))
             .opacity(0.55),
         )
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(6.0))
-                .child(
-                    pill(move || SharedString::from(if has_id() { "Save" } else { "Save theme" }), true, move || {
-                        if ed.dirty() || !has_id() {
-                            ed.save(false)
-                        }
-                    })
-                    .opacity(move || if ed.dirty() || !has_id() { 1.0f32 } else { 0.4 }),
-                )
-                .child(pill("Save as new", false, move || ed.save(true)).hide_if(move || !has_id()))
-                .child(pill("Undo", false, move || ed.step(true)).opacity(move || if ed.undo.with(|u| u.is_empty()) { 0.4f32 } else { 1.0 }))
-                .child(pill("Redo", false, move || ed.step(false)).hide_if(move || ed.redo.with(|r| r.is_empty())))
-                .child(pill("Copy JSON", false, move || match theme::copy(&ed.draft.get_untracked()) {
-                    Ok(()) => ed.flash("Copied as JSON".into()),
-                    Err(e) => ed.flash(e),
-                }))
-                .child(pill("Paste JSON", false, move || match theme::paste() {
-                    Ok(pasted) => {
-                        // Pasting into a theme of yours replaces its contents (it keeps its
-                        // id, so Save overwrites it); anything else becomes a new theme.
-                        let current = ed.draft.get_untracked();
-                        let own = current.id.is_some() && current.user;
-                        let id = if own { current.id.clone() } else { None };
-                        let extends = pasted.extends.clone().filter(|b| Some(b) != id.as_ref()).or(current.extends.clone());
-                        ed.last_change.set(None);
-                        ed.change("paste", |d| *d = Draft { id, user: own, extends, ..pasted });
-                        ed.last_change.set(None);
-                        ed.saved.set(None);
-                        ed.flash(if own { "Pasted; save to replace this theme".into() } else { "Pasted; save to keep it".into() });
-                    }
-                    Err(e) => ed.flash(e),
-                }))
-                .child(pill("Themes folder", false, || {
-                    if let Err(e) = theme::open_folder() {
-                        log::warn!("themes folder: {e}");
-                    }
-                }))
-                .child(
-                    pill(move || SharedString::from(if ed.confirm_delete.get() { "Click again to delete" } else { "Delete" }), false, move || {
-                        if !ed.confirm_delete.get_untracked() {
-                            ed.confirm_delete.set(true);
-                            set_timeout(Duration::from_secs(3), move || ed.confirm_delete.set(false));
-                            return;
-                        }
-                        let Some(id) = ed.draft.with_untracked(|d| d.id.clone()) else { return };
-                        match theme::delete(&id) {
-                            Ok(()) => on_close(),
-                            Err(e) => ed.flash(e),
-                        }
-                    })
-                    .hide_if(move || !own_theme()),
-                ),
-        )
+        .child(actions(ed, has_id, own_theme, on_close))
         .child(
             ui(
                 move || {
@@ -480,6 +424,102 @@ fn aside(ed: Ed, on_close: impl Fn() + Copy + 'static) -> View {
 }
 
 /// Text that's hard to read on its background: one line per pair, opening its section.
+/// The editor's buttons, in two rows that keep their place: saving and undo/redo, then
+/// the lesser ones (the clipboard, the folder, Delete). Delete asks in its own row,
+/// which its question replaces until you answer.
+fn actions(ed: Ed, has_id: impl Fn() -> bool + Copy + 'static, own_theme: impl Fn() -> bool + Copy + 'static, on_close: impl Fn() + Copy + 'static) -> View {
+    let copy_json = move || match theme::copy(&ed.draft.get_untracked()) {
+        Ok(()) => ed.flash("Copied as JSON".into()),
+        Err(e) => ed.flash(e),
+    };
+    let paste_json = move || match theme::paste() {
+        Ok(pasted) => {
+            // Pasting into a theme of yours replaces its contents (it keeps its id, so
+            // Save overwrites it); anything else becomes a new theme.
+            let current = ed.draft.get_untracked();
+            let own = current.id.is_some() && current.user;
+            let id = if own { current.id.clone() } else { None };
+            let extends = pasted.extends.clone().filter(|b| Some(b) != id.as_ref()).or(current.extends.clone());
+            ed.last_change.set(None);
+            ed.change("paste", |d| *d = Draft { id, user: own, extends, ..pasted });
+            ed.last_change.set(None);
+            ed.saved.set(None);
+            ed.flash(if own { "Pasted; save to replace this theme".into() } else { "Pasted; save to keep it".into() });
+        }
+        Err(e) => ed.flash(e),
+    };
+    let delete = move || {
+        ed.confirm_delete.set(false);
+        let Some(id) = ed.draft.with_untracked(|d| d.id.clone()) else { return };
+        match theme::delete(&id) {
+            Ok(()) => on_close(),
+            Err(e) => ed.flash(e),
+        }
+    };
+    let can_save = move || ed.dirty() || !has_id();
+
+    let main = view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            pill(move || SharedString::from(if has_id() { "Save" } else { "Save theme" }), true, move || {
+                if can_save() {
+                    ed.save(false)
+                }
+            })
+            .opacity(move || if can_save() { 1.0f32 } else { 0.4 }),
+        )
+        .child(pill("Save as new", false, move || ed.save(true)).hide_if(move || !has_id()))
+        .child(view().flex_1())
+        .child(icon_pill("editor-undo", "Undo (Ctrl+Z)", move || ed.undo.with(|u| !u.is_empty()), move || ed.step(true)))
+        .child(icon_pill("editor-redo", "Redo (Ctrl+Y)", move || ed.redo.with(|r| !r.is_empty()), move || ed.step(false)));
+
+    let lesser = view()
+        .flex_row()
+        .flex_1()
+        .items_center()
+        .child(quiet_button("Copy JSON", false, copy_json))
+        .child(quiet_button("Paste JSON", false, paste_json))
+        .child(quiet_button("Folder", false, || {
+            if let Err(e) = theme::open_folder() {
+                log::warn!("themes folder: {e}");
+            }
+        }))
+        .child(view().flex_1())
+        .child(quiet_button("Delete", true, move || ed.confirm_delete.set(true)).hide_if(move || !own_theme()));
+    let question = view()
+        .flex_row()
+        .flex_1()
+        .items_center()
+        .gap(px(4.0))
+        .child(ui("Delete this theme?", 12.0).px(px(8.0)).opacity(0.75))
+        .child(view().flex_1())
+        .child(quiet_button("Cancel", false, move || ed.confirm_delete.set(false)))
+        .child(
+            view()
+                .h(px(28.0))
+                .px(px(10.0))
+                .justify_center()
+                .rounded(px(8.0))
+                .bg(tok(|t| fade(t.status_danger, 0.16)))
+                .hover(|s| s.bg(tok(|t| fade(t.status_danger, 0.26))))
+                .on_press(delete)
+                .child(ui("Delete", 12.0).font_weight(FontWeight::SEMIBOLD).text_color(tok(|t| t.status_danger))),
+        );
+
+    view()
+        .gap(px(8.0))
+        .child(main)
+        .child(
+            view()
+                .h(px(28.0))
+                .flex_row()
+                .child(lesser.hide_if(move || ed.confirm_delete.get()))
+                .child(question.hide_if(move || !ed.confirm_delete.get())),
+        )
+}
+
 fn contrast_notes(ed: Ed) -> View {
     let low = computed(move || {
         ed.full_memo.with(|t| super::palette::low_contrast(t).into_iter().map(|(p, r)| (p.label, p.text, p.section, r)).collect::<Vec<_>>())

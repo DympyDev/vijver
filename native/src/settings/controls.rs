@@ -181,3 +181,50 @@ pub fn pill(label: impl IntoReactive<SharedString>, primary: bool, on_press: imp
         .on_press(on_press)
         .child(ui(label, 13.0).font_weight(FontWeight::MEDIUM).text_color(move || if primary { theme().on_accent } else { theme().text }))
 }
+
+/// A round button with an icon, as tall as a [`pill`], named by a tooltip. Faint and
+/// inert while `enabled` says no, so it keeps its place instead of coming and going.
+pub fn icon_pill(name: &'static str, tip_text: &'static str, enabled: impl Fn() -> bool + Copy + 'static, on_press: impl Fn() + 'static) -> View {
+    view()
+        .w(px(36.0))
+        .h(px(36.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(100.0))
+        .bg(tok(|t| fade(t.panel_text, 0.08)))
+        .opacity(move || if enabled() { 1.0f32 } else { 0.4 })
+        .hover(move |s| s.opacity(0.9))
+        .on_press(move || {
+            if enabled() {
+                on_press()
+            }
+        })
+        .tooltip(tip(tip_text))
+        .child(icon(name, 18.0, tok(|t| t.text)))
+}
+
+/// A small text button without a fill until hovered, for the actions next to the main
+/// ones; `danger` colours it as a status warning that it destroys something.
+pub fn quiet_button(label: impl IntoReactive<SharedString>, danger: bool, on_press: impl Fn() + 'static) -> View {
+    view()
+        .h(px(28.0))
+        .px(px(8.0))
+        .justify_center()
+        .rounded(px(8.0))
+        .hover(|s| s.bg(tok(|t| fade(t.panel_text, 0.08))))
+        .on_press(on_press)
+        .child(ui(label, 12.0).font_weight(FontWeight::MEDIUM).text_color(move || if danger { theme().status_danger } else { theme().text }).opacity(if danger { 1.0f32 } else { 0.75 }))
+}
+
+/// A tooltip: one line on the panel's fill.
+pub fn tip(text: &'static str) -> AnyElement {
+    view()
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(move || px(theme().panel_radius))
+        .bg(tok(|t| t.panel_fill))
+        .border_1()
+        .border_color(tok(|t| t.panel_outline))
+        .child(ui(text, 12.0).text_color(tok(|t| t.panel_text)))
+        .into_element()
+}

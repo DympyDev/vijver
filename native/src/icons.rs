@@ -204,6 +204,22 @@ pub const ICONS: &[(&str, [&str; 6])] = &[
         include_str!("../assets/icons/duotone/eco.svg"),
     ]),
     ("eco-active", [include_str!("../assets/icons/fixed/eco-active.svg"), include_str!("../assets/icons/fixed/eco-active.svg"), include_str!("../assets/icons/fixed/eco-active.svg"), include_str!("../assets/icons/fixed/eco-active.svg"), include_str!("../assets/icons/fixed/eco-active.svg"), include_str!("../assets/icons/fixed/eco-active.svg")]),
+    ("editor-redo", [
+        include_str!("../assets/icons/thin/editor-redo.svg"),
+        include_str!("../assets/icons/light/editor-redo.svg"),
+        include_str!("../assets/icons/regular/editor-redo.svg"),
+        include_str!("../assets/icons/bold/editor-redo.svg"),
+        include_str!("../assets/icons/fill/editor-redo.svg"),
+        include_str!("../assets/icons/duotone/editor-redo.svg"),
+    ]),
+    ("editor-undo", [
+        include_str!("../assets/icons/thin/editor-undo.svg"),
+        include_str!("../assets/icons/light/editor-undo.svg"),
+        include_str!("../assets/icons/regular/editor-undo.svg"),
+        include_str!("../assets/icons/bold/editor-undo.svg"),
+        include_str!("../assets/icons/fill/editor-undo.svg"),
+        include_str!("../assets/icons/duotone/editor-undo.svg"),
+    ]),
     ("ethernet", [
         include_str!("../assets/icons/thin/ethernet.svg"),
         include_str!("../assets/icons/light/ethernet.svg"),

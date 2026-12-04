@@ -4,6 +4,9 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Changed
+- The theme editor's buttons are two rows that stay put: Save, Save as new and undo/redo arrows, then Copy JSON, Paste JSON, Folder and Delete. Delete asks *Delete this theme?* in its own row instead of growing into a new one, and Redo no longer appears and disappears.
+
 ### Fixed
 - A long theme name in Settings → Appearance ends in an ellipsis instead of running into the next tile.
 

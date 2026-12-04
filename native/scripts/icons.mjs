@@ -95,6 +95,9 @@ const MAP = {
     "install-cross": "x-circle",
     "screenshot-close": "x",
     "screenshot-copy": "copy",
+    // Theme editor
+    "editor-undo": "arrow-u-up-left",
+    "editor-redo": "arrow-u-up-right",
     // Quick toggles
     "qt-wifi": "wifi-high",
     "qt-bluetooth": "bluetooth",
