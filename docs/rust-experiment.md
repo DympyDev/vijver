@@ -7,7 +7,7 @@
 
 Branch `feature/rust-experiment`, started 2026-11-27. The question: what would a fully native Rust Vijver be like —
 faster and lighter than Tauri + WebView2, and would it change how third-party widgets work for the better? The
-prototype is in [`native/`](../native/README.md); the Tauri app is untouched.
+prototype is in [`native/`](../app/README.md) (now `app/`); the Tauri app is untouched.
 
 ## The pick: NSH
 

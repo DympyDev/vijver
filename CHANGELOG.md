@@ -1,6 +1,6 @@
 # Changelog
 
-What changed in each release of Vijver. Versions follow [semantic versioning](https://semver.org): below 1.0, a minor version (0.2.0) brings features and may change config or behaviour, and a patch version (0.2.1) only fixes. A release is cut with `native/scripts/release.ps1` (see the README's Releases section), which turns *Unreleased* into the new version; its section becomes the GitHub release's notes.
+What changed in each release of Vijver. Versions follow [semantic versioning](https://semver.org): below 1.0, a minor version (0.2.0) brings features and may change config or behaviour, and a patch version (0.2.1) only fixes. A release is cut with `app/scripts/release.ps1` (see the README's Releases section), which turns *Unreleased* into the new version; its section becomes the GitHub release's notes.
 
 ## [Unreleased]
 
@@ -9,9 +9,13 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 - Settings' segmented choices (Every screen or Main screen, Show or Hide, …) work from the keyboard: Tab to them, the arrow keys between the options, Space or Return to pick.
 - Less work while idle: the Bluetooth panel only animates while a device connects or it searches, and the sidebar's collapse animation runs on the display's frames.
 - Built on NSH 0.8.1 (from a build of early 0.8 development): a week of its performance and bug fixes, among them lower memory use on Windows (DirectWrite layouts and Direct2D resources are released when no longer needed) and tooltips placed right next to a sidebar.
+- A widget that can't run says why on its card: "Not installed", "Needs a TSX version" (an HTML widget from before 0.1) or "Compile error" (the details are in the log). Installing an HTML-only widget is refused with that reason, and widget.json's old `native.entry` / `native.capabilities` are no longer read: `entry` and `capabilities` are.
+- Pin apps on an empty Shortcuts card opens its page in Settings, where you pick them, instead of config.toml.
+- Building from source: the app's folder is `app/` (it was `native/`, from when a Tauri app lived beside it). After moving an existing checkout's build output along, run `cargo clean -p vijver` once.
 
 ### Fixed
 - A widget whose default export isn't `export default function Name() {…}` runs too: `export default Name;`, an arrow function or an anonymous one.
+- An empty Shortcuts card no longer shows its slot dots through the Pin apps button.
 
 ## [0.6.0] - 2026-12-04
 

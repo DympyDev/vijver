@@ -1,0 +1,463 @@
+//! Widget programs and backends (API 3), for TSX widgets, with the widget side over
+//! NSH's host channel (`widgets.rs` wires it):
+//!
+//! - `await host.call("exec", { program, args })` → `{ code, stdout, stderr, timedOut }`:
+//!   a program in the manifest's `permissions.exec` (a name on PATH or an absolute .exe),
+//!   no shell, no window, at most 30 s, output capped; only after you allowed it.
+//! - A `"backend": { "program", "args" }` runs while the widget is in the sidebar and
+//!   allowed, in its folder, without a window, in a job object that ends it with
+//!   Vijver; it restarts when the widget's files change (`widget_watch`) and after a
+//!   crash (1, 2, 4 … 30 s), and gives up after 5 quick crashes in a row. JSON
+//!   lines (the site's Widget API page): `{"type":"state","data":…}` reaches the widget as
+//!   `host.on("backend", …)`; `await host.call("backend.call", { method, params })`
+//!   sends `{"type":"request",…}` and resolves with its `reply`; settings go to it at
+//!   start and on every change.
+//!
+//! Published: `widget-backends` (status per widget).
+
+use std::collections::{BTreeMap, HashMap};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectExtendedLimitInformation, SetInformationJobObject,
+};
+
+use crate::hub as state;
+use crate::widgets::{Asks, Consent, Consents};
+
+const NO_WINDOW: u32 = 0x0800_0000;
+/// Most a program's output may be (more is cut off).
+const OUTPUT_MAX: usize = 2 * 1024 * 1024;
+const EXEC_TIMEOUT: Duration = Duration::from_secs(30);
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// A run shorter than this counts as a crash in a row.
+const QUICK: Duration = Duration::from_secs(30);
+const MAX_QUICK_CRASHES: u32 = 5;
+
+/// A widget the sidebar shows, with its folder and manifest, if you allowed it.
+fn allowed(name: &str) -> Result<(PathBuf, Value), String> {
+    let (dir, manifest) = crate::widgets::locate(name).ok_or("no such widget")?;
+    let consents = state::get::<Consents>("widget-consents").unwrap_or_default();
+    if crate::widgets::consent_of(name, &manifest, &consents) != Consent::Granted {
+        return Err("allow this widget's permissions in Settings first".into());
+    }
+    Ok((dir, manifest))
+}
+
+// ---------- exec ----------
+
+/// A program on PATH (`<name>.exe`).
+fn on_path(name: &str) -> Option<PathBuf> {
+    let file = if name.to_ascii_lowercase().ends_with(".exe") { name.to_string() } else { format!("{name}.exe") };
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(&file)).find(|p| p.is_file())
+}
+
+/// The program to start, if the widget may run `program`.
+fn resolve(program: &str, allow: &[String]) -> Result<PathBuf, String> {
+    let norm = |s: &str| s.replace('\\', "/").to_ascii_lowercase();
+    let wanted = norm(program);
+    for entry in allow {
+        let e = norm(entry);
+        let bare = |s: &str| s.trim_end_matches(".exe").to_string();
+        if std::path::Path::new(entry).is_absolute() {
+            if e == wanted {
+                return Ok(PathBuf::from(entry));
+            }
+        } else if bare(&e) == bare(&wanted) {
+            return on_path(entry).ok_or_else(|| format!("{entry} isn't installed (not found on PATH)"));
+        }
+    }
+    Err(format!("{program} isn't in this widget's permissions.exec"))
+}
+
+/// Run an allowed program with arguments (no shell, no window), for at most 30 s.
+/// Blocking: run it on a thread.
+pub fn exec(name: &str, program: &str, args: &[String]) -> Result<Value, String> {
+    let (_, manifest) = allowed(name)?;
+    if args.len() > 64 || args.iter().any(|a| a.len() > 4096 || a.contains('\0')) {
+        return Err("too many or too long arguments".into());
+    }
+    let exe = resolve(program, &Asks::of(&manifest).exec)?;
+    let mut child = Command::new(&exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("couldn't start {program}: {e}"))?;
+    // Read both pipes while waiting, so a chatty program can't block on a full pipe.
+    let read = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.by_ref().take(OUTPUT_MAX as u64).read_to_end(&mut buf);
+                let _ = std::io::copy(&mut p, &mut std::io::sink()); // drain the rest
+            }
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    };
+    let out = read(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let err = read(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let deadline = Instant::now() + EXEC_TIMEOUT;
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s),
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                timed_out = true;
+                break child.wait().ok();
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(30)),
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    Ok(json!({
+        "code": status.and_then(|s| s.code()).unwrap_or(-1),
+        "stdout": out.join().unwrap_or_default(),
+        "stderr": err.join().unwrap_or_default(),
+        "timedOut": timed_out,
+    }))
+}
+
+// ---------- backends ----------
+
+type Pending = Arc<Mutex<HashMap<u64, Sender<Result<Value, String>>>>>;
+
+struct Proc {
+    child: Child,
+    stdin: Arc<Mutex<ChildStdin>>,
+    pending: Pending,
+    /// The command line it was started with and its files' generation: a different one
+    /// restarts it.
+    key: String,
+    started: Instant,
+    /// The settings last sent, to send changes only.
+    settings: Value,
+}
+
+/// A backend's state, for the card ("failed": it gave up).
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Status {
+    /// "running", "restarting" (waiting to start again) or "failed" (gave up).
+    pub status: String,
+    pub error: String,
+    pub restarts: u32,
+}
+
+/// Every widget's backend status by widget name, published as `widget-backends`.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Statuses(pub BTreeMap<String, Status>);
+
+#[derive(Default)]
+struct Supervisor {
+    running: HashMap<String, Proc>,
+    status: BTreeMap<String, Status>,
+    /// Crashes in a row, when to try again, and for which command line.
+    crashes: HashMap<String, (u32, Instant, String)>,
+}
+
+static SUP: Mutex<Option<Supervisor>> = Mutex::new(None);
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// The job every backend runs in: closing Vijver closes it, which ends them all.
+fn job() -> Option<HANDLE> {
+    static JOB: OnceLock<Option<isize>> = OnceLock::new();
+    JOB.get_or_init(|| {
+        // SAFETY: a job object of our own, with an info struct of the size we pass.
+        unsafe {
+            let job = CreateJobObjectW(None, None).ok()?;
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info as *const _ as _, std::mem::size_of_val(&info) as u32).ok()?;
+            Some(job.0 as isize)
+        }
+    })
+    .map(|h| HANDLE(h as *mut _))
+}
+
+/// Settings as the widget sees them: saved values, else the manifest's defaults.
+fn settings_for(name: &str, manifest: &Value) -> Value {
+    let saved = crate::config::current().widgets.get(name).cloned().unwrap_or_default();
+    let mut out = serde_json::Map::new();
+    for s in manifest.get("settings").and_then(Value::as_array).into_iter().flatten() {
+        let Some(key) = s["key"].as_str() else { continue };
+        let value = saved.get(key).and_then(|v| serde_json::to_value(v).ok()).unwrap_or_else(|| s["default"].clone());
+        out.insert(key.to_string(), value);
+    }
+    Value::Object(out)
+}
+
+fn send(stdin: &Arc<Mutex<ChildStdin>>, message: &Value) -> Result<(), String> {
+    let mut w = stdin.lock().unwrap();
+    writeln!(w, "{message}").and_then(|_| w.flush()).map_err(|e| format!("backend isn't listening: {e}"))
+}
+
+/// (program, args) of a manifest's backend.
+fn backend_of(manifest: &Value) -> Option<(String, Vec<String>)> {
+    let b = manifest.get("backend")?;
+    let program = b.get("program")?.as_str()?.to_string();
+    let args = b.get("args").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    Some((program, args))
+}
+
+/// Why a backend can't be used, if it can't: the program must be a name on PATH or an
+/// .exe inside the widget's folder, with at most 32 short arguments (as plugins.rs).
+fn backend_problem(program: &str, args: &[String], dir: &std::path::Path) -> Option<String> {
+    let name = !program.is_empty() && program.len() <= 64 && program.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'));
+    let inside = !program.contains("..") && !std::path::Path::new(program).is_absolute();
+    let local = inside && program.to_ascii_lowercase().ends_with(".exe") && dir.join(program).is_file();
+    if !name && !local {
+        return Some(format!("\"{program}\" isn't a program name or an .exe in the widget's folder"));
+    }
+    if args.len() > 32 || args.iter().any(|a| a.len() > 1024 || a.contains('\0')) {
+        return Some("at most 32 arguments of 1024 characters".into());
+    }
+    None
+}
+
+fn start(name: &str, dir: &std::path::Path, manifest: &Value, key: String) -> Result<Proc, String> {
+    let (program, args) = backend_of(manifest).ok_or("no backend")?;
+    if let Some(problem) = backend_problem(&program, &args, dir) {
+        return Err(problem);
+    }
+    let local = dir.join(&program);
+    let exe = if program.to_ascii_lowercase().ends_with(".exe") && local.is_file() {
+        local
+    } else {
+        on_path(&program).ok_or_else(|| format!("{program} isn't installed (not found on PATH)"))?
+    };
+    let mut child = Command::new(exe)
+        .args(&args)
+        .current_dir(dir)
+        .env("VIJVER_WIDGET_ID", crate::widgets::widget_id(name, manifest))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("couldn't start {program}: {e}"))?;
+    if let Some(job) = job() {
+        // SAFETY: the child's process handle is valid while `child` lives.
+        unsafe {
+            let _ = AssignProcessToJobObject(job, HANDLE(child.as_raw_handle()));
+        }
+    }
+    let stdin = Arc::new(Mutex::new(child.stdin.take().ok_or("no stdin")?));
+    let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
+
+    // stdout: JSON lines.
+    let (out, pend, id) = (child.stdout.take().ok_or("no stdout")?, pending.clone(), name.to_string());
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).lines() {
+            let Ok(line) = line else { break };
+            let Ok(m) = serde_json::from_str::<Value>(line.trim()) else {
+                if !line.trim().is_empty() {
+                    log::warn!("widget {id} backend: not JSON: {}", line.chars().take(200).collect::<String>());
+                }
+                continue;
+            };
+            match m["type"].as_str() {
+                Some("state") => crate::widgets::backend_state(&id, m["data"].clone()),
+                Some("reply") => {
+                    if let Some(tx) = m["id"].as_u64().and_then(|n| pend.lock().unwrap().remove(&n)) {
+                        let _ = tx.send(match m.get("error") {
+                            Some(e) if !e.is_null() => Err(e.as_str().map(str::to_string).unwrap_or_else(|| e.to_string())),
+                            _ => Ok(m["result"].clone()),
+                        });
+                    }
+                }
+                Some("log") => log::info!("widget {id}: {}", m["message"].as_str().unwrap_or("").chars().take(500).collect::<String>()),
+                _ => {}
+            }
+        }
+        // Gone: fail whatever is still waiting.
+        for (_, tx) in pend.lock().unwrap().drain() {
+            let _ = tx.send(Err("the backend stopped".into()));
+        }
+    });
+    // stderr: to the log (the first 200 lines of a run).
+    let (err, id) = (child.stderr.take().ok_or("no stderr")?, name.to_string());
+    std::thread::spawn(move || {
+        for line in BufReader::new(err).lines().map_while(Result::ok).take(200) {
+            log::warn!("widget {id} backend: {}", line.chars().take(500).collect::<String>());
+        }
+    });
+
+    let settings = settings_for(name, manifest);
+    send(&stdin, &json!({ "type": "settings", "data": settings }))?;
+    log::info!("widget {name}: backend started ({key})");
+    Ok(Proc { child, stdin, pending, key, started: Instant::now(), settings })
+}
+
+fn stop(name: &str, mut p: Proc) {
+    let _ = p.child.kill();
+    let _ = p.child.wait();
+    for (_, tx) in p.pending.lock().unwrap().drain() {
+        let _ = tx.send(Err("the backend stopped".into()));
+    }
+    log::info!("widget {name}: backend stopped");
+}
+
+/// One pass: start what should run, stop what shouldn't, notice crashes.
+fn reconcile(sup: &mut Supervisor) {
+    let config = crate::config::current();
+    let consents = state::get::<Consents>("widget-consents").unwrap_or_default();
+    // Shown, allowed widgets with a backend: (folder, manifest, command line and the
+    // generation of its files, so an edit restarts it). Shown: in the sidebar, or
+    // linked for development (`vijver widget dev`), which shows it.
+    let dev = super::widget_dev::ids();
+    let wanted: HashMap<String, (PathBuf, Value, String)> = config
+        .sidebar
+        .cards
+        .iter()
+        .chain(&config.sidebar.bottom)
+        .chain(&dev)
+        .filter_map(|name| {
+            let (dir, manifest) = crate::widgets::locate(name)?;
+            let (program, args) = backend_of(&manifest)?;
+            (crate::widgets::consent_of(name, &manifest, &consents) == Consent::Granted)
+                .then(|| {
+                    let command = std::iter::once(program).chain(args).collect::<Vec<_>>().join(" ");
+                    (name.clone(), (dir, manifest, format!("{command} · files {}", super::widget_watch::generation(name))))
+                })
+        })
+        .collect();
+
+    // Stop the unwanted and the changed; collect the crashed.
+    let names: Vec<String> = sup.running.keys().cloned().collect();
+    for name in names {
+        let outdated = wanted.get(&name).is_none_or(|(_, _, key)| *key != sup.running[&name].key);
+        if outdated {
+            if let Some(p) = sup.running.remove(&name) {
+                stop(&name, p);
+            }
+            sup.crashes.remove(&name);
+            sup.status.remove(&name);
+            continue;
+        }
+        let exited = sup.running.get_mut(&name).and_then(|p| p.child.try_wait().ok().flatten());
+        if let Some(code) = exited {
+            let p = sup.running.remove(&name).unwrap();
+            let quick = p.started.elapsed() < QUICK;
+            let (n, _, _) = sup.crashes.get(&name).cloned().unwrap_or((0, Instant::now(), String::new()));
+            let n = if quick { n + 1 } else { 1 };
+            let error = format!("stopped with exit code {}", code.code().unwrap_or(-1));
+            log::warn!("widget {name}: backend {error}");
+            let delay = Duration::from_secs(1u64 << (n - 1).min(5)).min(Duration::from_secs(30));
+            sup.crashes.insert(name.clone(), (n, Instant::now() + delay, p.key.clone()));
+            let failed = n >= MAX_QUICK_CRASHES;
+            sup.status.insert(name.clone(), Status { status: if failed { "failed" } else { "restarting" }.into(), error, restarts: n });
+        }
+    }
+    // Start the wanted that aren't running (after any back-off).
+    for (name, (dir, manifest, key)) in &wanted {
+        if sup.running.contains_key(name) {
+            continue;
+        }
+        if let Some((n, at, k)) = sup.crashes.get(name) {
+            if *k == *key && (*n >= MAX_QUICK_CRASHES || Instant::now() < *at) {
+                continue;
+            }
+        }
+        match start(name, dir, manifest, key.clone()) {
+            Ok(p) => {
+                let restarts = sup.crashes.get(name).map_or(0, |c| c.0);
+                sup.running.insert(name.clone(), p);
+                sup.status.insert(name.clone(), Status { status: "running".into(), error: String::new(), restarts });
+            }
+            Err(e) => {
+                log::warn!("widget {name}: {e}");
+                let n = sup.crashes.get(name).map_or(0, |c| c.0) + 1;
+                sup.crashes.insert(name.clone(), (n, Instant::now() + Duration::from_secs(30), key.clone()));
+                sup.status.insert(name.clone(), Status { status: if n >= MAX_QUICK_CRASHES { "failed" } else { "restarting" }.into(), error: e, restarts: n });
+            }
+        }
+    }
+    // Settings changes go to running backends.
+    for (name, p) in sup.running.iter_mut() {
+        if let Some((_, manifest, _)) = wanted.get(name) {
+            let now = settings_for(name, manifest);
+            if now != p.settings {
+                let _ = send(&p.stdin, &json!({ "type": "settings", "data": now }));
+                p.settings = now;
+            }
+        }
+    }
+    sup.status.retain(|name, _| wanted.contains_key(name));
+}
+
+pub fn init() {
+    *SUP.lock().unwrap() = Some(Supervisor::default());
+    std::thread::spawn(move || {
+        let mut last: Option<Statuses> = None;
+        loop {
+            let status = {
+                let mut guard = SUP.lock().unwrap();
+                let sup = guard.as_mut().unwrap();
+                reconcile(sup);
+                Statuses(sup.status.clone())
+            };
+            if last.as_ref() != Some(&status) {
+                state::publish("widget-backends", &status);
+                last = Some(status);
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+}
+
+/// Call a method on a widget's backend: its reply's result (or its error). Blocking.
+pub fn call(name: &str, method: &str, params: Value) -> Result<Value, String> {
+    allowed(name)?;
+    let (stdin, pending) = {
+        let guard = SUP.lock().unwrap();
+        let p = guard.as_ref().and_then(|s| s.running.get(name)).ok_or("the backend isn't running")?;
+        (p.stdin.clone(), p.pending.clone())
+    };
+    let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = channel();
+    pending.lock().unwrap().insert(n, tx);
+    send(&stdin, &json!({ "type": "request", "id": n, "method": method, "params": params }))?;
+    match rx.recv_timeout(CALL_TIMEOUT) {
+        Ok(r) => r,
+        Err(_) => {
+            pending.lock().unwrap().remove(&n);
+            Err("the backend didn't answer within 30 s".into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn programs_must_be_listed() {
+        assert!(resolve("powershell", &["docker".to_string()]).is_err());
+        assert!(resolve("cmd", &[]).is_err());
+        // Listed by name: found on PATH (System32's where.exe is always there).
+        assert!(resolve("where", &["where".to_string()]).is_ok());
+        assert!(resolve("WHERE.exe", &["where".to_string()]).is_ok());
+    }
+
+    #[test]
+    fn backends_are_a_name_or_a_local_exe() {
+        let dir = std::env::temp_dir();
+        assert!(backend_problem("powershell", &["-File".into(), "b.ps1".into()], &dir).is_none());
+        assert!(backend_problem("..\\evil.exe", &[], &dir).is_some());
+        assert!(backend_problem("C:\\Windows\\System32\\cmd.exe", &[], &dir).is_some());
+    }
+}

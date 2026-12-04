@@ -4,15 +4,15 @@
 # releases/latest/download/<id>.json always names the newest (the widgets' `updates`,
 # and Settings → Sidebar → From Vijver, read it).
 #
-#   pwsh widgets/build.ps1        after cargo build --release in native/
-param([string]$Native = "$PSScriptRoot\..\native\target\release")
+#   pwsh widgets/build.ps1        after cargo build --release in app/
+param([string]$App = "$PSScriptRoot\..\app\target\release")
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $out = "$repo\dist\widgets"
 # The console face, so pack's output and exit code come through (vijver.exe is windowed).
-$vijver = Join-Path $Native 'vijver-console.exe'
-if (-not (Test-Path $vijver)) { throw "No ${vijver}: run cargo build --release in native/ first." }
-$repository = (Select-String -Path "$repo\native\Cargo.toml" -Pattern '^repository = "([^"]+)"').Matches[0].Groups[1].Value
+$vijver = Join-Path $App 'vijver-console.exe'
+if (-not (Test-Path $vijver)) { throw "No ${vijver}: run cargo build --release in app/ first." }
+$repository = (Select-String -Path "$repo\app\Cargo.toml" -Pattern '^repository = "([^"]+)"').Matches[0].Groups[1].Value
 
 # Backends: each crate's exe goes into the widget that runs it.
 $backends = @{ 'vijver-claude' = 'claude-code' }

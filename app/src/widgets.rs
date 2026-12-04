@@ -1,0 +1,957 @@
+//! Third-party widgets, natively: a folder with `widget.json` and one TSX module.
+//!
+//! - **Compiled by Vijver**: `nsh_bundler::compile_module` turns `index.tsx` into the
+//!   module NSH runs (TypeScript removed, JSX compiled), in-process: no Node, no
+//!   build step for widget authors, and imports are checked against the UI sets
+//!   Vijver serves (`nsh`, `nsh/base`, `vijver/ui`).
+//! - **Sandboxed**: each widget runs in an NSH `AppView` of its own: its own QuickJS VM
+//!   with NSH's limits (heap, time per call, nodes), release hardening (no `eval`),
+//!   and only the capabilities its manifest declares (`network.hosts`, `openUrl`, …),
+//!   enforced natively. Its `Storage` is its own (per-widget app id and data folder).
+//! - **Themed**: Vijver's semantic tokens are the widget's theme (`token("card-text")`),
+//!   updated live when the theme changes; `vijver/ui` gives it the sidebar's controls.
+//! - **Placed**: the AppView is a child window of the sidebar, laid over the card's
+//!   slot and moved when the slot moves. NSH draws child views opaque, so the card
+//!   is drawn by the widget on an opaque mix of the card colour (see docs).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use nsh_core::element::description::SetDescription;
+use nsh_core::prelude::*;
+use nsh_platform_windows::{AppOptions, AppView, Bundle, Limits};
+use serde_json::{Value, json};
+use windows::Win32::Foundation::HWND;
+
+use crate::theme::Theme;
+use crate::ui::*;
+
+/// A widget found on disk, compiled.
+#[derive(Clone)]
+pub struct Widget {
+    pub dir: PathBuf,
+    pub manifest: Value,
+    pub code: Result<String, String>,
+}
+
+/// Where widgets are, in order: the user's installed widgets, then, in a debug build,
+/// the repo's examples (a release build runs without the repo).
+pub fn search_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![crate::paths::widgets_dir()];
+    if cfg!(debug_assertions) {
+        dirs.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/widgets"));
+    }
+    dirs
+}
+
+/// The UI sets widgets may import: NSH's and `vijver/ui`.
+pub fn ui_sets() -> Vec<Registry> {
+    vec![nsh_base::registry(), crate::registry()]
+}
+
+/// The module a widget's `entry` names (`index.tsx` when it names none).
+pub fn entry_name(manifest: &Value) -> &str {
+    manifest.get("entry").and_then(Value::as_str).unwrap_or("index.tsx")
+}
+
+/// The TSX module a widget folder runs, if it's there: [`entry_name`], a `.tsx` or
+/// `.jsx` file in the folder.
+pub fn entry_of(dir: &std::path::Path, manifest: &Value) -> Option<String> {
+    let entry = entry_name(manifest);
+    let ok = (entry.ends_with(".tsx") || entry.ends_with(".jsx")) && !entry.contains("..") && dir.join(entry).is_file();
+    ok.then(|| entry.to_string())
+}
+
+/// The NSH capabilities a widget gets: the `capabilities` it declares, and from its
+/// `permissions`: `open` (needs no consent) and, once you've allowed them, the
+/// `fetch` hosts.
+fn declared_capabilities(manifest: &Value, granted: bool) -> Value {
+    let mut caps = match manifest.get("capabilities") {
+        Some(Value::Object(c)) => c.clone(),
+        _ => serde_json::Map::new(),
+    };
+    // The network only with your OK (below), whatever the manifest declares.
+    caps.remove("network");
+    let permissions = manifest.get("permissions");
+    if permissions.and_then(|p| p.get("open")).and_then(Value::as_bool) == Some(true) && !caps.contains_key("openUrl") {
+        caps.insert("openUrl".into(), json!({ "schemes": ["https", "http"] }));
+    }
+    let asks = Asks::of(manifest);
+    if granted && !asks.fetch.is_empty() {
+        caps.insert("network".into(), json!({ "hosts": asks.fetch }));
+    }
+    Value::Object(caps)
+}
+
+// ---------- consent (any thread) ----------
+
+/// What a widget asks for that needs your OK: `permissions.fetch`, `permissions.exec`
+/// and `backend`, with `capabilities.network` hosts counted as fetch.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Asks {
+    pub fetch: Vec<String>,
+    pub exec: Vec<String>,
+    /// The backend's command line ("powershell -File backend.ps1").
+    pub backend: Option<String>,
+}
+
+impl Asks {
+    pub fn of(manifest: &Value) -> Asks {
+        let strings = |v: Option<&Value>| -> Vec<String> {
+            v.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+        };
+        let mut fetch = strings(manifest.pointer("/permissions/fetch"));
+        for h in strings(manifest.pointer("/capabilities/network/hosts")) {
+            if !fetch.contains(&h) {
+                fetch.push(h);
+            }
+        }
+        let backend = manifest.get("backend").and_then(|b| {
+            let program = b.get("program")?.as_str()?;
+            Some(std::iter::once(program.to_string()).chain(strings(b.get("args"))).collect::<Vec<_>>().join(" "))
+        });
+        Asks { fetch, exec: strings(manifest.pointer("/permissions/exec")), backend }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.fetch.is_empty() && self.exec.is_empty() && self.backend.is_none()
+    }
+
+    /// What consent covers, as `widget-consent.json` stores it (keep the format: a
+    /// change asks everyone again); a different list needs it again.
+    pub fn signature(&self) -> String {
+        let (mut fetch, mut exec) = (self.fetch.clone(), self.exec.clone());
+        fetch.sort();
+        exec.sort();
+        format!("fetch:{}|exec:{}|backend:{}", fetch.join(","), exec.join(","), self.backend.clone().unwrap_or_default())
+    }
+}
+
+/// A widget's id, as consent knows it: the manifest's, else its folder.
+pub fn widget_id(name: &str, manifest: &Value) -> String {
+    manifest.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(name).to_string()
+}
+
+/// The consent you gave: widget id → the signature you allowed (`widget-consent.json`),
+/// published as `widget-consents`.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Consents(pub std::collections::BTreeMap<String, String>);
+
+fn consent_path() -> PathBuf {
+    crate::paths::config_dir().join("widget-consent.json")
+}
+
+/// Read `widget-consent.json` again and publish it (at start, and when it changes).
+pub fn publish_consents() {
+    let all = std::fs::read_to_string(consent_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    crate::hub::publish("widget-consents", &Consents(all));
+}
+
+/// Allow a widget's current permissions (`Some(signature)`) or withdraw them.
+pub fn set_consent(id: &str, allow: Option<String>) -> Result<(), String> {
+    let mut all: std::collections::BTreeMap<String, String> =
+        std::fs::read_to_string(consent_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    match allow {
+        Some(signature) => all.insert(id.to_string(), signature),
+        None => all.remove(id),
+    };
+    std::fs::write(consent_path(), serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    log::info!("widgets: {} {id}", if all.contains_key(id) { "allowed" } else { "withdrew consent for" });
+    crate::hub::publish("widget-consents", &Consents(all));
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Consent {
+    /// It asks for nothing that needs it.
+    None,
+    /// Waiting for your OK (or it asks for more than you allowed).
+    Pending,
+    /// Allowed, for exactly what it asks for now.
+    Granted,
+}
+
+pub fn consent_of(name: &str, manifest: &Value, consents: &Consents) -> Consent {
+    let asks = Asks::of(manifest);
+    if asks.is_empty() {
+        Consent::None
+    } else if consents.0.get(&widget_id(name, manifest)) == Some(&asks.signature()) {
+        Consent::Granted
+    } else {
+        Consent::Pending
+    }
+}
+
+/// A widget's folder and manifest (the one [`find`] runs), without compiling it.
+pub fn manifest_of(name: &str) -> Option<Value> {
+    locate(name).map(|(_, m)| m)
+}
+
+/// Where a widget may be, in order: the folder it's linked from for development
+/// (`widget_dev`), then its folder in each of [`search_dirs`].
+fn candidates(name: &str) -> Vec<PathBuf> {
+    crate::services::widget_dev::dir_of(name).into_iter().chain(search_dirs().into_iter().map(|d| d.join(name))).collect()
+}
+
+/// A widget's folder and manifest: the first of [`candidates`] with a `widget.json`.
+pub fn locate(name: &str) -> Option<(PathBuf, Value)> {
+    candidates(name).into_iter().find_map(|dir| {
+        let manifest = std::fs::read_to_string(dir.join("widget.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok())?;
+        Some((dir, manifest))
+    })
+}
+
+pub fn find(name: &str) -> Option<Widget> {
+    let (dir, manifest) = locate(name)?;
+    let code = match entry_of(&dir, &manifest) {
+        Some(entry) => {
+            let started = std::time::Instant::now();
+            let code = compile(&dir, &entry);
+            log::info!("widget {name}: compiled {} in {:?}", dir.join(&entry).display(), started.elapsed());
+            code
+        }
+        None => Err(format!("{} isn't a .tsx or .jsx file in {}", entry_name(&manifest), dir.display())),
+    };
+    Some(Widget { dir, manifest, code })
+}
+
+/// The widget folder's TSX module `entry`, compiled as Vijver runs it (in its frame);
+/// the error as text with a code frame otherwise. `vijver widget check` uses it too.
+pub fn compile(dir: &std::path::Path, entry: &str) -> Result<String, String> {
+    let src = std::fs::read_to_string(dir.join(entry)).map_err(|e| format!("{entry}: {e}"))?;
+    let src = with_frame(&src)?;
+    let sets: Vec<SetDescription> = ui_sets().iter().map(SetDescription::from).collect();
+    nsh_bundler::compile_module(entry, &src, &sets)
+}
+
+/// A widget module exports its component as its default export; Vijver mounts it, in
+/// a frame it owns: the card's colour behind it (NSH clears child views to white or
+/// black), the full size of the card.
+///
+/// The default export is found at the start of a line, outside comments: a named
+/// function (`export default function Counter() {…}`) stays a declaration and is
+/// mounted by its name; anything else (`export default Counter;`, an arrow or an
+/// anonymous function) becomes a constant Vijver mounts.
+fn with_frame(src: &str) -> Result<String, String> {
+    const MARK: &str = "export default ";
+    let mut at = None;
+    let mut offset = 0;
+    let mut in_block_comment = false;
+    for line in src.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if in_block_comment || trimmed.starts_with("/*") {
+            in_block_comment = !line.contains("*/");
+        } else if trimmed.starts_with(MARK) {
+            at = Some(offset + (line.len() - trimmed.len()));
+            break;
+        }
+        offset += line.len();
+    }
+    let at = at.ok_or("a widget exports its component: `export default function MyWidget() { … }`")?;
+    let rest = &src[at + MARK.len()..];
+    let named: Option<String> = rest
+        .strip_prefix("function ")
+        .map(|r| r.trim_start().chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$').collect::<String>())
+        .filter(|n| !n.is_empty());
+    let (body, name) = match named {
+        // `export default function Counter` → `function Counter`, mounted as Counter.
+        Some(name) => (format!("{}{rest}", &src[..at]), name),
+        // `export default <expression>` → `const __VijverWidget = <expression>`.
+        None => (format!("{}const __VijverWidget = {rest}", &src[..at]), "__VijverWidget".to_string()),
+    };
+    Ok(format!(
+        "{body}\n\n// Added by Vijver: the widget's frame.\n\
+         import {{ mount as __mount, View as __View, token as __token }} from \"nsh\";\n\
+         __mount(() => <__View style={{{{ flex: 1, backgroundColor: __token(\"card-fill\") }}}}><{name} /></__View>);\n"
+    ))
+}
+
+/// The widget's theme: Vijver's semantic tokens as NSH theme overrides, plus the
+/// shadcn names NSH's own components use, mapped onto them.
+pub fn theme_json(t: &Theme) -> String {
+    let hex = |c: Rgba| {
+        let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        format!("#{:02x}{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b), b(c.a))
+    };
+    // Child views are opaque: the card colour over a base stands in for glass. The base
+    // is what a see-through card most likely shows through: dark behind a dark card, a
+    // pale grey (Windows 11's light window colour) behind a light one, so a light glass
+    // card stays light instead of turning mid-grey.
+    let light_card = crate::theme::luminance(Rgba { a: 1.0, ..t.card_fill }) > 0.4;
+    let base = if light_card { Rgba { r: 0.953, g: 0.953, b: 0.953, a: 1.0 } } else { Rgba { r: 0.07, g: 0.07, b: 0.08, a: 1.0 } };
+    let over = |c: Rgba| Rgba { r: base.r + (c.r - base.r) * c.a, g: base.g + (c.g - base.g) * c.a, b: base.b + (c.b - base.b) * c.a, a: 1.0 };
+    let card = over(t.card_fill);
+    let vars = json!({
+        "background": hex(card),
+        "foreground": hex(t.card_text),
+        "card": hex(card),
+        "card-foreground": hex(t.card_text),
+        "primary": hex(t.accent),
+        "primary-foreground": hex(t.on_accent),
+        "muted-foreground": hex(fade(t.card_text, 0.6)),
+        "border": hex(t.card_outline),
+        "radius": format!("{}px", t.card_radius),
+        "font-sans": t.font,
+        "font": t.font,
+        "font-display": t.font_display,
+        "font-clock": t.font_clock,
+        "text": hex(t.text),
+        "accent": hex(t.accent),
+        "on-accent": hex(t.on_accent),
+        "card-fill": hex(card),
+        "card-text": hex(t.card_text),
+        "card-outline": hex(t.card_outline),
+        "card-control": hex(t.card_control),
+        "card-control-hover": hex(t.card_control_hover),
+        "card-control-selected": hex(t.card_control_selected),
+        "card-radius": t.card_radius,
+        "control-roundness": t.control_roundness,
+        "status-good": hex(t.status_good),
+        "status-warning": hex(t.status_warning),
+        "status-caution": hex(t.status_caution),
+        "status-danger": hex(t.status_danger),
+        "status-special": hex(t.status_special),
+        // vijver/ui's Toggle: the knob and the mark on it, as Settings draws them.
+        "toggle-on": hex(t.el.toggle_on),
+        "toggle-off": hex(t.el.toggle_off),
+        "toggle-on-mark": hex(crate::ui::deep(t.el.toggle_on)),
+        "toggle-off-mark": hex(crate::ui::deep(t.el.toggle_off)),
+    });
+    json!({ "cssVars": { "theme": vars } }).to_string()
+}
+
+// ---------- the AppViews (main thread) ----------
+
+thread_local! {
+    /// Live widget views by instance (`name@sidebar hwnd`), on the UI thread.
+    static VIEWS: RefCell<HashMap<String, Rc<AppView>>> = RefCell::new(HashMap::new());
+}
+
+/// What a widget's view starts with: left by its card for the component that hosts
+/// it (widget_host.rs).
+pub struct Start {
+    /// The instance (`name@sidebar`): its badge, height and live view go by it.
+    pub key: String,
+    /// The sidebar's window, which takes the keyboard for the view's fields.
+    pub sidebar: isize,
+    pub name: String,
+    code: String,
+    capabilities: Option<String>,
+    settings: Value,
+    theme: String,
+}
+
+/// Start the widget's view in `container` (the component's window), filling it.
+pub fn start(s: Start, container: HWND) -> Result<(), String> {
+    let data_dir = crate::paths::config_dir().join("widget-data").join(&s.name);
+    let view = AppView::new(
+        Some(container),
+        AppOptions {
+            app_id: format!("dev.vijver.widget.{}", s.name),
+            data_dir: Some(data_dir),
+            // NSH's defaults for an embedded app: 256 MB heap, 2 s per call, 200k nodes.
+            limits: Limits::default(),
+            // The widget renders in this view, not in a window of its own
+            // (patches/nsh-windows-inline-root.patch).
+            inline_root: true,
+            ..Default::default()
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    view.set_theme_overrides(Some(&s.theme)).map_err(|e| format!("{e:?}"))?;
+    let host = view.host();
+    let mut params = serde_json::Map::new();
+    params.insert("settings".into(), s.settings);
+    host.set_params(params);
+    // The widget's badge (a count, a short status): shown on its collapsed card.
+    let key = s.key.clone();
+    host.handle("badge", move |call| {
+        let text = match call.data() {
+            Value::String(s) if !s.is_empty() => Some(s.chars().take(4).collect()),
+            Value::Number(n) => Some(n.to_string().chars().take(4).collect()),
+            _ => None,
+        };
+        set_badge(&key, text);
+    });
+    // The height of its card while expanded, for content that grows and shrinks (a
+    // list, an error line); null goes back to the manifest's `height`.
+    let key = s.key.clone();
+    host.handle("height", move |call| set_height(&key, height_from(call.data())));
+    // Programs and the backend (API 3; services/widget_backend.rs checks consent):
+    // answered from a thread, as they take a while.
+    let name = s.name.clone();
+    host.handle("exec", move |call| {
+        let name = name.clone();
+        std::thread::spawn(move || {
+            let program = call.data()["program"].as_str().unwrap_or("").to_string();
+            let args: Vec<String> = call.data()["args"].as_array().map(|a| a.iter().map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).collect()).unwrap_or_default();
+            match crate::services::widget_backend::exec(&name, &program, &args) {
+                Ok(result) => call.resolve(result),
+                Err(e) => call.reject(e),
+            }
+        });
+    });
+    let name = s.name.clone();
+    host.handle("backend.call", move |call| {
+        let name = name.clone();
+        std::thread::spawn(move || {
+            let method = call.data()["method"].as_str().unwrap_or("").to_string();
+            let params = call.data().get("params").cloned().unwrap_or(Value::Null);
+            match crate::services::widget_backend::call(&name, &method, params) {
+                Ok(result) => call.resolve(result),
+                Err(e) => call.reject(e),
+            }
+        });
+    });
+    let name = s.name.clone();
+    host.handle("log", move |call| {
+        let text = call.data().as_str().map(str::to_string).unwrap_or_else(|| call.data().to_string());
+        log::info!("widget {name}: {}", text.chars().take(500).collect::<String>());
+    });
+    // Live hosts, for the backend's state; the last state reaches a view that starts late.
+    if let Some(state) = BACKEND_STATE.lock().unwrap().get(&s.name).cloned() {
+        let _ = host.send("backend", state);
+    }
+    let channel = host.clone();
+    HOSTS.lock().unwrap().push((s.key.clone(), s.name.clone(), Box::new(move |event: &str, data: Value| {
+        let _ = channel.send(event, data);
+    })));
+    log::info!("widget {}: starting with capabilities {}", s.name, s.capabilities.as_deref().unwrap_or("{}"));
+    // A text field in the widget: the sidebar takes the keyboard while it's edited.
+    let (sidebar, own) = (s.sidebar, view.hwnd().0 as isize);
+    view.on_keyboard_focus(move |has| keyboard_wanted(sidebar, own, has));
+    let bundle = Bundle::source(s.code).with_capabilities_json(s.capabilities.as_deref())?;
+    view.load(bundle.into());
+    crate::widget_host::fill(container, view.hwnd());
+    view.show();
+    VIEWS.with(|v| v.borrow_mut().insert(s.key, view));
+    Ok(())
+}
+
+// ---------- the keyboard for fields in widgets (main thread) ----------
+
+/// A widget view: (its sidebar's window, its own window).
+type Field = (isize, isize);
+
+thread_local! {
+    /// The widget view whose field wants the keyboard, and the one that has it.
+    static KEYBOARD: std::cell::Cell<(Option<Field>, Option<Field>)> = const { std::cell::Cell::new((None, None)) };
+    static KEYBOARD_TIMER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A view's field took or lost the keyboard (NSH's `on_keyboard_focus`). Acted on a
+/// moment later, once: taking the foreground moves the focus to the sidebar and back
+/// to the view, which this hears too.
+fn keyboard_wanted(sidebar: isize, own: isize, has: bool) {
+    KEYBOARD.with(|k| {
+        let (want, have) = k.get();
+        let want = if has { Some((sidebar, own)) } else if want.is_some_and(|w| w.1 == own) { None } else { want };
+        k.set((want, have));
+    });
+    if KEYBOARD_TIMER.with(|t| t.get()) == 0 {
+        // SAFETY: a thread timer with a plain callback, killed when it fires.
+        let id = unsafe { windows::Win32::UI::WindowsAndMessaging::SetTimer(None, 0, 10, Some(keyboard_tick)) };
+        KEYBOARD_TIMER.with(|t| t.set(id));
+    }
+}
+
+unsafe extern "system" fn keyboard_tick(_: HWND, _: u32, id: usize, _: u32) {
+    // SAFETY: the timer this thread set.
+    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::KillTimer(None, id) };
+    KEYBOARD_TIMER.with(|t| t.set(0));
+    let (want, have) = KEYBOARD.with(|k| k.get());
+    if want == have {
+        return;
+    }
+    // Recorded first: what follows moves the focus, and this hears it.
+    KEYBOARD.with(|k| k.set((want, want)));
+    if let Some((sidebar, _)) = have
+        && want.map(|w| w.0) != Some(sidebar)
+    {
+        crate::shell::sidebar_keyboard(sidebar, false);
+    }
+    if let Some((sidebar, own)) = want {
+        if have.map(|h| h.0) != Some(sidebar) {
+            crate::shell::sidebar_keyboard(sidebar, true);
+        }
+        // The sidebar's activation gave the keyboard focus to its own window.
+        // SAFETY: a plain call on a window of this thread.
+        let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(HWND(own as *mut _))) };
+    }
+}
+
+/// Every live widget view's host channel: (instance key, widget name, channel).
+type SendEvent = Box<dyn Fn(&str, Value) + Send>;
+static HOSTS: std::sync::Mutex<Vec<(String, String, SendEvent)>> = std::sync::Mutex::new(Vec::new());
+/// Each widget's backend's last state, for views that start after it was sent.
+static BACKEND_STATE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Value>>> = std::sync::LazyLock::new(Default::default);
+
+/// A widget backend's `{"type":"state"}`: to every view of that widget, as the
+/// `backend` event (`host.on("backend", …)`). Any thread.
+pub fn backend_state(name: &str, data: Value) {
+    BACKEND_STATE.lock().unwrap().insert(name.to_string(), data.clone());
+    send_to_views(name, "backend", data);
+}
+
+/// `event` with `data` to every live view of widget `name`. Any thread.
+fn send_to_views(name: &str, event: &str, data: Value) {
+    for (_, n, send) in HOSTS.lock().unwrap().iter() {
+        if n == name {
+            send(event, data.clone());
+        }
+    }
+}
+
+// ---------- badges (any thread) ----------
+
+/// Every widget instance's badge (`name@sidebar` → text), published as
+/// `widget-badges` for the cards.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Badges(pub std::collections::BTreeMap<String, String>);
+
+static BADGES: std::sync::Mutex<Option<Badges>> = std::sync::Mutex::new(None);
+
+fn set_badge(key: &str, text: Option<String>) {
+    let snapshot = {
+        let mut guard = BADGES.lock().unwrap();
+        let badges = guard.get_or_insert_with(Badges::default);
+        match text {
+            Some(t) => badges.0.insert(key.to_string(), t),
+            None => badges.0.remove(key),
+        };
+        badges.clone()
+    };
+    crate::hub::publish("widget-badges", &snapshot);
+}
+
+// ---------- heights (any thread) ----------
+
+/// The tallest and shortest a widget may make its card (`host.post("height", n)`).
+pub const MIN_HEIGHT: f32 = 32.0;
+pub const MAX_HEIGHT: f32 = 480.0;
+
+/// Every widget instance's own height, once it set one (`name@sidebar` → points),
+/// published as `widget-heights` for the cards.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Heights(pub std::collections::BTreeMap<String, f32>);
+
+static HEIGHTS: std::sync::Mutex<Option<Heights>> = std::sync::Mutex::new(None);
+
+/// A height a widget asked for: a number of points, clamped to what a card may be; null
+/// (or anything else) goes back to the manifest's `height`.
+fn height_from(data: &Value) -> Option<f32> {
+    data.as_f64().filter(|h| h.is_finite()).map(|h| (h as f32).round().clamp(MIN_HEIGHT, MAX_HEIGHT))
+}
+
+fn set_height(key: &str, height: Option<f32>) {
+    let snapshot = {
+        let mut guard = HEIGHTS.lock().unwrap();
+        let heights = guard.get_or_insert_with(Heights::default);
+        match height {
+            Some(h) => heights.0.insert(key.to_string(), h),
+            None => heights.0.remove(key),
+        };
+        heights.clone()
+    };
+    crate::hub::publish("widget-heights", &snapshot);
+}
+
+/// The widget's icon file (`icon` in widget.json) as a `data:` URL, if it has one.
+fn icon_url(dir: &std::path::Path, manifest: &Value) -> Option<String> {
+    let file = manifest.get("icon").and_then(Value::as_str)?;
+    let path = dir.join(file);
+    // Only from inside the widget's own folder.
+    if !path.canonicalize().ok()?.starts_with(dir.canonicalize().ok()?) {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    let mime = match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        _ => return None,
+    };
+    use base64::Engine;
+    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+fn set_theme_all(json: String) {
+    VIEWS.with(|v| {
+        for view in v.borrow().values() {
+            let _ = view.set_theme_overrides(Some(&json));
+        }
+    });
+}
+
+pub fn stop(key: String) {
+    HOSTS.lock().unwrap().retain(|(k, _, _)| *k != key);
+    if let Some(view) = VIEWS.with(|v| v.borrow_mut().remove(&key)) {
+        view.stop();
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(view.hwnd());
+        }
+    }
+}
+
+/// Keep every widget's theme in step with the shell's (call once, in the root).
+pub fn follow_theme() {
+    let first = std::cell::Cell::new(true);
+    effect(move || {
+        let json = theme_json(&theme());
+        if first.replace(false) {
+            return;
+        }
+        spawn(async move {
+            let _ = run_on_main_thread(move || set_theme_all(json)).await;
+        });
+    });
+}
+
+// ---------- the card (engine thread) ----------
+
+/// The card of widget `name`: Vijver draws the card and its outline; the widget's
+/// own view fills it.
+pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
+    let sidebar = cx.hwnd;
+    let Some(widget) = find(&name) else {
+        // Claude Code and Docker were built in until 0.6: offer them.
+        if let Some(w) = crate::services::first_party::known(&name) {
+            return crate::cards::first_party_card(w.name.to_string(), w.id);
+        }
+        return crate::cards::problem_card(name, "Not installed");
+    };
+    let code = match widget.code.clone() {
+        Ok(code) => code,
+        Err(e) => {
+            log::warn!("widget {name}: {e}");
+            let title = widget.manifest.get("name").and_then(Value::as_str).unwrap_or(&name).to_string();
+            let why = if entry_of(&widget.dir, &widget.manifest).is_some() { "Compile error" } else { "Needs a TSX version" };
+            return crate::cards::problem_card(title, why);
+        }
+    };
+    // Its height while expanded: what it last asked for (`host.post("height", n)`), else
+    // the manifest's.
+    let manifest_height = widget.manifest.get("height").and_then(Value::as_f64).unwrap_or(84.0) as f32;
+    let heights = crate::hub::subscribe::<Heights>("widget-heights");
+    let height = {
+        let name = name.clone();
+        move || {
+            let own = sidebar.get().and_then(|p| heights.get().and_then(|h| h.0.get(&format!("{name}@{p}")).copied()));
+            own.unwrap_or(manifest_height)
+        }
+    };
+    // Your consent to what it asks for (`widget-consent.json`).
+    let consents = crate::hub::subscribe::<Consents>("widget-consents");
+    let consent = {
+        let (name, manifest) = (name.clone(), widget.manifest.clone());
+        computed(move || consent_of(&name, &manifest, &consents.get().unwrap_or_default()))
+    };
+    // What the manifest declares (the network only with your consent), plus the host
+    // calls every widget may make; worked out when the view starts.
+    let capabilities = {
+        let manifest = widget.manifest.clone();
+        move || {
+            let mut caps = declared_capabilities(&manifest, untracked(|| consent.get()) == Consent::Granted);
+            if let Value::Object(map) = &mut caps {
+                map.insert("host".into(), json!(["badge", "height", "exec", "backend.call", "log"]));
+            }
+            Some(caps.to_string())
+        }
+    };
+    let defaults: serde_json::Map<String, Value> = widget
+        .manifest
+        .get("settings")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|s| Some((s.get("key")?.as_str()?.to_string(), s.get("default")?.clone()))).collect())
+        .unwrap_or_default();
+    // Its settings: the manifest's defaults under what you set (`[widgets.<name>]`, from
+    // Settings → Sidebar). The view starts with them (`host.params.settings`) and hears
+    // every change (`host.on("settings", …)`).
+    let config = crate::hub::subscribe::<crate::config::Config>("config");
+    let settings = {
+        let name = name.clone();
+        computed(move || {
+            let mut merged = defaults.clone();
+            if let Some(t) = config.get().and_then(|c| c.widgets.get(&name).cloned()) {
+                for (k, v) in t {
+                    if let Ok(v) = serde_json::to_value(v) {
+                        merged.insert(k, v);
+                    }
+                }
+            }
+            Value::Object(merged)
+        })
+    };
+    {
+        let name = name.clone();
+        let first = std::cell::Cell::new(true);
+        effect(move || {
+            let now = settings.get();
+            if !first.replace(false) {
+                send_to_views(&name, "settings", now);
+            }
+        });
+    }
+
+    // Collapsed, Vijver shows the widget's icon and badge, unless the manifest asks to
+    // draw that itself (`"collapsed": "custom"`).
+    let custom = widget.manifest.get("collapsed").and_then(Value::as_str) == Some("custom");
+    let title = widget.manifest.get("name").and_then(Value::as_str).unwrap_or(&name).to_string();
+    let icon = icon_url(&widget.dir, &widget.manifest);
+    let badges = crate::hub::subscribe::<Badges>("widget-badges");
+    let badge = {
+        let name = name.clone();
+        move || sidebar.get().and_then(|p| badges.get().and_then(|b| b.0.get(&format!("{name}@{p}")).cloned()))
+    };
+    // The widget's own view shows until the card starts narrowing (Pond fades it there).
+    let view_shown = move || custom || progress() < 0.25;
+
+    // The view runs in the `vijver.widget` component (widget_host.rs), which NSH
+    // places, clips and hides with the card's view. What it starts with is left under
+    // the component's key; a new key starts it again: allowing or withdrawing its
+    // permissions restarts it with what it may do now.
+    let revision = signal(0u32);
+    {
+        let first = std::cell::Cell::new(true);
+        effect(move || {
+            let _ = consent.get();
+            if !first.replace(false) {
+                revision.update(|r| *r += 1);
+            }
+        });
+    }
+    let host_key = signal(None::<String>);
+    // The same key outside the reactive graph, for the cleanup: by the time cleanups
+    // run, this card's signals are gone.
+    let last_key = Rc::new(RefCell::new(None::<String>));
+    {
+        let (name, code, last_key) = (name.clone(), code.clone(), last_key.clone());
+        effect(move || {
+            let Some(parent) = sidebar.get() else { return };
+            let rev = revision.get();
+            let instance = format!("{name}@{parent}");
+            let key = format!("{instance}#{rev}");
+            let start = untracked(|| Start {
+                key: instance,
+                sidebar: parent,
+                name: name.clone(),
+                code: code.clone(),
+                capabilities: capabilities(),
+                settings: settings.get(),
+                theme: theme_json(&theme()),
+            });
+            crate::widget_host::prepare(key.clone(), start);
+            *last_key.borrow_mut() = Some(key.clone());
+            host_key.set(Some(key));
+        });
+    }
+    {
+        // No signals here: by the time cleanups run, this card's (and maybe its
+        // sidebar's) are gone. The key is `name@sidebar#revision`.
+        cleanup(move || {
+            if let Some(key) = last_key.borrow_mut().take() {
+                let instance = key.split('#').next().unwrap_or(&key);
+                set_height(instance, None);
+                // A start its component never took (the card went before it mounted).
+                crate::widget_host::forget(&key);
+            }
+        });
+    }
+
+    let badge = Rc::new(badge);
+    let (b1, b2, b3) = (badge.clone(), badge.clone(), badge.clone());
+    let collapsed_height = move || if custom || b1().is_none() { 48.0 } else { 64.0 };
+    let initial: String = title.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+    // Waiting for your OK: a bar under the widget that opens Settings to review it.
+    let pending = move || consent.get() == Consent::Pending;
+    let backends = crate::hub::subscribe::<crate::services::widget_backend::Statuses>("widget-backends");
+    let failed = {
+        let name = name.clone();
+        computed(move || backends.with(|b| b.as_ref().and_then(|b| b.0.get(&name)).filter(|s| s.status == "failed").map(|s| s.error.clone())))
+    };
+    let backend_failed = move || failed.get();
+    // The widget's view makes room for the permission banner or the backend line under it.
+    let banner = move || if pending() { 28.0 } else if backend_failed().is_some() { 22.0 } else { 0.0 };
+    // While the widget's view shows, it paints the card's fill itself. On glass themes
+    // the sidebar draws above its child windows (NSH moves its content up for the
+    // blur under the cards), so the card's own tint would wash the widget out.
+    let clear = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+    card()
+        .bg(move || if view_shown() { clear } else { theme().card_fill })
+        .hover(move |s| s.bg(move || if view_shown() { clear } else { theme().card_hover_fill }))
+        .h(move || px(lerp(height() + banner(), collapsed_height(), collapse_height(progress()))))
+        .child(
+            native(crate::widget_host::COMPONENT)
+                .prop("key", move || json!(host_key.get()))
+                .absolute()
+                .left(px(1.0))
+                .top(px(1.0))
+                .right(px(1.0))
+                .bottom(move || px(1.0 + banner()))
+                // NSH rounds the window with the view's corners when the view clips.
+                .rounded(move || px((theme().card_radius - 1.0).max(0.0)))
+                .overflow_hidden()
+                .hide_if(move || host_key.get().is_none() || !view_shown()),
+        )
+        .child(
+            view()
+                .absolute()
+                .left(px(4.0))
+                .right(px(4.0))
+                .bottom(px(4.0))
+                .h(px(24.0))
+                .rounded(px(8.0))
+                .items_center()
+                .justify_center()
+                .bg(tok(|t| t.status_warning))
+                .hover(|s| s.opacity(0.9))
+                .hide_if(move || !pending() || progress() >= 0.25)
+                .on_press({
+                    let name = name.clone();
+                    move || crate::settings::open_widget_page(cx, &name)
+                })
+                .child(
+                    label("Needs permission · Review")
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .number_of_lines(1)
+                        // derive.ts `on-status`: dark text on a bright warning colour.
+                        .text_color(tok(|t| if crate::theme::luminance(t.status_warning) > 0.3 { Rgba { r: 0.17, g: 0.14, b: 0.06, a: 1.0 } } else { Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } })),
+                ),
+        )
+        // Its backend gave up (5 quick crashes): why, until it changes or you allow it again.
+        // On a strip of the card's fill under the widget's view (the card itself is
+        // clear while the view shows).
+        .child(
+            view()
+                .absolute()
+                .left(px(1.0))
+                .right(px(1.0))
+                .bottom(px(1.0))
+                .h(px(21.0))
+                .px(px(9.0))
+                .justify_center()
+                .bg(tok(|t| t.card_fill))
+                .rounded_b(move || px((theme().card_radius - 1.0).max(0.0)))
+                .hide_if(move || backend_failed().is_none() || progress() >= 0.25)
+                .child(
+                    label(move || {
+                        // Short enough for the card: "stopped with exit code 3" → "Backend
+                        // stopped (exit 3)".
+                        let why = backend_failed().unwrap_or_default();
+                        SharedString::from(match why.strip_prefix("stopped with exit code ") {
+                            Some(code) => format!("Backend stopped (exit {code})"),
+                            None => format!("Backend stopped: {why}"),
+                        })
+                    })
+                        .number_of_lines(1)
+                        .text_size(px(11.0))
+                        .text_color(tok(|t| t.status_danger)),
+                ),
+        )
+        .child(
+            // Collapsed: the icon (or the name's first letter) and the badge.
+            view()
+                .absolute()
+                .inset_0()
+                .pt(px(12.0))
+                .items_center()
+                .gap(px(4.0))
+                .pointer_events(PointerEvents::None)
+                .hide_if(move || custom || progress() < 0.56)
+                .child(match icon {
+                    // An SVG is a glyph: drawn in the card's text colour, as Vijver's own
+                    // icons are, so it reads on light and dark themes. A PNG or JPEG is
+                    // drawn as it is.
+                    Some(url) if url.starts_with("data:image/svg+xml") => {
+                        image(url).w(px(24.0)).h(px(24.0)).object_fit(nsh_core::ResizeMode::Contain).tint_color(tok(|t| t.card_text)).into_element()
+                    }
+                    Some(url) => image(url).w(px(24.0)).h(px(24.0)).object_fit(nsh_core::ResizeMode::Contain).into_element(),
+                    None => view()
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .items_center()
+                        .justify_center()
+                        .rounded(move || px(12.0 * theme().control_roundness))
+                        .bg(tok(|t| t.card_control_selected))
+                        .child(label(initial).text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).text_color(tok(|t| t.card_text)))
+                        .into_element(),
+                })
+                .child(
+                    label(move || SharedString::from(b2().unwrap_or_default()))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tok(|t| t.card_text))
+                        .hide_if(move || b3().is_none()),
+                ),
+        )
+        .into_element()
+}
+
+/// The native widgets there are (folder names with a `widget.json`): the ones linked
+/// for development, then the user's, then the examples (debug builds).
+pub fn installed() -> Vec<String> {
+    let mut out = crate::services::widget_dev::ids();
+    for dir in search_dirs() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if e.path().join("widget.json").exists() && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_default_export() {
+        let named = with_frame("// export default nothing\nexport default function Clock() {}\n").unwrap();
+        assert!(named.contains("\nfunction Clock() {}") && named.contains("<Clock />"));
+        let arrow = with_frame("/* export default x\n */\nconst A = 1;\nexport default () => <View />;\n").unwrap();
+        assert!(arrow.contains("const __VijverWidget = () => <View />;") && arrow.contains("<__VijverWidget />"));
+        let reference = with_frame("function Counter() {}\nexport default Counter;\n").unwrap();
+        assert!(reference.contains("const __VijverWidget = Counter;"));
+        assert!(with_frame("const x = 'export default function Nope() {}';\n").is_err());
+    }
+
+    #[test]
+    fn heights_are_clamped_numbers() {
+        assert_eq!(height_from(&json!(120)), Some(120.0));
+        assert_eq!(height_from(&json!(99.6)), Some(100.0));
+        assert_eq!(height_from(&json!(4)), Some(MIN_HEIGHT));
+        assert_eq!(height_from(&json!(5000)), Some(MAX_HEIGHT));
+        assert_eq!(height_from(&Value::Null), None);
+        assert_eq!(height_from(&json!("120")), None);
+    }
+
+    #[test]
+    fn consent_signature_stays_the_same() {
+        let m = json!({
+            "id": "gh",
+            "permissions": { "open": true, "fetch": ["b.example.com", "api.github.com"], "exec": ["docker"] },
+            "backend": { "program": "powershell", "args": ["-File", "backend.ps1"] }
+        });
+        let asks = Asks::of(&m);
+        // Sorted lists and the backend's command line, as plugins.rs writes it.
+        assert_eq!(asks.signature(), "fetch:api.github.com,b.example.com|exec:docker|backend:powershell -File backend.ps1");
+        assert!(Asks::of(&json!({ "permissions": { "open": true } })).is_empty());
+    }
+
+    #[test]
+    fn network_only_with_consent() {
+        let m = json!({ "permissions": { "open": true, "fetch": ["api.github.com"] }, "capabilities": { "network": { "hosts": ["evil.example"] } } });
+        let without = declared_capabilities(&m, false);
+        assert!(without.get("network").is_none());
+        assert!(without.get("openUrl").is_some());
+        let with = declared_capabilities(&m, true);
+        // Both the permissions.fetch hosts and capabilities.network ones, once you allowed them.
+        assert_eq!(with["network"]["hosts"], json!(["api.github.com", "evil.example"]));
+    }
+}

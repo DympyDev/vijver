@@ -1,0 +1,630 @@
+//! `config.toml` (`%APPDATA%\vijver`): read, watched, and written (keeping comments)
+//! where Vijver changes a setting.
+
+use crate::{hub, paths};
+use notify::{RecursiveMode, Watcher};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Theme id: a bundled one (unthemed, light, dark, sepia, grayscale) or a
+    /// file in themes\. Used unless `[appearance] follow_windows` is on.
+    pub theme: String,
+    /// The window manager the minimap works with: "auto" (LeopardWM, GlazeWM or komorebi,
+    /// whichever runs, else Windows desktops), or one of "leopardwm", "glazewm", "komorebi",
+    /// "windows".
+    pub window_manager: String,
+    pub appearance: AppearanceConfig,
+    pub sidebar: SidebarConfig,
+    pub launcher: LauncherConfig,
+    pub notifications: NotificationsConfig,
+    pub feedback: FeedbackConfig,
+    pub startup: StartupConfig,
+    pub updates: UpdatesConfig,
+    /// Per-widget settings, `[widgets.<name>]`. Each widget declares its own (with
+    /// defaults) in src/lib/cards/widgets.ts; Vijver stores them without knowing them, so
+    /// a new widget needs no change here.
+    pub widgets: BTreeMap<String, toml::Table>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SidebarConfig {
+    /// Expanded when Vijver starts.
+    pub expanded: bool,
+    /// Top-stack cards, in order. Unknown names are ignored.
+    pub cards: Vec<String>,
+    /// Bottom-stack cards (above the screenshot and the controls), in order.
+    pub bottom: Vec<String>,
+    /// Cards that fold away while the sidebar is collapsed.
+    pub hide_collapsed: Vec<String>,
+    /// Which screens get a sidebar: "all" or "primary" (the main screen only).
+    pub screens: String,
+    /// The profile in use: `cards`, `bottom` and `hide_collapsed` above are its layout.
+    pub profile: String,
+    /// Every profile's layout, `[sidebar.profiles.<name>]`. The one in use may be
+    /// behind (the lists above are its layout); switching saves it first.
+    pub profiles: BTreeMap<String, Layout>,
+    /// Workspaces that bring a profile into use when they become the focused screen's
+    /// active one, `[sidebar.workspace_profiles]`: a workspace's number as the minimap
+    /// shows it ("1") or its name, to a profile's name.
+    pub workspace_profiles: BTreeMap<String, String>,
+}
+
+/// A sidebar profile: which widgets show, in which stack and order, and which fold
+/// away while collapsed. Widget settings are shared by every profile.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub cards: Vec<String>,
+    pub bottom: Vec<String>,
+    pub hide_collapsed: Vec<String>,
+}
+
+impl SidebarConfig {
+    /// The widget is in the sidebar, in either stack.
+    pub fn shows(&self, name: &str) -> bool {
+        self.cards.iter().chain(&self.bottom).any(|c| c == name)
+    }
+
+    /// The layout in use.
+    pub fn layout(&self) -> Layout {
+        Layout { cards: self.cards.clone(), bottom: self.bottom.clone(), hide_collapsed: self.hide_collapsed.clone() }
+    }
+
+    fn with_layout(mut self, l: Layout) -> Self {
+        self.cards = l.cards;
+        self.bottom = l.bottom;
+        self.hide_collapsed = l.hide_collapsed;
+        self
+    }
+
+    /// Every profile's name, alphabetically (the one in use among them).
+    pub fn profile_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.profiles.keys().cloned().collect();
+        if !names.contains(&self.profile) {
+            names.push(self.profile.clone());
+        }
+        names.sort_by_key(|n| n.to_lowercase());
+        names
+    }
+
+    /// With the layout in use saved under its profile.
+    fn saved(&self) -> Self {
+        let mut s = self.clone();
+        s.profiles.insert(s.profile.clone(), s.layout());
+        s
+    }
+
+    /// Switched to profile `to` (the current layout saved first). None if it's the one in
+    /// use or there's no such profile.
+    pub fn switched(&self, to: &str) -> Option<Self> {
+        if to == self.profile {
+            return None;
+        }
+        let s = self.saved();
+        let layout = s.profiles.get(to)?.clone();
+        let mut s = s.with_layout(layout);
+        s.profile = to.to_string();
+        Some(s)
+    }
+
+    /// The profile `steps` away from the one in use, alphabetically, wrapping.
+    pub fn stepped(&self, steps: i64) -> Option<Self> {
+        let names = self.profile_names();
+        let i = names.iter().position(|n| *n == self.profile)? as i64;
+        let next = &names[(i + steps).rem_euclid(names.len() as i64) as usize];
+        self.switched(next)
+    }
+
+    /// A new profile, a copy of the layout in use, switched to: "Profile 2", 3, … unless
+    /// `name` is given and free.
+    pub fn created(&self, name: Option<&str>) -> Self {
+        let names = self.profile_names();
+        let free = |n: &str| !n.trim().is_empty() && !names.iter().any(|x| x.eq_ignore_ascii_case(n.trim()));
+        let name = match name.filter(|n| free(n)) {
+            Some(n) => n.trim().to_string(),
+            None => (2..).map(|i| format!("Profile {i}")).find(|n| free(n)).unwrap_or_default(),
+        };
+        let mut s = self.saved();
+        s.profiles.insert(name.clone(), s.layout());
+        s.profile = name;
+        s
+    }
+
+    /// Profile `old` named `new`. None if `new` is empty or another profile's name.
+    pub fn renamed(&self, old: &str, new: &str) -> Option<Self> {
+        let new = new.trim();
+        if new.is_empty() || self.profile_names().iter().any(|n| n != old && n.eq_ignore_ascii_case(new)) {
+            return None;
+        }
+        let mut s = self.saved();
+        let layout = s.profiles.remove(old)?;
+        s.profiles.insert(new.to_string(), layout);
+        if s.profile == old {
+            s.profile = new.to_string();
+        }
+        for p in s.workspace_profiles.values_mut().filter(|p| *p == old) {
+            *p = new.to_string();
+        }
+        Some(s)
+    }
+
+    /// Without profile `name` (the next one taken into use if it was in use). None for
+    /// the last profile.
+    pub fn deleted(&self, name: &str) -> Option<Self> {
+        let names = self.profile_names();
+        if names.len() < 2 || !names.iter().any(|n| n == name) {
+            return None;
+        }
+        let mut s = if self.profile == name {
+            let i = names.iter().position(|n| n == name).unwrap_or(0);
+            let next = names.iter().cycle().skip(i + 1).find(|n| *n != name)?.clone();
+            self.switched(&next)?
+        } else {
+            self.saved()
+        };
+        s.profiles.remove(name);
+        s.workspace_profiles.retain(|_, p| p != name);
+        Some(s)
+    }
+
+    /// The workspaces linked to `profile`, numbers first in order, then names.
+    pub fn workspaces_of(&self, profile: &str) -> Vec<String> {
+        let mut keys: Vec<String> = self.workspace_profiles.iter().filter(|(_, p)| *p == profile).map(|(k, _)| k.clone()).collect();
+        keys.sort_by_key(|k| (k.parse::<u64>().map_or(1, |_| 0), k.parse::<u64>().unwrap_or(0), k.to_lowercase()));
+        keys
+    }
+
+    /// With exactly `workspaces` linked to `profile` (a workspace linked to another
+    /// profile moves to this one). Blank entries are dropped.
+    pub fn linked(&self, profile: &str, workspaces: &[String]) -> Self {
+        let mut s = self.clone();
+        s.workspace_profiles.retain(|_, p| p != profile);
+        for w in workspaces.iter().map(|w| w.trim()).filter(|w| !w.is_empty()) {
+            // One spelling per workspace: "web" replaces a "Web" linked elsewhere.
+            s.workspace_profiles.retain(|k, _| !k.eq_ignore_ascii_case(w));
+            s.workspace_profiles.insert(w.to_string(), profile.to_string());
+        }
+        s
+    }
+
+    /// The profile linked to workspace `index` (0-based; linked by its number, index + 1)
+    /// or to its name. A name wins over a number.
+    pub fn profile_for(&self, index: usize, name: Option<&str>) -> Option<&String> {
+        let by_name = name.and_then(|n| self.workspace_profiles.iter().find(|(k, _)| k.eq_ignore_ascii_case(n.trim())).map(|(_, p)| p));
+        by_name.or_else(|| self.workspace_profiles.get(&(index + 1).to_string())).filter(|p| self.profile_names().contains(p))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppearanceConfig {
+    /// Switch between `light` and `dark` with Windows' app mode instead of using `theme`.
+    pub follow_windows: bool,
+    /// The theme while Windows' apps are light, and while they're dark.
+    pub light: String,
+    pub dark: String,
+}
+
+impl Default for AppearanceConfig {
+    fn default() -> Self {
+        Self { follow_windows: false, light: "light".into(), dark: "dark".into() }
+    }
+}
+
+impl Config {
+    /// The theme to show, given Windows' app mode.
+    pub fn active_theme(&self, windows_light: bool) -> &str {
+        let a = &self.appearance;
+        if !a.follow_windows {
+            &self.theme
+        } else if windows_light {
+            &a.light
+        } else {
+            &a.dark
+        }
+    }
+
+    /// The key that picking a theme writes: `theme`, or the slot of Windows' current
+    /// mode while following it (so what's on screen is what was picked).
+    pub fn theme_key(&self, windows_light: bool) -> &'static str {
+        match (self.appearance.follow_windows, windows_light) {
+            (false, _) => "theme",
+            (true, true) => "appearance.light",
+            (true, false) => "appearance.dark",
+        }
+    }
+}
+
+/// Windows' app mode as last published (light when unknown).
+pub fn windows_light() -> bool {
+    hub::get::<bool>("windows-light").unwrap_or(true)
+}
+
+/// The theme on screen now.
+pub fn active_theme() -> String {
+    current().active_theme(windows_light()).to_string()
+}
+
+/// Use theme `id` (the editor saving it) in place of whichever theme is on screen.
+pub fn use_theme(id: &str) -> Result<(), String> {
+    let key = current().theme_key(windows_light());
+    set_string(key, id)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LauncherConfig {
+    pub hotkey: String,
+    /// Web search fallback; `{query}` is replaced with the URL-encoded query.
+    pub search_url: String,
+    /// Apps left out of the launcher (their ids, as in launcher-history.json). A search
+    /// that matches them lists them under Hidden, folded away.
+    pub hidden: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationsConfig {
+    /// Show new notifications in Vijver (inline in the expanded sidebar, as a toast
+    /// beside the collapsed one). Windows still shows its own banners unless they're off.
+    pub toasts: bool,
+    /// Apps whose notifications Vijver leaves out (no card, toast or count): each an
+    /// app's name as notifications show it ("Discord") or its AUMID. Windows still
+    /// keeps them in its own notification center.
+    pub ignore: Vec<String>,
+}
+
+impl NotificationsConfig {
+    /// Whether a notification from this app (display name, AUMID) is left out.
+    pub fn ignores(&self, app: &str, aumid: &str) -> bool {
+        self.ignore.iter().any(|i| {
+            let i = i.trim();
+            !i.is_empty() && (i.eq_ignore_ascii_case(app.trim()) || i.eq_ignore_ascii_case(aumid))
+        })
+    }
+}
+
+impl Default for NotificationsConfig {
+    fn default() -> Self {
+        Self { toasts: true, ignore: Vec::new() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FeedbackConfig {
+    /// Volume, brightness and keyboard-layout indicators (Pond's OSDs).
+    pub enabled: bool,
+}
+
+impl Default for FeedbackConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct StartupConfig {
+    pub autostart: bool,
+    /// Vijver's folder in the user's Path (services/cli_path.rs).
+    pub path: bool,
+}
+
+/// Updates for Vijver itself (services/self_update.rs).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdatesConfig {
+    /// Look for a new release on GitHub at start and every few hours.
+    pub check: bool,
+    /// Offer pre-releases (0.3.0-beta.1) too.
+    pub prerelease: bool,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self { check: true, prerelease: false }
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            theme: "unthemed".into(),
+            window_manager: "auto".into(),
+            appearance: AppearanceConfig::default(),
+            sidebar: SidebarConfig::default(),
+            launcher: LauncherConfig::default(),
+            notifications: NotificationsConfig::default(),
+            feedback: FeedbackConfig::default(),
+            startup: StartupConfig::default(),
+            updates: UpdatesConfig::default(),
+            widgets: BTreeMap::new(),
+        }
+    }
+}
+
+impl Default for SidebarConfig {
+    fn default() -> Self {
+        Self {
+            expanded: true,
+            cards: ["clock", "workspaces", "media", "notifications", "installs"].map(String::from).to_vec(),
+            bottom: Vec::new(),
+            hide_collapsed: Vec::new(),
+            screens: "all".into(),
+            profile: "Default".into(),
+            profiles: BTreeMap::new(),
+            workspace_profiles: BTreeMap::new(),
+        }
+    }
+}
+
+impl Default for LauncherConfig {
+    fn default() -> Self {
+        Self { hotkey: "Alt+Space".into(), search_url: "https://www.google.com/search?q={query}".into(), hidden: Vec::new() }
+    }
+}
+
+pub fn current() -> Config {
+    hub::get::<Config>("config").unwrap_or_default()
+}
+
+/// A number from `[widgets.<widget>]`; `default` must match the widget's own.
+pub fn widget_number(widget: &str, key: &str, default: f64) -> f64 {
+    current()
+        .widgets
+        .get(widget)
+        .and_then(|t| t.get(key))
+        .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)))
+        .unwrap_or(default)
+}
+
+fn load() -> Config {
+    let path = paths::config_file();
+    match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|s| toml::from_str(&s).map_err(|e| e.to_string())) {
+        Ok(mut cfg) => {
+            // VIJVER_EXTRA_CARDS=docker,weather adds cards to the top stack in memory only
+            // (testing a card without touching config.toml).
+            if let Some(extra) = std::env::var_os("VIJVER_EXTRA_CARDS") {
+                for name in extra.to_string_lossy().split(',').map(str::trim).filter(|n| !n.is_empty()) {
+                    let cfg: &mut Config = &mut cfg;
+                    if !cfg.sidebar.shows(name) {
+                        cfg.sidebar.cards.push(name.to_string());
+                    }
+                }
+            }
+            cfg
+        }
+        Err(e) => {
+            log::warn!("config {}: {e}; using defaults", path.display());
+            Config::default()
+        }
+    }
+}
+
+pub fn init() {
+    hub::publish("config", &load());
+    std::thread::spawn(move || {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let Ok(mut watcher) = notify::recommended_watcher(tx) else { return };
+        if watcher.watch(&paths::config_dir(), RecursiveMode::NonRecursive).is_err() {
+            return;
+        }
+        while let Ok(event) = rx.recv() {
+            let Ok(event) = event else { continue };
+            // Widget consent (another Vijver, a debug build, may change it too).
+            if event.paths.iter().any(|p| p.file_name().is_some_and(|n| n == "widget-consent.json")) {
+                crate::widgets::publish_consents();
+                continue;
+            }
+            if !event.paths.iter().any(|p| p.file_name().is_some_and(|n| n == "config.toml")) {
+                continue;
+            }
+            // Editors save in several steps: settle first.
+            std::thread::sleep(Duration::from_millis(120));
+            while rx.try_recv().is_ok() {}
+            reload();
+        }
+    });
+}
+
+/// Read config.toml again and publish it if it changed (the watcher, and `ipc config
+/// reload` for when a change didn't reach it, as on some network drives). Everything that
+/// depends on it follows the published config: the theme, the launcher hotkey, autostart.
+pub fn reload() {
+    let next = load();
+    if hub::get::<Config>("config").as_ref() != Some(&next) {
+        log::info!("config reloaded");
+        hub::publish("config", &next);
+    }
+}
+
+/// Set one top-level string key (e.g. `theme`) without disturbing comments or layout.
+pub fn set_string(key: &str, value: &str) -> Result<(), String> {
+    set_value(key, toml_edit::value(value))
+}
+
+/// Set a dotted key (`sidebar.cards`) in config.toml, keeping the user's comments and
+/// layout, then publish it at once (the watcher's reload is then
+/// a no-op).
+pub fn set_value(key: &str, value: toml_edit::Item) -> Result<(), String> {
+    edit(|doc| put(doc, key, value))
+}
+
+/// Change config.toml in one read and one write (changes made apart, at once, would
+/// each write the whole file and lose the other's), then publish it.
+pub fn edit(f: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<(), String>) -> Result<(), String> {
+    let path = paths::config_file();
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+    f(&mut doc)?;
+    std::fs::write(&path, doc.to_string()).map_err(|e| e.to_string())?;
+    hub::publish("config", &load());
+    Ok(())
+}
+
+/// Set a dotted key in `doc`, keeping a trailing comment on its line.
+fn put(doc: &mut toml_edit::DocumentMut, key: &str, value: toml_edit::Item) -> Result<(), String> {
+    let parts: Vec<&str> = key.split('.').collect();
+    let (last, tables) = parts.split_last().ok_or("empty key")?;
+    let mut table = doc.as_table_mut();
+    for t in tables {
+        if !table.contains_key(t) {
+            // Implicit, so a new [widgets.clock] doesn't also write an empty [widgets].
+            let mut new = toml_edit::Table::new();
+            new.set_implicit(true);
+            table.insert(t, toml_edit::Item::Table(new));
+        }
+        table = table[*t].as_table_mut().ok_or_else(|| format!("{t} is not a table"))?;
+    }
+    let decor = table.get(last).and_then(|i| i.as_value()).map(|v| v.decor().clone());
+    table[*last] = value;
+    if let (Some(decor), Some(v)) = (decor, table[*last].as_value_mut()) {
+        *v.decor_mut() = decor;
+    }
+    Ok(())
+}
+
+fn strings(list: &[String]) -> toml_edit::Item {
+    toml_edit::value(list.iter().map(String::as_str).collect::<toml_edit::Array>())
+}
+
+// ---------- sidebar profiles ----------
+
+/// Write a changed `[sidebar]` profile set: the layout in use, which profile that is,
+/// and every profile under `[sidebar.profiles.<name>]`, in one write.
+fn save_profiles(s: &SidebarConfig) -> Result<(), String> {
+    edit(|doc| {
+        put(doc, "sidebar.cards", strings(&s.cards))?;
+        put(doc, "sidebar.bottom", strings(&s.bottom))?;
+        put(doc, "sidebar.hide_collapsed", strings(&s.hide_collapsed))?;
+        put(doc, "sidebar.profile", toml_edit::value(s.profile.as_str()))?;
+        let mut all = toml_edit::Table::new();
+        all.set_implicit(true);
+        for (name, l) in &s.profiles {
+            let mut t = toml_edit::Table::new();
+            t.insert("cards", strings(&l.cards));
+            t.insert("bottom", strings(&l.bottom));
+            t.insert("hide_collapsed", strings(&l.hide_collapsed));
+            all.insert(name, toml_edit::Item::Table(t));
+        }
+        let sidebar = doc["sidebar"].as_table_mut().ok_or("sidebar is not a table")?;
+        sidebar.insert("profiles", toml_edit::Item::Table(all));
+        if s.workspace_profiles.is_empty() {
+            sidebar.remove("workspace_profiles");
+        } else {
+            let mut links = toml_edit::Table::new();
+            for (workspace, profile) in &s.workspace_profiles {
+                links.insert(workspace, toml_edit::value(profile.as_str()));
+            }
+            sidebar.insert("workspace_profiles", toml_edit::Item::Table(links));
+        }
+        Ok(())
+    })
+}
+
+/// Apply a profile change (`SidebarConfig::switched` and the like) to config.toml.
+pub fn change_profiles(f: impl FnOnce(&SidebarConfig) -> Option<SidebarConfig>) -> Result<(), String> {
+    let now = current().sidebar;
+    match f(&now) {
+        Some(next) => {
+            if next.profile != now.profile {
+                log::info!("sidebar profile: {}", next.profile);
+            }
+            save_profiles(&next)
+        }
+        None => Ok(()),
+    }
+}
+
+/// Take profile `name` into use (from the overlay, the widget, the launcher, IPC).
+pub fn use_profile(name: &str) -> Result<(), String> {
+    change_profiles(|s| s.switched(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_workspaces_to_profiles() {
+        let v = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let s = SidebarConfig::default().created(Some("Work")).created(Some("Home"));
+        let s = s.linked("Work", &v(&["3", "1", " Code ", ""])).linked("Home", &v(&["2", "code"]));
+        // "code" moved to Home (one spelling per workspace); numbers sort first.
+        assert_eq!(s.workspaces_of("Work"), v(&["1", "3"]));
+        assert_eq!(s.workspaces_of("Home"), v(&["2", "code"]));
+        // By number (index + 1), or by name, which wins.
+        assert_eq!(s.profile_for(0, None).map(String::as_str), Some("Work"));
+        assert_eq!(s.profile_for(2, Some("Code")).map(String::as_str), Some("Home"));
+        assert_eq!(s.profile_for(4, None), None);
+        // Links follow a rename and go with a deleted profile.
+        let renamed = s.renamed("Work", "Office").unwrap();
+        assert_eq!(renamed.workspaces_of("Office"), v(&["1", "3"]));
+        let deleted = renamed.deleted("Office").unwrap();
+        assert!(deleted.workspaces_of("Office").is_empty() && deleted.profile_for(0, None).is_none());
+        assert_eq!(deleted.workspaces_of("Home"), v(&["2", "code"]));
+    }
+
+    #[test]
+    fn profiles_switch_create_rename_and_delete() {
+        let v = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let s = SidebarConfig { cards: v(&["clock", "media"]), ..Default::default() };
+        assert_eq!(s.profile_names(), v(&["Default"]));
+        // A new profile copies the layout in use and takes over.
+        let mut work = s.created(Some("Work"));
+        assert_eq!(work.profile, "Work");
+        assert_eq!(work.profile_names(), v(&["Default", "Work"]));
+        work.cards = v(&["clock", "docker"]);
+        // Switching saves the layout in use first, then loads the other.
+        let home = work.switched("Default").unwrap();
+        assert_eq!(home.cards, v(&["clock", "media"]));
+        assert_eq!(home.profiles["Work"].cards, v(&["clock", "docker"]));
+        assert_eq!(home.switched("Work").unwrap().cards, v(&["clock", "docker"]));
+        assert!(home.switched("Default").is_none());
+        assert!(home.switched("Nope").is_none());
+        assert_eq!(home.stepped(1).unwrap().profile, "Work");
+        assert_eq!(home.stepped(-1).unwrap().profile, "Work");
+        // Unnamed new profiles count up; names stay unique.
+        assert_eq!(home.created(None).profile, "Profile 2");
+        assert_eq!(home.created(Some("work")).profile, "Profile 2");
+        // Renaming the one in use keeps it in use.
+        let renamed = home.renamed("Default", "Home").unwrap();
+        assert_eq!((renamed.profile.as_str(), renamed.profile_names()), ("Home", v(&["Home", "Work"])));
+        assert!(home.renamed("Default", "work").is_none());
+        assert!(home.renamed("Default", " ").is_none());
+        // Deleting the one in use takes the next into use; the last one stays.
+        let left = home.deleted("Default").unwrap();
+        assert_eq!((left.profile.as_str(), left.cards.clone()), ("Work", v(&["clock", "docker"])));
+        assert_eq!(left.profile_names(), v(&["Work"]));
+        assert!(left.deleted("Work").is_none());
+    }
+
+    #[test]
+    fn ignores_apps_by_name_or_aumid() {
+        let c: Config = toml::from_str("[notifications]\nignore = [\"Discord\", \"Microsoft.Office.OUTLOOK.EXE.15\", \"\"]").unwrap();
+        let n = c.notifications;
+        assert!(n.ignores("discord", "com.squirrel.Discord.Discord"));
+        assert!(n.ignores("Outlook", "Microsoft.Office.OUTLOOK.EXE.15"));
+        assert!(!n.ignores("Teams", "MSTeams_8wekyb3d8bbwe!MSTeams"));
+        assert!(!n.ignores("", ""));
+        assert!(n.toasts);
+    }
+
+    #[test]
+    fn picks_the_theme_for_windows_mode() {
+        let mut c: Config = toml::from_str("theme = \"hazel\"").unwrap();
+        assert_eq!(c.active_theme(true), "hazel");
+        assert_eq!(c.theme_key(false), "theme");
+        c = toml::from_str("theme = \"hazel\"\n[appearance]\nfollow_windows = true\ndark = \"north\"").unwrap();
+        assert_eq!(c.active_theme(true), "light");
+        assert_eq!(c.active_theme(false), "north");
+        assert_eq!(c.theme_key(true), "appearance.light");
+        assert_eq!(c.theme_key(false), "appearance.dark");
+    }
+}

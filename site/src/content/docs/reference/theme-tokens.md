@@ -40,7 +40,7 @@ Values are CSS: colours (`#RRGGBB`, `rgba(â€¦)`), gradients (`linear-gradient(â€
 
 ## Semantic tokens
 
-A theme sets a small set of semantic tokens; everything else follows from them. Unthemed's values, the base for every theme, are in [`unthemed.json`](https://github.com/DympyDev/vijver/blob/main/native/themes/unthemed.json).
+A theme sets a small set of semantic tokens; everything else follows from them. Unthemed's values, the base for every theme, are in [`unthemed.json`](https://github.com/DympyDev/vijver/blob/main/app/themes/unthemed.json).
 
 | Section | Tokens | Used by |
 |---|---|---|
@@ -64,12 +64,12 @@ A theme sets a small set of semantic tokens; everything else follows from them. 
 
 Popups draw their own rounded panel (and the blur under it on glass themes), so `panel-radius` rounds them exactly, at any value.
 
-**Light themes.** A theme is light when its `panel-fill` is (relative luminance above 0.4); nothing else needs setting. Shades derived from the text then mix towards white instead of black, the settings overlay dims to a pale tint, and the white icons turn dark. Give a light theme deeper status colours than a dark one's (Light uses `#0F7B0F` for good, `#C42B1C` for danger) so they read on light cards; glyphs and text on them follow automatically. [`light.json`](https://github.com/DympyDev/vijver/blob/main/native/themes/light.json) is a complete example.
+**Light themes.** A theme is light when its `panel-fill` is (relative luminance above 0.4); nothing else needs setting. Shades derived from the text then mix towards white instead of black, the settings overlay dims to a pale tint, and the white icons turn dark. Give a light theme deeper status colours than a dark one's (Light uses `#0F7B0F` for good, `#C42B1C` for danger) so they read on light cards; glyphs and text on them follow automatically. [`light.json`](https://github.com/DympyDev/vijver/blob/main/app/themes/light.json) is a complete example.
 
 
 ## Advanced: per-element tokens
 
-A theme can also restyle single parts of the shell with these per-element colours (the editor's **Advanced** section). Each one, left unset, is drawn from the semantic tokens as shown, so a theme only sets the ones it wants to change. They're defined in one table, `elements!` in [`native/src/theme.rs`](https://github.com/DympyDev/vijver/blob/main/native/src/theme.rs).
+A theme can also restyle single parts of the shell with these per-element colours (the editor's **Advanced** section). Each one, left unset, is drawn from the semantic tokens as shown, so a theme only sets the ones it wants to change. They're defined in one table, `elements!` in [`app/src/theme.rs`](https://github.com/DympyDev/vijver/blob/main/app/src/theme.rs).
 
 | Area | Token | Part | Default |
 |---|---|---|---|

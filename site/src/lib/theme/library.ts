@@ -4,10 +4,10 @@
 
 import type { ThemeFile, Tokens } from './theme.ts';
 
-const bundledFiles = import.meta.glob('../../../../native/themes/*.json', { eager: true, import: 'default' }) as Record<string, ThemeFile>;
+const bundledFiles = import.meta.glob('../../../../app/themes/*.json', { eager: true, import: 'default' }) as Record<string, ThemeFile>;
 const exampleFiles = import.meta.glob('../../../../examples/themes/*.json', { eager: true, import: 'default' }) as Record<string, ThemeFile>;
 const galleryFiles = import.meta.glob('../../../../gallery/themes/*.json', { eager: true, import: 'default' }) as Record<string, ThemeFile>;
-const iconFiles = import.meta.glob('../../../../native/assets/icons/*/*.svg', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>;
+const iconFiles = import.meta.glob('../../../../app/assets/icons/*/*.svg', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>;
 
 const idOf = (path: string) => path.split('/').pop()!.replace(/\.(json|svg)$/, '');
 

@@ -1,5 +1,5 @@
 {
-  "note": "Written by native/src/widget_ui.rs (VIJVER_WRITE_UI=1 cargo test ui_reference). Don't edit.",
+  "note": "Written by app/src/widget_ui.rs (VIJVER_WRITE_UI=1 cargo test ui_reference). Don't edit.",
   "components": [
     {
       "name": "Label",

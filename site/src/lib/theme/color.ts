@@ -1,5 +1,5 @@
 // Colours, as Vijver's theme code handles them (a TypeScript port, checked against
-// native/src/settings/vectors.rs through vectors.json).
+// app/src/settings/vectors.rs through vectors.json).
 //
 // Two scales, as in the Rust:
 // - `Rgba` (0–1 channels, single precision): theme.rs, where the shell draws with

@@ -1,0 +1,269 @@
+//! The GlazeWM adapter (v3), through its CLI: `glazewm query monitors` for the state,
+//! `glazewm sub -e …` for changes (each one re-queries, coalesced), and
+//! `glazewm command …` for actions.
+//!
+//! GlazeWM's workspaces have names (`"1"`, `"2"`, … in its default config), and only
+//! active ones exist; the minimap lists them in GlazeWM's order. The spare row is the
+//! next unused number, when the names are numbers. A window's container id lets a
+//! command act on it without focusing it (`command --id <id> move --workspace 3`).
+
+use super::{MonitorSnap, Snapshot, WorkspaceSnap};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::Duration;
+
+const EVENTS: &[&str] = &[
+    "focus_changed",
+    "focused_container_moved",
+    "window_managed",
+    "window_unmanaged",
+    "workspace_activated",
+    "workspace_deactivated",
+    "workspace_updated",
+    "monitor_added",
+    "monitor_removed",
+    "monitor_updated",
+];
+
+/// The CLI: the running GlazeWM's exe (it takes the CLI's commands too), else on PATH.
+fn exe() -> PathBuf {
+    super::process_dir("glazewm.exe")
+        .map(|d| if d.join("cli").join("glazewm.exe").exists() { d.join("cli").join("glazewm.exe") } else { d.join("glazewm.exe") })
+        .unwrap_or_else(|| PathBuf::from("glazewm.exe"))
+}
+
+/// What commands need from the last state: each (screen, index)'s workspace name, and
+/// each window's container id.
+#[derive(Default)]
+struct Names {
+    workspaces: HashMap<(String, usize), String>,
+    containers: HashMap<isize, String>,
+}
+
+static NAMES: OnceLock<Mutex<Names>> = OnceLock::new();
+fn names() -> &'static Mutex<Names> {
+    NAMES.get_or_init(Default::default)
+}
+
+/// A workspace's windows, depth first through its splits: tiled ones in order, then
+/// floating (and minimized or fullscreen) ones.
+fn windows_in(node: &Value, tiled: &mut Vec<(isize, String)>, floating: &mut Vec<(isize, String)>) {
+    for child in node["children"].as_array().into_iter().flatten() {
+        match child["type"].as_str() {
+            Some("window") => {
+                let Some(h) = child["handle"].as_i64() else { continue };
+                let id = child["id"].as_str().unwrap_or_default().to_string();
+                if child["state"]["type"].as_str() == Some("tiling") {
+                    tiled.push((h as isize, id));
+                } else {
+                    floating.push((h as isize, id));
+                }
+            }
+            Some("split") => windows_in(child, tiled, floating),
+            _ => {}
+        }
+    }
+}
+
+/// The snapshot from `query monitors`' `data.monitors`, and the names commands need.
+fn parse(monitors: &[Value]) -> (Snapshot, Names) {
+    let mut snapshot = Snapshot::default();
+    let mut names = Names::default();
+    for m in monitors {
+        let device = m["deviceName"].as_str().unwrap_or_default().to_string();
+        if m["hasFocus"].as_bool() == Some(true) || snapshot.focused_monitor.is_empty() {
+            snapshot.focused_monitor = device.clone();
+        }
+        let mut snap = MonitorSnap { device: device.clone(), ..Default::default() };
+        let workspaces: Vec<&Value> = m["children"].as_array().into_iter().flatten().filter(|c| c["type"].as_str() == Some("workspace")).collect();
+        for (i, w) in workspaces.iter().enumerate() {
+            let name = w["name"].as_str().unwrap_or_default().to_string();
+            if w["isDisplayed"].as_bool() == Some(true) {
+                snap.active = i;
+            }
+            let (mut tiled, mut floating) = (Vec::new(), Vec::new());
+            windows_in(w, &mut tiled, &mut floating);
+            for (h, id) in tiled.iter().chain(&floating) {
+                names.containers.insert(*h, id.clone());
+            }
+            if let Some((h, _)) = tiled.iter().chain(&floating).find(|(h, _)| focused(w, *h)) {
+                snapshot.focused_window = Some(*h);
+            }
+            let display = w["displayName"].as_str().filter(|s| !s.is_empty()).map(String::from);
+            names.workspaces.insert((device.clone(), i), name.clone());
+            snap.workspaces.push(WorkspaceSnap {
+                index: i,
+                name: display.or(Some(name)),
+                kept: true,
+                windows: tiled.into_iter().map(|(h, _)| (h, false)).chain(floating.into_iter().map(|(h, _)| (h, true))).collect(),
+            });
+        }
+        // The spare row: the lowest unused number, if the names are numbers.
+        let used: Vec<u32> = names.workspaces.iter().filter(|((d, _), _)| *d == device).filter_map(|(_, n)| n.parse().ok()).collect();
+        if used.len() == snap.workspaces.len() {
+            if let Some(n) = (1..=99u32).find(|n| !used.contains(n)) {
+                let i = snap.workspaces.len();
+                names.workspaces.insert((device.clone(), i), n.to_string());
+                snap.workspaces.push(WorkspaceSnap { index: i, name: Some(n.to_string()), ..Default::default() });
+            }
+        }
+        snapshot.monitors.push(snap);
+    }
+    (snapshot, names)
+}
+
+/// Whether the window `hwnd` under `node` has the focus.
+fn focused(node: &Value, hwnd: isize) -> bool {
+    node["children"].as_array().into_iter().flatten().any(|c| {
+        (c["type"].as_str() == Some("window") && c["handle"].as_i64() == Some(hwnd as i64) && c["hasFocus"].as_bool() == Some(true))
+            || (c["type"].as_str() == Some("split") && focused(c, hwnd))
+    })
+}
+
+fn query() -> Result<(Snapshot, Names), String> {
+    let out = super::cli(&exe(), &["query", "monitors"])?;
+    let json: Value = serde_json::from_str(out.lines().find(|l| l.trim_start().starts_with('{')).unwrap_or_default()).map_err(|e| e.to_string())?;
+    if json["success"].as_bool() == Some(false) {
+        return Err(json["error"].as_str().unwrap_or("query failed").to_string());
+    }
+    Ok(parse(json["data"]["monitors"].as_array().map(Vec::as_slice).unwrap_or_default()))
+}
+
+fn refresh(generation: u64) -> bool {
+    match query() {
+        Ok((snapshot, n)) => {
+            *names().lock().unwrap() = n;
+            super::publish(generation, snapshot);
+            true
+        }
+        Err(e) => {
+            log::warn!("GlazeWM: {e}");
+            false
+        }
+    }
+}
+
+pub fn run(generation: u64) {
+    while super::current(generation) {
+        if !refresh(generation) {
+            super::unavailable(generation);
+            std::thread::sleep(Duration::from_secs(3));
+            continue;
+        }
+        let mut args = vec!["sub", "-e"];
+        args.extend(EVENTS);
+        let Ok(mut child) = Command::new(exe()).args(&args).creation_flags(0x0800_0000).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
+            std::thread::sleep(Duration::from_secs(3));
+            continue;
+        };
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        // An action sends several events: refresh once they've settled.
+        while super::current(generation) {
+            match rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(_) => {
+                    while rx.recv_timeout(Duration::from_millis(40)).is_ok() {}
+                    refresh(generation);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        if super::current(generation) {
+            log::warn!("GlazeWM event stream ended");
+            super::unavailable(generation);
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    }
+}
+
+// ---------- commands ----------
+
+fn command(args: &[&str]) -> Result<(), String> {
+    let mut all = vec!["command"];
+    all.extend(args);
+    let out = super::cli(&exe(), &all)?;
+    match out.lines().find_map(|l| serde_json::from_str::<Value>(l).ok()) {
+        Some(v) if v["success"].as_bool() == Some(false) => Err(v["error"].as_str().unwrap_or("command failed").to_string()),
+        _ => Ok(()),
+    }
+}
+
+fn workspace_name(device: &str, index: usize) -> Result<String, String> {
+    let n = names().lock().unwrap();
+    n.workspaces
+        .get(&(device.to_string(), index))
+        .or_else(|| n.workspaces.iter().find(|((_, i), _)| *i == index).map(|(_, name)| name))
+        .cloned()
+        .ok_or_else(|| format!("no workspace {}", index + 1))
+}
+
+pub fn focus_workspace(device: &str, index: usize) -> Result<(), String> {
+    command(&["focus", "--workspace", &workspace_name(device, index)?])
+}
+
+/// Move a window by its container id, without focusing it: to the workspace, then step
+/// it to the slot.
+pub fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), String> {
+    let id = names().lock().unwrap().containers.get(&hwnd).cloned().ok_or("window isn't managed by GlazeWM")?;
+    let (device, from) = super::snapshot().location_of(hwnd).ok_or("window isn't managed by GlazeWM")?;
+    if workspace != from {
+        let name = workspace_name(&device, workspace)?;
+        command(&["--id", &id, "move", "--workspace", &name])?;
+        let target = (device.clone(), workspace);
+        if !super::wait_until(1500, |s| s.location_of(hwnd).as_ref() == Some(&target)) {
+            return Err("GlazeWM didn't move the window".into());
+        }
+    }
+    super::step_to_slot(hwnd, slot, |left| command(&["--id", &id, "move", "--direction", if left { "left" } else { "right" }]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_monitors_workspaces_and_windows() {
+        let json: Value = serde_json::json!([{
+            "type": "monitor", "deviceName": "\\\\.\\DISPLAY1", "hasFocus": true,
+            "children": [
+                { "type": "workspace", "name": "1", "displayName": null, "isDisplayed": false, "children": [
+                    { "type": "window", "id": "a", "handle": 11, "hasFocus": false, "state": { "type": "tiling" } }
+                ]},
+                { "type": "workspace", "name": "2", "displayName": "Web", "isDisplayed": true, "children": [
+                    { "type": "split", "children": [
+                        { "type": "window", "id": "b", "handle": 21, "hasFocus": false, "state": { "type": "tiling" } },
+                        { "type": "window", "id": "c", "handle": 22, "hasFocus": true, "state": { "type": "tiling" } }
+                    ]},
+                    { "type": "window", "id": "d", "handle": 23, "hasFocus": false, "state": { "type": "floating", "centered": true } }
+                ]}
+            ]
+        }]);
+        let (s, names) = parse(json.as_array().unwrap());
+        let m = &s.monitors[0];
+        assert_eq!(m.device, r"\\.\DISPLAY1");
+        assert_eq!(m.active, 1);
+        assert_eq!(m.workspaces[1].name.as_deref(), Some("Web"));
+        assert_eq!(m.workspaces[1].windows, vec![(21, false), (22, false), (23, true)]);
+        assert_eq!(s.focused_window, Some(22));
+        assert_eq!(names.containers[&23], "d");
+        // The spare row: workspace "3".
+        assert_eq!(m.workspaces.len(), 3);
+        assert_eq!(names.workspaces[&(m.device.clone(), 2)], "3");
+        assert!(!m.workspaces[2].kept);
+    }
+}

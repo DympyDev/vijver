@@ -25,26 +25,26 @@ Download the zip from the [latest release](https://github.com/DympyDev/vijver/re
 Versions follow [semantic versioning](https://semver.org), below 1.0 for now: a minor version (0.2.0) brings features and may change config or behaviour, a patch version (0.2.1) only fixes, and a `-` makes a pre-release (`0.3.0-beta.1`). What changed goes under *Unreleased* in [CHANGELOG.md](CHANGELOG.md) as it's made. To cut a release:
 
 ```powershell
-pwsh native/scripts/release.ps1 0.2.0   # version in Cargo.toml, Cargo.lock and the package manifest, CHANGELOG, commit, tag v0.2.0
+pwsh app/scripts/release.ps1 0.2.0   # version in Cargo.toml, Cargo.lock and the package manifest, CHANGELOG, commit, tag v0.2.0
 git push
 git push origin v0.2.0
 ```
 
-The script pushes nothing. The pushed tag starts `.github/workflows/release.yml` on GitHub's Windows runners: it checks the tag against `native/Cargo.toml`, runs the tests, builds the release exe and packs it with `native/scripts/package.ps1` into `vijver-<version>-windows-x64.zip` (the exe, the sparse package and `identity.ps1`, a read-me and the licences) plus a `.sha256`. The release's notes are the version's CHANGELOG section followed by `.github/release-notes.md`. Run by hand (Actions → Release → Run workflow), it builds without releasing and keeps the zip as a workflow artifact. `pwsh native/scripts/package.ps1` packs a local release build the same way, into `dist\`. How Vijver updates itself from these releases: [Updates](https://vijver-shell.app/start/updates/).
+The script pushes nothing. The pushed tag starts `.github/workflows/release.yml` on GitHub's Windows runners: it checks the tag against `app/Cargo.toml`, runs the tests, builds the release exe and packs it with `app/scripts/package.ps1` into `vijver-<version>-windows-x64.zip` (the exe, the sparse package and `identity.ps1`, a read-me and the licences) plus a `.sha256`. The release's notes are the version's CHANGELOG section followed by `.github/release-notes.md`. Run by hand (Actions → Release → Run workflow), it builds without releasing and keeps the zip as a workflow artifact. `pwsh app/scripts/package.ps1` packs a local release build the same way, into `dist\`. How Vijver updates itself from these releases: [Updates](https://vijver-shell.app/start/updates/).
 
 ## Build
 
 Needs Rust (MSVC toolchain + VS Build Tools with the C++ workload) and LLVM for QuickJS (`winget install LLVM.LLVM`).
 
 ```powershell
-cd native
+cd app
 pwsh scripts/nsh.ps1                                   # once: nsh-platform-windows + patches\ in .nsh\
 $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
 cargo run                                              # debug, logs in the terminal
 cargo build --release                                  # target\release\vijver.exe (takes several minutes)
 ```
 
-Windows locks a running `vijver.exe`, so a rebuild can't replace it: quit Vijver first with `vijver ipc app quit`. More for development (test switches, the code layout): [native/README.md](native/README.md).
+Windows locks a running `vijver.exe`, so a rebuild can't replace it: quit Vijver first with `vijver ipc app quit`. More for development (test switches, the code layout): [app/README.md](app/README.md).
 
 ## Site
 
@@ -53,10 +53,11 @@ The landing page and docs are in `site/` (Astro and Starlight), published to [vi
 ## Project layout
 
 ```
-native/            the app (one Rust crate): src/ (app, cards, popups, launcher, settings, services, widgets),
+app/               the app (one Rust crate): src/ (app, cards, popups, launcher, settings, services, widgets),
                    themes/ (bundled themes), assets/ (icons, fonts), patches/ (NSH patches), package/ (sparse
-                   package), scripts/ (NSH checkout, identity); details in native/README.md
+                   package), scripts/ (NSH checkout, identity); details in app/README.md
 examples/widgets/  a third-party widget in TSX (Counter)
+widgets/           Vijver's own widgets (Claude Code, Docker), released beside the app
 site/              the landing page and docs (Astro + Starlight), at vijver-shell.app
 docs/              development notes: history, the native port log, LeopardWM requests
 ```
@@ -67,4 +68,4 @@ Vijver's own code is MIT ([LICENSE](LICENSE)). The parts below keep their own li
 
 ## Credits
 
-Design, motion and colour schemes come from [pond-interface](https://github.com/bflycomputer/pond-interface) © Butterfly Interaction Inc., BSD-3-Clause ([third_party/pond-interface/LICENSE](third_party/pond-interface/LICENSE)). Vijver is not affiliated with or endorsed by Butterfly. Icons: [Phosphor](https://phosphoricons.com) (MIT, [native/assets/icons/LICENSE](native/assets/icons/LICENSE)). Fonts: Onest, Instrument Serif and Advent Pro (SIL OFL, [native/assets/fonts/OFL.txt](native/assets/fonts/OFL.txt)), via Fontsource. Built on [NSH](https://nsh.dev).
+Design, motion and colour schemes come from [pond-interface](https://github.com/bflycomputer/pond-interface) © Butterfly Interaction Inc., BSD-3-Clause ([third_party/pond-interface/LICENSE](third_party/pond-interface/LICENSE)). Vijver is not affiliated with or endorsed by Butterfly. Icons: [Phosphor](https://phosphoricons.com) (MIT, [app/assets/icons/LICENSE](app/assets/icons/LICENSE)). Fonts: Onest, Instrument Serif and Advent Pro (SIL OFL, [app/assets/fonts/OFL.txt](app/assets/fonts/OFL.txt)), via Fontsource. Built on [NSH](https://nsh.dev).

@@ -25,5 +25,5 @@ SOFTWARE.
 Parts of Vijver come from others under their own licences, which stay with them:
 the Pond-derived design, motion and colour schemes (BSD-3-Clause,
 third_party/pond-interface/LICENSE), the Phosphor icons (MIT,
-native/assets/icons/LICENSE) and the bundled fonts (SIL Open Font License 1.1,
-native/assets/fonts/OFL.txt).
+app/assets/icons/LICENSE) and the bundled fonts (SIL Open Font License 1.1,
+app/assets/fonts/OFL.txt).

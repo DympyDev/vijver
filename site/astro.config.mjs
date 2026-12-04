@@ -66,7 +66,7 @@ export default defineConfig({
             },
         ],
 		}), svelte()],
-    // The theme editor and gallery read Vijver's own themes and icons from native/, and the
+    // The theme editor and gallery read Vijver's own themes and icons from app/, and the
     // themes in examples/ and gallery/.
     vite: { server: { fs: { allow: ['..'] } } },
 });

@@ -1,6 +1,6 @@
 # Builds Vijver on Windows and publishes it as a GitHub release when a version tag is
 # pushed (v0.2.0, or v0.2.0-beta.1 for a pre-release); the tag must match the version
-# in native/Cargo.toml. Run by hand (Actions > Release > Run workflow) it builds and
+# in app/Cargo.toml. Run by hand (Actions > Release > Run workflow) it builds and
 # keeps the zip as a workflow artifact, without a release.
 #
 #   git tag v0.1.0
@@ -40,10 +40,10 @@ jobs:
       - name: Version
         id: version
         run: |
-          $version = (Select-String -Path native/Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          $version = (Select-String -Path app/Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             $tag = $env:GITHUB_REF_NAME
-            if ($tag -ne "v$version") { throw "Tag $tag doesn't match native/Cargo.toml's version $version (expected v$version)." }
+            if ($tag -ne "v$version") { throw "Tag $tag doesn't match app/Cargo.toml's version $version (expected v$version)." }
           }
           "version=$version" >> $env:GITHUB_OUTPUT
           "prerelease=$(if ($version -match '-') { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
@@ -57,24 +57,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            native -> target
+            app -> target
             widgets/backends/vijver-claude -> target
 
       - name: NSH (nsh-platform-windows with Vijver's patches)
-        run: pwsh native/scripts/nsh.ps1
+        run: pwsh app/scripts/nsh.ps1
 
       # Debug: a release test build would optimise and link everything with fat LTO a
       # second time, for no extra coverage.
       - name: Test
-        working-directory: native
+        working-directory: app
         run: cargo test --locked
 
       - name: Build
-        working-directory: native
+        working-directory: app
         run: cargo build --release --locked
 
       - name: Package
-        run: pwsh native/scripts/package.ps1 -Version ${{ steps.version.outputs.version }}
+        run: pwsh app/scripts/package.ps1 -Version ${{ steps.version.outputs.version }}
 
       # Vijver's own widgets (widgets/): dist/widgets/<id>.zip and <id>.json.
       - name: Widgets

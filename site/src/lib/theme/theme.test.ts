@@ -1,5 +1,5 @@
 // The TypeScript port against the Rust: vectors.json is written by
-// native/src/settings/vectors.rs from the shell's own theme code. Run `npm test`.
+// app/src/settings/vectors.rs from the shell's own theme code. Run `npm test`.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

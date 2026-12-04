@@ -1,5 +1,5 @@
 {
-  "note": "Written by native/src/settings/vectors.rs (VIJVER_WRITE_VECTORS=1 cargo test vectors). Don't edit.",
+  "note": "Written by app/src/settings/vectors.rs (VIJVER_WRITE_VECTORS=1 cargo test vectors). Don't edit.",
   "semantic": [
     {
       "name": "Base",

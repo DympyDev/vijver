@@ -39,7 +39,7 @@ Builds are meant to ship as GitHub releases so others can use Vijver.
 
 - **planned** (after the unsigned releases): An installer with a signed sparse package, so notifications work without Developer Mode and the identity script. Without signing the releases still run, but Windows SmartScreen warns on first launch and the notification features need the manual setup.
 - **idea**: A smaller exe (NSH features off, `opt-level = "s"`, widgets compiled at install time instead of shipping the bundler).
-- **idea**: Get the NSH patches (`native/patches/`) upstream, so Vijver builds against NSH as released.
+- **idea**: Get the NSH patches (`app/patches/`) upstream, so Vijver builds against NSH as released.
 
 ## Blocked on LeopardWM
 

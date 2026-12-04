@@ -35,7 +35,7 @@ const readThemes = (d: string): Record<string, ThemeFile> =>
 			.filter((f) => f.endsWith('.json'))
 			.map((f) => [basename(f, '.json'), JSON.parse(readFileSync(join(d, f), 'utf8'))]),
 	);
-const bundled = readThemes(join(ROOT, 'native/themes'));
+const bundled = readThemes(join(ROOT, 'app/themes'));
 const examples = readThemes(join(ROOT, 'examples/themes'));
 const taken = new Set([...Object.keys(bundled), ...Object.keys(examples)]);
 

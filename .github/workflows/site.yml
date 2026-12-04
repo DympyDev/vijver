@@ -11,8 +11,8 @@ on:
       - "site/**"
       # The theme editor reads Vijver's themes and icons, the example themes and the
       # gallery's.
-      - "native/themes/**"
-      - "native/assets/icons/**"
+      - "app/themes/**"
+      - "app/assets/icons/**"
       - "examples/themes/**"
       - "gallery/**"
       - ".github/workflows/site.yml"
@@ -36,7 +36,7 @@ jobs:
           # Every page's "Last updated" comes from its git history.
           fetch-depth: 0
       # The theme editor's port of the shell's theme code, against the shell's own
-      # vectors (native/src/settings/vectors.rs).
+      # vectors (app/src/settings/vectors.rs).
       - uses: actions/setup-node@v7
         with:
           node-version: 24
