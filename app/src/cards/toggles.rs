@@ -67,6 +67,11 @@ fn tip(title: &'static str, on: impl Fn() -> bool + 'static) -> AnyElement {
         .into_element()
 }
 
+/// Every quick toggle: (id, title), for `vijver ipc widget toggles`.
+pub fn names() -> Vec<(&'static str, &'static str)> {
+    DEFS.iter().map(|d| (d.id, d.title)).collect()
+}
+
 pub fn toggles_card(cx: SidebarCx) -> impl IntoElement {
     let config = hub::subscribe::<Config>("config");
     let wifi = hub::subscribe::<WifiState>("wifi");

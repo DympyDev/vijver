@@ -13,10 +13,8 @@ vijver ipc launcher toggle|show|hide
 vijver ipc volume increase|decrease|muteOutput|muteInput
 vijver ipc media playPause|next|previous
 vijver ipc feedback volume|brightness|keyboard
-vijver ipc stopwatch toggle|reset|label <text>
-vijver ipc timer start [minutes]|cancel
+vijver ipc widget <id> <command> [args]
 vijver ipc notifications clear
-vijver ipc toggle <name> [on|off]
 vijver ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
 vijver ipc updates check|start [id …]
 vijver ipc theme set <id>
@@ -33,15 +31,33 @@ vijver ipc app quit
 | `launcher` | the launcher (Alt+Space by default) |
 | `volume`, `media` | the default output and input, and whatever is playing |
 | `feedback` | show an indicator without changing anything |
-| `stopwatch`, `timer` | the Stopwatch widget's stopwatch and timer |
+| `widget` | a widget's command (below); `vijver ipc widget <id>` lists the widget's commands |
 | `notifications clear` | dismiss every notification |
-| `toggle` | a quick toggle: `wifi`, `bluetooth`, `mobile`, `airplane`, `hotspot`, `dnd`, `night_light`, `dark_mode`, `keep_awake`, `mute` or `mic_mute`; without `on` or `off` it switches to the other state ([Widgets → Quick toggles](/use/widgets/#widget-notes)) |
 | `installs update` | report an install's progress on the Installs widget, for your own install scripts |
 | `updates` | look for app updates through winget, or install them (all, or the winget ids given) |
 | `theme set` | use a theme (while following Windows light and dark: for the current mode) |
 | `profile` | switch the sidebar profile |
 | `config reload` | read `config.toml` again (Vijver also does when the file changes) |
 | `app quit` | quit Vijver |
+
+## Widget commands
+
+`vijver ipc widget <id> <command> [args]` drives a widget in the sidebar. `vijver ipc widget <id>` lists what it takes, and a command it doesn't know is reported in the terminal (exit code 1) instead of reaching Vijver.
+
+```text
+vijver ipc widget stopwatch toggle|reset|label <text>
+vijver ipc widget stopwatch timer start [minutes]|cancel
+vijver ipc widget toggles <name> [on|off]
+vijver ipc widget <third-party id> <command> [args]
+```
+
+| Widget | Commands |
+|---|---|
+| `stopwatch` | start or pause the stopwatch, reset it, label what you're working on; start the timer (the widget's minutes by default) or cancel it |
+| `toggles` | a quick toggle by name: `wifi`, `bluetooth`, `mobile`, `airplane`, `hotspot`, `dnd`, `night_light`, `dark_mode`, `keep_awake`, `mute` or `mic_mute`; without `on` or `off` it switches to the other state ([Widgets → Quick toggles](/use/widgets/#widget-notes)) |
+| third-party | the commands its `widget.json` declares ([Widget API → Commands](/build/widget-api/#the-module)) |
+
+The older forms `vijver ipc stopwatch …`, `vijver ipc timer …` and `vijver ipc toggle …` still work, so existing hotkeys keep going.
 
 ## Widget tools
 

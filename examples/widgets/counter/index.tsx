@@ -1,7 +1,8 @@
 // A Vijver widget in TSX: one module, compiled by Vijver itself (no Node, no build
 // step) and run in a sandboxed VM of its own. It draws with Vijver's components
 // (`vijver/ui`) and theme tokens (`token("card-text")`), so it follows every theme,
-// and keeps its count in NSH's per-widget Storage.
+// and keeps its count in NSH's per-widget Storage. `vijver ipc widget counter add 5`
+// and `… reset` drive it from a hotkey (`commands` in widget.json).
 
 import { host, openUrl, signal, Storage, Text, token, View } from "nsh";
 import { StepButton } from "vijver/ui";
@@ -20,6 +21,15 @@ export default function Counter() {
     host.post("badge", count() ? String(count()) : null);
   };
   const step = () => Number(settings().step ?? 1) || 1;
+
+  // `vijver ipc widget counter <command>`: every card of the widget (one per screen)
+  // hears it; `focused` marks the one on the screen you're working on, which acts.
+  host.on("command", (c) => {
+    const { name, args, focused } = c as { name: string; args: string[]; focused: boolean };
+    if (!focused) return;
+    if (name === "add") change(count() + (args.length ? Number(args[0]) || 0 : step()));
+    if (name === "reset") change(0);
+  });
 
   return (
     <View style={{ flex: 1, paddingTop: 10, paddingHorizontal: 12, paddingBottom: 12, gap: 4 }}>

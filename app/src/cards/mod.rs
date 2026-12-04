@@ -52,6 +52,11 @@ pub fn problem_card(title: String, note: &'static str) -> AnyElement {
     placeholder::problem(title, note).into_element()
 }
 
+/// Every quick toggle: (id, title).
+pub fn toggle_names() -> Vec<(&'static str, &'static str)> {
+    toggles::names()
+}
+
 /// One of Vijver's own widgets, not installed: Install.
 pub fn first_party_card(title: String, id: &'static str) -> AnyElement {
     placeholder::first_party(title, id).into_element()

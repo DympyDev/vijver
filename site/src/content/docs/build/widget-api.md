@@ -46,6 +46,7 @@ counter\
 | `capabilities` | What the engine may do beyond drawing: `openUrl` (with `schemes`), `network` (with `hosts`, after you allow it). |
 | `permissions` | What needs your OK: `fetch` (https hosts), `exec` (programs it may run), and `open: true` for opening links. |
 | `backend` | `{ "program": "…", "args": [ … ] }`: a helper program Vijver keeps running while the widget is shown (below). |
+| `commands` | Commands it takes from the command line, name → what it does: `{ "refresh": "Fetch the list again" }` (below). Names are lowercase letters, digits, `-` or `_`. |
 | `updates` | An https URL to a small JSON file: `{ "version": "2.1.0", "download": "https://…/counter.zip", "notes": "…" }`. Checked a minute after start, daily, and from Settings. |
 
 ## The module
@@ -83,6 +84,14 @@ export default function Counter() {
 - **Storage.** `Storage.getItem` / `setItem` keep data per widget, in `%APPDATA%\vijver\widget-data\<id>`.
 - **Log.** `host.post("log", "…")` writes a line to Vijver's log (`%LOCALAPPDATA%\vijver\logs\vijver.log`).
 - **Keyboard.** Text fields (`Input`) take the keyboard while they're focused and give it back to the window you came from afterwards.
+- **Commands.** `vijver ipc widget <id> <command> [args]` reaches the widget as `host.on("command", (c) => …)` with `{ name, args, focused }`, so a hotkey tool or script can drive it. Only the commands declared under `commands` in `widget.json` go through; `vijver ipc widget <id>` lists them, and a mistake is reported in the terminal. Every card of the widget hears the command (one per screen it's on); `focused` is true on exactly one, the card on the screen you're working on (or the first, when that screen doesn't show the widget), so do anything that should happen once there:
+
+  ```tsx
+  host.on("command", (c) => {
+    const { name, args, focused } = c as { name: string; args: string[]; focused: boolean };
+    if (focused && name === "add") change(count() + (Number(args[0]) || 1));
+  });
+  ```
 
 ## Programs and backends
 

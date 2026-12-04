@@ -10,11 +10,13 @@
 //!   vijver ipc notifications clear
 //!   vijver ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
 //!   vijver ipc updates check|start
-//!   vijver ipc stopwatch toggle|reset|label <text>
-//!   vijver ipc timer start [minutes]|cancel
+//!   vijver ipc widget <id> <command> [args]   (a widget's commands; `widget <id>` lists them)
 //!   vijver ipc feedback volume|brightness|keyboard   (flash the indicator with the current value)
 //!   vijver ipc app quit
 //!   vijver ipc widget link <folder> <pid> | unlink <folder>   (for `vijver widget dev`)
+//!
+//! Older forms of the built-in widgets' commands still work: `stopwatch …` and
+//! `timer …` (now `widget stopwatch …`) and `toggle …` (now `widget toggles …`).
 //!
 //! A second `vijver` hands its command line to the running one through NSH's
 //! single instance (`AppOptions::single_instance`: a named mutex and `WM_COPYDATA`)
@@ -172,20 +174,6 @@ fn dispatch(args: &[String]) {
         ["profile", "next"] => blocking(|| crate::config::change_profiles(|s| s.stepped(1))),
         ["profile", "previous"] => blocking(|| crate::config::change_profiles(|s| s.stepped(-1))),
         ["notifications", "clear"] => blocking(crate::services::notifications::notifications_clear),
-        // A quick toggle (cards/toggles.rs): on, off, or the other way round.
-        ["toggle", id, to @ ..] if to.len() <= 1 => {
-            let (id, to) = (id.to_string(), to.first().map(|s| s.to_string()));
-            blocking(move || {
-                use crate::services::toggles;
-                let on = match to.as_deref() {
-                    Some("on") => true,
-                    Some("off") => false,
-                    None => !toggles::is_on(&id).ok_or(format!("toggle {id}: not on this PC"))?,
-                    Some(other) => return Err(format!("toggle {id} {other}: on or off")),
-                };
-                toggles::set(&id, on)
-            });
-        }
         ["config", "reload"] => blocking(|| {
             crate::config::reload();
             Ok(())
@@ -216,18 +204,10 @@ fn dispatch(args: &[String]) {
             };
             crate::shell::osd::show(kind, 0);
         }
-        ["stopwatch", "toggle"] => blocking(|| Ok(stopwatch::stopwatch_toggle())),
-        ["stopwatch", "reset"] => blocking(|| Ok(stopwatch::stopwatch_reset())),
-        ["stopwatch", "label", words @ ..] => {
-            let label = words.join(" ");
-            blocking(move || Ok(stopwatch::stopwatch_label(label)));
-        }
-        ["timer", "start"] => blocking(|| Ok(stopwatch::timer_start(crate::config::widget_number("stopwatch", "minutes", 25.0)))),
-        ["timer", "start", minutes] => match minutes.parse::<f64>() {
-            Ok(m) => blocking(move || Ok(stopwatch::timer_start(m))),
-            Err(_) => log::warn!("ipc: not a number of minutes: {minutes}"),
-        },
-        ["timer", "cancel"] => blocking(|| Ok(stopwatch::timer_cancel())),
+        // The older forms of the built-in widgets' commands.
+        ["stopwatch", command, args @ ..] => widget_command("stopwatch", command, args),
+        ["timer", args @ ..] => widget_command("stopwatch", "timer", args),
+        ["toggle", id, args @ ..] => widget_command("toggles", id, args),
         // `vijver widget dev` (widget_cli.rs): load a widget from its folder while that runs.
         ["widget", "link", dir, pid] => match pid.parse::<u32>() {
             Ok(pid) => {
@@ -238,9 +218,153 @@ fn dispatch(args: &[String]) {
             Err(_) => log::warn!("ipc: widget link: not a process id: {pid}"),
         },
         ["widget", "unlink", dir] => crate::services::widget_dev::unlink(std::path::Path::new(dir)),
+        ["widget", id, command, args @ ..] => widget_command(id, command, args),
         ["app", "quit"] => nsh_core::element::desktop::quit(),
         _ => log::warn!("ipc: unknown command: {}", a.join(" ")),
     }
+}
+
+// ---------- widget commands ----------
+
+/// What a built-in widget's command asks for, checked.
+#[derive(Debug, PartialEq)]
+enum Builtin {
+    StopwatchToggle,
+    StopwatchReset,
+    StopwatchLabel(String),
+    /// Minutes, or the widget's own setting.
+    TimerStart(Option<f64>),
+    TimerCancel,
+    /// A quick toggle: on, off, or (None) the other way round.
+    Toggle(String, Option<bool>),
+}
+
+/// The Stopwatch widget's commands, as `vijver ipc widget stopwatch` lists them.
+const STOPWATCH: [(&str, &str); 4] = [
+    ("toggle", "start or pause the stopwatch"),
+    ("reset", "stop it and set it back to zero"),
+    ("label", "label <text>: what you're working on"),
+    ("timer", "timer start [minutes] | timer cancel"),
+];
+
+/// A built-in widget's command (Stopwatch, Quick toggles), checked; None for any other
+/// widget.
+fn builtin(id: &str, command: &str, args: &[&str]) -> Option<Result<Builtin, String>> {
+    let bad = |what: &str| Err(format!("{id} {command}: {what}"));
+    Some(match (id, command, args) {
+        ("stopwatch", "toggle", []) => Ok(Builtin::StopwatchToggle),
+        ("stopwatch", "reset", []) => Ok(Builtin::StopwatchReset),
+        ("stopwatch", "label", words) => Ok(Builtin::StopwatchLabel(words.join(" "))),
+        ("stopwatch", "timer", ["start"]) => Ok(Builtin::TimerStart(None)),
+        ("stopwatch", "timer", ["start", minutes]) => match minutes.parse::<f64>() {
+            Ok(m) if m > 0.0 && m.is_finite() => Ok(Builtin::TimerStart(Some(m))),
+            _ => bad(&format!("not a number of minutes: {minutes}")),
+        },
+        ("stopwatch", "timer", ["cancel"]) => Ok(Builtin::TimerCancel),
+        ("stopwatch", "timer", _) => bad("start [minutes] or cancel"),
+        ("stopwatch", "toggle" | "reset", _) => bad("takes no arguments"),
+        ("stopwatch", _, _) => Err(unknown(id, command, &list(id)?)),
+        ("toggles", toggle, to) => {
+            if !crate::cards::toggle_names().iter().any(|(t, _)| *t == toggle) {
+                return Some(Err(unknown(id, command, &list(id)?)));
+            }
+            match to {
+                [] => Ok(Builtin::Toggle(toggle.to_string(), None)),
+                ["on"] => Ok(Builtin::Toggle(toggle.to_string(), Some(true))),
+                ["off"] => Ok(Builtin::Toggle(toggle.to_string(), Some(false))),
+                _ => bad("on, off, or nothing to switch it"),
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// A built-in widget's commands, listed; None for any other widget.
+fn list(id: &str) -> Option<String> {
+    let commands: Vec<(String, String)> = match id {
+        "stopwatch" => STOPWATCH.iter().map(|(n, w)| (n.to_string(), w.to_string())).collect(),
+        "toggles" => crate::cards::toggle_names().into_iter().map(|(n, t)| (n.to_string(), format!("{t}: on, off, or the other way round"))).collect(),
+        _ => return None,
+    };
+    Some(crate::widgets::command_list(id, &commands))
+}
+
+fn unknown(id: &str, command: &str, list: &str) -> String {
+    format!("{id} has no command \"{command}\"\n\n{list}")
+}
+
+/// A third-party widget's command, against what its manifest declares.
+fn declared(id: &str, manifest: &serde_json::Value, command: &str) -> Result<(), String> {
+    let commands = crate::widgets::commands_of(manifest).map_err(|e| format!("{id}'s widget.json: {e}"))?;
+    if commands.iter().any(|(n, _)| n == command) {
+        Ok(())
+    } else {
+        Err(unknown(id, command, &crate::widgets::command_list(id, &commands)))
+    }
+}
+
+/// `vijver ipc widget …` checked where it was typed, before it goes to the running
+/// Vijver, so a mistake shows in the terminal: Ok(None) to send it on, Ok(Some(text))
+/// to print instead (`widget <id>` lists the commands), Err for a mistake. A widget
+/// this process can't find (one linked with `vijver widget dev`) is sent on as it is.
+pub fn check(args: &[String]) -> Result<Option<String>, String> {
+    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    match a.as_slice() {
+        ["widget"] => Err("vijver ipc widget <id> <command> [args]   (vijver ipc widget <id> lists its commands)".into()),
+        ["widget", "link" | "unlink", ..] => Ok(None),
+        ["widget", id] => match list(id) {
+            Some(text) => Ok(Some(text)),
+            None => {
+                let manifest = crate::widgets::manifest_of(id).ok_or(format!("No widget \"{id}\" is installed"))?;
+                let commands = crate::widgets::commands_of(&manifest).map_err(|e| format!("{id}'s widget.json: {e}"))?;
+                Ok(Some(crate::widgets::command_list(id, &commands)))
+            }
+        },
+        ["widget", id, command, args @ ..] => match builtin(id, command, args) {
+            Some(result) => result.map(|_| None),
+            None => match crate::widgets::manifest_of(id) {
+                Some(manifest) => declared(id, &manifest, command).map(|_| None),
+                None => Ok(None),
+            },
+        },
+        _ => Ok(None),
+    }
+}
+
+/// Run a widget's command (UI thread); a mistake goes to the log.
+fn widget_command(id: &str, command: &str, args: &[&str]) {
+    if let Err(e) = run_widget_command(id, command, args) {
+        log::warn!("ipc: {}", e.lines().next().unwrap_or(&e));
+    }
+}
+
+fn run_widget_command(id: &str, command: &str, args: &[&str]) -> Result<(), String> {
+    if let Some(checked) = builtin(id, command, args) {
+        match checked? {
+            Builtin::StopwatchToggle => blocking(|| Ok(stopwatch::stopwatch_toggle())),
+            Builtin::StopwatchReset => blocking(|| Ok(stopwatch::stopwatch_reset())),
+            Builtin::StopwatchLabel(label) => blocking(move || Ok(stopwatch::stopwatch_label(label))),
+            Builtin::TimerStart(minutes) => blocking(move || {
+                let minutes = minutes.unwrap_or_else(|| crate::config::widget_number("stopwatch", "minutes", 25.0));
+                Ok(stopwatch::timer_start(minutes))
+            }),
+            Builtin::TimerCancel => blocking(|| Ok(stopwatch::timer_cancel())),
+            Builtin::Toggle(toggle, to) => blocking(move || {
+                use crate::services::toggles;
+                let on = match to {
+                    Some(on) => on,
+                    None => !toggles::is_on(&toggle).ok_or(format!("toggle {toggle}: not on this PC"))?,
+                };
+                toggles::set(&toggle, on)
+            }),
+        }
+        return Ok(());
+    }
+    let manifest = crate::widgets::manifest_of(id).ok_or(format!("no widget \"{id}\""))?;
+    declared(id, &manifest, command)?;
+    let sidebar = focused_sidebar().and_then(|cx| cx.hwnd.get_untracked());
+    let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    crate::widgets::send_command(id, command, &args, sidebar)
 }
 
 /// The NSH display id of the sidebar on the screen named `device`, if one is up there.
@@ -251,4 +375,49 @@ pub fn display_of(device: &str) -> Option<u64> {
 /// The sidebar on the screen named `device`, if one is up there.
 pub fn sidebar_on(device: &str) -> Option<SidebarCx> {
     SIDEBARS.with(|s| s.borrow().iter().find(|c| c.monitor.get_untracked().as_deref() == Some(device)).copied())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn checks_builtin_commands() {
+        assert_eq!(builtin("stopwatch", "label", &["Deep", "work"]), Some(Ok(Builtin::StopwatchLabel("Deep work".into()))));
+        assert_eq!(builtin("stopwatch", "timer", &["start"]), Some(Ok(Builtin::TimerStart(None))));
+        assert_eq!(builtin("stopwatch", "timer", &["start", "10"]), Some(Ok(Builtin::TimerStart(Some(10.0)))));
+        assert!(matches!(builtin("stopwatch", "timer", &["start", "soon"]), Some(Err(_))));
+        assert!(matches!(builtin("stopwatch", "toggle", &["now"]), Some(Err(_))));
+        assert!(matches!(builtin("stopwatch", "lap", &[]), Some(Err(_))));
+        assert_eq!(builtin("toggles", "wifi", &["off"]), Some(Ok(Builtin::Toggle("wifi".into(), Some(false)))));
+        assert_eq!(builtin("toggles", "night_light", &[]), Some(Ok(Builtin::Toggle("night_light".into(), None))));
+        assert!(matches!(builtin("toggles", "wlan", &[]), Some(Err(_))));
+        assert!(matches!(builtin("toggles", "wifi", &["maybe"]), Some(Err(_))));
+        assert_eq!(builtin("counter", "add", &[]), None);
+    }
+
+    #[test]
+    fn checks_widget_commands_where_typed() {
+        assert!(check(&args(&["widget", "stopwatch"])).unwrap().unwrap().contains("timer start"));
+        assert!(check(&args(&["widget", "toggles"])).unwrap().unwrap().contains("dark_mode"));
+        assert!(check(&args(&["widget", "stopwatch", "lap"])).unwrap_err().contains("has no command \"lap\""));
+        assert!(check(&args(&["widget"])).is_err());
+        assert_eq!(check(&args(&["widget", "toggles", "dnd", "on"])), Ok(None));
+        assert_eq!(check(&args(&["widget", "link", "w", "12"])), Ok(None));
+        assert_eq!(check(&args(&["sidebar", "toggle"])), Ok(None));
+        // A widget this process can't find (linked with `vijver widget dev`) goes on as it is.
+        assert_eq!(check(&args(&["widget", "not-installed-anywhere", "go"])), Ok(None));
+    }
+
+    #[test]
+    fn third_party_commands_must_be_declared() {
+        let m = serde_json::json!({ "commands": { "add": "Count up" } });
+        assert!(declared("counter", &m, "add").is_ok());
+        let e = declared("counter", &m, "sub").unwrap_err();
+        assert!(e.contains("has no command \"sub\"") && e.contains("add  Count up"));
+    }
 }

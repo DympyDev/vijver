@@ -61,6 +61,15 @@ const CAPABILITIES: &str = r#"{
   "windows": { "overlay": true }
 }"#;
 
+/// A release build has no console of its own: write to the one it was run from.
+fn parent_console() {
+    #[cfg(not(debug_assertions))]
+    // SAFETY: a plain call; failing (no parent console) only leaves the message unseen.
+    unsafe {
+        let _ = windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS);
+    }
+}
+
 fn main() -> impl std::process::Termination {
     // `vijver update-worker <plan> <events>`: the elevated winget helper started by
     // "Update" (services/installs.rs). It never starts the shell.
@@ -98,17 +107,28 @@ fn main() -> impl std::process::Termination {
     }
     // Only the launch that runs the shell writes the log file.
     logging::init(!ipc::running() && ipc::parse(std::env::args()).is_none());
-    // `vijver ipc …` with no instance running: say so instead of starting a shell.
-    // (With one running, NSH forwards the whole command line to it and exits.)
-    if ipc::parse(std::env::args()).is_some() && !ipc::running() {
-        // A release build has no console of its own: write to the one it was run from.
-        #[cfg(not(debug_assertions))]
-        // SAFETY: a plain call; failing (no parent console) only leaves the message unseen.
-        unsafe {
-            let _ = windows::Win32::System::Console::AttachConsole(windows::Win32::System::Console::ATTACH_PARENT_PROCESS);
+    if let Some(args) = ipc::parse(std::env::args()) {
+        // A mistake in a widget command shows here, in the terminal; `widget <id>` lists.
+        match ipc::check(&args) {
+            Ok(None) => {}
+            Ok(Some(text)) => {
+                parent_console();
+                println!("{text}");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                parent_console();
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
         }
-        eprintln!("Vijver is not running");
-        std::process::exit(1);
+        // No instance running: say so instead of starting a shell. (With one running,
+        // NSH forwards the whole command line to it and exits.)
+        if !ipc::running() {
+            parent_console();
+            eprintln!("Vijver is not running");
+            std::process::exit(1);
+        }
     }
     // The services run on their own threads and publish into
     // the hub before (and while) the UI exists.

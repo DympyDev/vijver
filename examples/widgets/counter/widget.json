@@ -15,5 +15,9 @@
   ],
   "capabilities": {
     "openUrl": { "schemes": ["https"] }
+  },
+  "commands": {
+    "add": "add [n]: count up by n (the Step setting by default); a negative n counts down",
+    "reset": "back to zero"
   }
 }

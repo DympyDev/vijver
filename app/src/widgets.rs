@@ -504,6 +504,65 @@ fn send_to_views(name: &str, event: &str, data: Value) {
     }
 }
 
+// ---------- commands (`vijver ipc widget <id> <command> [args]`) ----------
+
+/// The commands a widget declares (`"commands": { "refresh": "Fetch again" }`): name →
+/// what it does. An error says what's wrong with the declaration.
+pub fn commands_of(manifest: &Value) -> Result<Vec<(String, String)>, String> {
+    match manifest.get("commands") {
+        None => Ok(Vec::new()),
+        Some(Value::Object(map)) => map
+            .iter()
+            .map(|(name, what)| {
+                if !command_name(name) {
+                    return Err(format!("\"{name}\" in commands isn't a command name (lowercase letters, digits, - or _, at most 32)"));
+                }
+                let what = what.as_str().ok_or(format!("commands.{name} should say what it does (text)"))?;
+                Ok((name.clone(), what.chars().take(200).collect()))
+            })
+            .collect(),
+        Some(_) => Err("\"commands\" should be an object: command name → what it does".into()),
+    }
+}
+
+fn command_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        && s.len() <= 32
+}
+
+/// The widget's commands as `vijver ipc widget <id>` lists them.
+pub fn command_list(id: &str, commands: &[(String, String)]) -> String {
+    if commands.is_empty() {
+        return format!("{id} has no commands");
+    }
+    let width = commands.iter().map(|(n, _)| n.len()).max().unwrap_or(0);
+    let lines: Vec<String> = commands.iter().map(|(n, what)| format!("  {n:width$}  {what}")).collect();
+    format!("vijver ipc widget {id} <command> [args]
+
+{}", lines.join("
+"))
+}
+
+/// Command `command` with `args` to every live card of widget `name`, as the `command`
+/// event (`host.on("command", …)`): `{ name, args, focused }`. `focused` is true on
+/// exactly one card: the one in sidebar `sidebar` (the screen you're working on) if
+/// the widget is there, else the first. Any thread. Err when no card of it runs.
+pub fn send_command(name: &str, command: &str, args: &[String], sidebar: Option<isize>) -> Result<(), String> {
+    let hosts = HOSTS.lock().unwrap();
+    let cards: Vec<&(String, String, SendEvent)> = hosts.iter().filter(|(_, n, _)| n == name).collect();
+    if cards.is_empty() {
+        return Err(format!("{name} isn't in a sidebar"));
+    }
+    let here = sidebar.map(|s| format!("{name}@{s}"));
+    let focused = cards.iter().position(|(key, _, _)| Some(key) == here.as_ref()).unwrap_or(0);
+    for (i, (_, _, send)) in cards.iter().enumerate() {
+        send("command", json!({ "name": command, "args": args, "focused": i == focused }));
+    }
+    Ok(())
+}
+
 // ---------- badges (any thread) ----------
 
 /// Every widget instance's badge (`name@sidebar` → text), published as
@@ -942,6 +1001,20 @@ mod tests {
         // Sorted lists and the backend's command line, as plugins.rs writes it.
         assert_eq!(asks.signature(), "fetch:api.github.com,b.example.com|exec:docker|backend:powershell -File backend.ps1");
         assert!(Asks::of(&json!({ "permissions": { "open": true } })).is_empty());
+    }
+
+    #[test]
+    fn reads_declared_commands() {
+        let m = json!({ "commands": { "refresh": "Fetch again", "add_one": "Count up", "2x": "Double" } });
+        let names: Vec<String> = commands_of(&m).unwrap().into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names.len(), 3);
+        assert!(names.contains(&"add_one".to_string()));
+        assert!(commands_of(&json!({})).unwrap().is_empty());
+        assert!(commands_of(&json!({ "commands": ["refresh"] })).is_err());
+        assert!(commands_of(&json!({ "commands": { "Refresh": "x" } })).is_err());
+        assert!(commands_of(&json!({ "commands": { "-x": "x" } })).is_err());
+        assert!(commands_of(&json!({ "commands": { "refresh": 1 } })).is_err());
+        assert_eq!(command_list("w", &[]), "w has no commands");
     }
 
     #[test]

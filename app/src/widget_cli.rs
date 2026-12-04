@@ -407,6 +407,12 @@ fn print_report(r: &Report) {
     for note in &r.notes {
         println!("! {note}");
     }
+    // Checked by widget_install::check above, so this parses.
+    let commands = widgets::commands_of(&r.manifest).unwrap_or_default();
+    if !commands.is_empty() {
+        let names: Vec<&str> = commands.iter().map(|(n, _)| n.as_str()).collect();
+        println!("✓ commands: {} (vijver ipc widget {} <command>)", names.join(", "), r.id);
+    }
     let asks = asks_lines(&r.manifest);
     if !asks.is_empty() {
         println!("  Asks for (needs your OK in Settings → Sidebar):");

@@ -44,9 +44,11 @@ const FEED_MAX: u64 = 64 * 1024;
 const FIRST_CHECK: Duration = Duration::from_secs(60);
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Names a widget can't take: the built-in widgets' and the pages'.
-pub const RESERVED: [&str; 13] = [
+pub const RESERVED: [&str; 15] = [
     "clock", "workspaces", "media", "notifications", "installs", "shortcuts", "stopwatch", "system", "weather", "profiles", "toggles",
     "sidebar", "widgets",
+    // `vijver ipc widget link|unlink` (for `vijver widget dev`).
+    "link", "unlink",
 ];
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -125,6 +127,7 @@ pub fn check(dir: &Path) -> Result<(String, Value), String> {
     if let Some(u) = m.get("updates").and_then(Value::as_str) {
         https(u).map_err(|_| "\"updates\" must be an https URL".to_string())?;
     }
+    crate::widgets::commands_of(&m)?;
     Ok((id, m))
 }
 

@@ -4,6 +4,9 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Added
+- Widget commands from the command line: `vijver ipc widget <id> <command> [args]`, for hotkey tools and scripts. Third-party widgets take them too: a widget declares its commands under `commands` in widget.json and hears them through `host.on("command", …)` (every card of it, with `focused` marking the one on the screen you're working on). `vijver ipc widget <id>` lists a widget's commands, and a command it doesn't know is reported in the terminal. The Stopwatch's and Quick toggles' commands live there now (`widget stopwatch …`, `widget toggles <name> [on|off]`); the older `stopwatch`, `timer` and `toggle` forms still work. `vijver widget check` lists the commands it found, and the Counter example takes `add [n]` and `reset`.
+
 ### Changed
 - Third-party widgets sit in their cards through NSH (a native component) instead of being moved there by Vijver four times a second: a widget follows its card at once when the cards above it grow, the sidebar collapses or a widget is added, and its corners follow the card's.
 - Settings' segmented choices (Every screen or Main screen, Show or Hide, …) work from the keyboard: Tab to them, the arrow keys between the options, Space or Return to pick.
