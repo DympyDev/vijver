@@ -2,7 +2,10 @@
 //! row each, its windows as live pictures in the window manager's order. Opened with
 //! `[overview] hotkey` (Win+Shift+Tab by default), from the minimap's peek, or with
 //! `vijver ipc overview`. Click a window to go to it, a workspace's name to switch to
-//! it; Escape, the hotkey again or a click outside the rows closes it.
+//! it; Escape, the hotkey again or a click outside the rows closes it. The arrow keys
+//! move a selection (starting on the window you were in) and Enter goes there. Drag a
+//! window to another place or workspace to move it there, where the window manager can
+//! (`VIJVER_DRY_MOVES=1` logs the move instead, for testing).
 //!
 //! A window over the screen beside the sidebar: the system's blur under the theme's
 //! overlay tint, as Settings has. The pictures are Windows' own thumbnails (thumbnail.rs), live while
@@ -14,6 +17,8 @@ use std::time::Duration;
 
 use nsh_core::desktop::{WindowAttributes, WindowKind, WindowLevel, WindowPosition};
 use nsh_core::element::desktop::{current_window, displays, register_global_shortcut, window};
+use nsh_core::keymap::When;
+use nsh_core::{TouchEvent, TouchPhase};
 use nsh_core::prelude::*;
 use serde_json::json;
 
@@ -169,6 +174,129 @@ fn act(what: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'stat
     });
 }
 
+// ---------- keyboard and drag state ----------
+
+/// What the keyboard has selected: a window, or (`win: None`) a workspace's name.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Sel {
+    ws: usize,
+    win: Option<isize>,
+}
+
+/// A press on a window that may become a drag: the window, its workspace, where it
+/// went down (page points).
+#[derive(Clone, Copy, PartialEq)]
+struct Press {
+    hwnd: isize,
+    ws: usize,
+    x: f32,
+    y: f32,
+}
+
+/// Where a dragged window would land: the workspace, the slot among its tiled windows
+/// (without the dragged one), and the drop marker (page points).
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Dest {
+    ws: usize,
+    slot: usize,
+    x: f32,
+    top: f32,
+    height: f32,
+}
+
+#[derive(Clone, PartialEq)]
+struct Drag {
+    hwnd: isize,
+    from: usize,
+    dest: Option<Dest>,
+}
+
+/// The rows and the tiled windows' pictures where they are on the page, measured when a
+/// drag starts (the rows centre and scroll, so they're measured, not worked out).
+#[derive(Clone, Default, PartialEq, Debug)]
+struct Geo {
+    rows: Vec<RowGeo>,
+    thumbs: Vec<ThumbGeo>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct RowGeo {
+    ws: usize,
+    top: f32,
+    height: f32,
+    /// Where its windows start (after the name).
+    start: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct ThumbGeo {
+    hwnd: isize,
+    ws: usize,
+    left: f32,
+    right: f32,
+}
+
+/// How far a press moves before it's a drag.
+const DRAG_START: f32 = 8.0;
+
+thread_local! {
+    /// The rows' and the tiled windows' element refs, for measuring at a drag's start.
+    static ROW_REFS: std::cell::RefCell<Vec<(usize, ElementRef)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static THUMB_REFS: std::cell::RefCell<Vec<(isize, usize, ElementRef)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Measure every row and tiled window (all asked at once, then collected) into `geo`.
+fn measure(geo: Signal<Option<Geo>>) {
+    let rows: Vec<_> = ROW_REFS.with(|r| r.borrow().iter().map(|(ws, r)| (*ws, r.measure())).collect());
+    let thumbs: Vec<_> = THUMB_REFS.with(|r| r.borrow().iter().map(|(h, ws, r)| (*h, *ws, r.measure())).collect());
+    spawn(async move {
+        let mut g = Geo::default();
+        for (ws, answer) in rows {
+            if let Some(m) = answer.await {
+                g.rows.push(RowGeo { ws, top: m.page.y.0, height: m.frame.size.height.0, start: m.page.x.0 + LABEL + THUMB_GAP / 2.0 });
+            }
+        }
+        for (hwnd, ws, answer) in thumbs {
+            if let Some(m) = answer.await {
+                g.thumbs.push(ThumbGeo { hwnd, ws, left: m.page.x.0, right: m.page.x.0 + m.frame.size.width.0 });
+            }
+        }
+        g.thumbs.sort_by(|a, b| a.left.total_cmp(&b.left));
+        geo.set(Some(g));
+    });
+}
+
+/// Where window `hwnd` would land with the pointer at (x, y): the row under it, and the
+/// slot among that row's other tiled windows left of the pointer.
+fn destination(geo: &Geo, hwnd: isize, x: f32, y: f32) -> Option<Dest> {
+    let row = geo.rows.iter().find(|r| y >= r.top - ROW_GAP / 2.0 && y < r.top + r.height + ROW_GAP / 2.0)?;
+    let others: Vec<&ThumbGeo> = geo.thumbs.iter().filter(|t| t.ws == row.ws && t.hwnd != hwnd).collect();
+    let slot = others.iter().filter(|t| (t.left + t.right) / 2.0 < x).count();
+    let marker = match (slot, others.first()) {
+        (_, None) => row.start,
+        (0, Some(first)) => first.left - THUMB_GAP / 2.0,
+        (s, _) => others[s - 1].right + THUMB_GAP / 2.0,
+    };
+    Some(Dest { ws: row.ws, slot, x: marker, top: row.top, height: row.height - CAPTION })
+}
+
+/// Window `hwnd`'s own slot in its row (where dropping it changes nothing).
+fn own_slot(geo: &Geo, hwnd: isize) -> Option<(usize, usize)> {
+    let me = geo.thumbs.iter().find(|t| t.hwnd == hwnd)?;
+    let slot = geo.thumbs.iter().filter(|t| t.ws == me.ws && t.hwnd != hwnd && t.left < me.left).count();
+    Some((me.ws, slot))
+}
+
+/// What the rows and windows share.
+#[derive(Clone, Copy)]
+struct Ctx {
+    selected: Signal<Option<Sel>>,
+    press: Signal<Option<Press>>,
+    drag: Signal<Option<Drag>>,
+    geo: Signal<Option<Geo>>,
+    row_h: Memo<f32>,
+}
+
 fn overview(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
     let workspaces = hub::subscribe::<WorkspacesState>("workspaces");
     let device = cx.monitor.get_untracked();
@@ -201,7 +329,77 @@ fn overview(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
             ((size.height.0 - 2.0 * MARGIN - (n - 1.0) * ROW_GAP) / n).clamp(MIN_ROW, MAX_ROW)
         }
     };
-    let row_h = computed(row_h);
+    let ctx = Ctx { selected: signal(None), press: signal(None), drag: signal(None), geo: signal(None), row_h: computed(row_h) };
+    ROW_REFS.with(|r| r.borrow_mut().clear());
+    THUMB_REFS.with(|r| r.borrow_mut().clear());
+
+    // The keyboard starts on the window you were last in, on the workspace in view.
+    {
+        let monitor = monitor.clone();
+        effect(move || {
+            let Some(m) = monitor() else { return };
+            if ctx.selected.get_untracked().is_some() {
+                return;
+            }
+            let ws = m.workspaces.iter().find(|w| w.index == m.active);
+            let win = ws.and_then(|w| w.active_window.filter(|h| w.windows.iter().any(|v| v.hwnd == *h)).or(w.windows.first().map(|v| v.hwnd)));
+            ctx.selected.set(Some(Sel { ws: m.active, win }));
+        });
+    }
+    // Left and right along a row (its name is the leftmost stop), up and down between
+    // rows keeping the column, Enter to go.
+    let nav = {
+        let rows = rows.clone();
+        move |dx: i32, dy: i32| {
+            let rows = untracked(&rows);
+            if rows.is_empty() {
+                return;
+            }
+            let (mut r, mut c) = ctx
+                .selected
+                .get_untracked()
+                .and_then(|s| {
+                    let r = rows.iter().position(|w| w.index == s.ws)?;
+                    let c = s.win.and_then(|h| rows[r].windows.iter().position(|v| v.hwnd == h)).map_or(-1, |i| i as i32);
+                    Some((r as i32, c))
+                })
+                .unwrap_or((0, -1));
+            if dy != 0 {
+                r = (r + dy).clamp(0, rows.len() as i32 - 1);
+                c = c.min(rows[r as usize].windows.len() as i32 - 1);
+            }
+            if dx != 0 {
+                c = (c + dx).clamp(-1, rows[r as usize].windows.len() as i32 - 1);
+            }
+            let row = &rows[r as usize];
+            ctx.selected.set(Some(Sel { ws: row.index, win: (c >= 0).then(|| row.windows[c as usize].hwnd) }));
+        }
+    };
+    let keys = KeyOptions { when: When::Always, ..Default::default() };
+    {
+        let nav = nav.clone();
+        on_key_with("left", keys.clone(), move |_| nav(-1, 0));
+    }
+    {
+        let nav = nav.clone();
+        on_key_with("right", keys.clone(), move |_| nav(1, 0));
+    }
+    {
+        let nav = nav.clone();
+        on_key_with("up", keys.clone(), move |_| nav(0, -1));
+    }
+    on_key_with("down", keys.clone(), move |_| nav(0, 1));
+    {
+        let device = device.clone().unwrap_or_default();
+        on_key_with("enter", keys, move |_| match ctx.selected.get_untracked() {
+            Some(Sel { win: Some(h), .. }) => act("focusing a window", move || wm::focus_window(h).map(|_| ())),
+            Some(Sel { ws, win: None }) => {
+                let device = device.clone();
+                act("switching workspace", move || wm::focus_workspace(&device, ws));
+            }
+            None => {}
+        });
+    }
 
     // Take the keyboard once it's on screen (Escape closes it, a click elsewhere too):
     // opened from a hotkey, Windows often shows it inactive.
@@ -221,11 +419,12 @@ fn overview(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
     });
 
     let device = device.unwrap_or_default();
-    let list = each(
-        rows,
-        |w: &WorkspaceView| w.index,
-        move |w, _| workspace_row(w, device.clone(), active.clone(), desktops, row_h).into_element(),
-    );
+    let list = each(rows, |w: &WorkspaceView| w.index, move |w, _| workspace_row(w, device.clone(), active.clone(), desktops, ctx).into_element());
+    // A dragged window: no picture riding under the pointer (Windows draws the
+    // thumbnails above everything else in the window, so it would vanish over them);
+    // the window's own picture dims, the row it would go to lights up, and a marker
+    // shows where in the row.
+    let dest = move || ctx.drag.with(|d| d.as_ref().and_then(|d| d.dest));
 
     view()
         .w(size.width)
@@ -241,6 +440,19 @@ fn overview(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
                 view().min_h(size.height).px(px(MARGIN)).py(px(MARGIN)).gap(px(ROW_GAP)).justify_center().on_press(hide).child(list),
             ),
         )
+        // Where a dragged window would land.
+        .child(
+            view()
+                .absolute()
+                .pointer_events(PointerEvents::None)
+                .left(move || px(dest().map_or(0.0, |d| d.x) - 2.0))
+                .top(move || px(dest().map_or(0.0, |d| d.top)))
+                .w(px(4.0))
+                .h(move || px(dest().map_or(0.0, |d| d.height)))
+                .rounded(px(2.0))
+                .bg(tok(|t| t.accent))
+                .hide_if(move || dest().is_none()),
+        )
 }
 
 fn workspace_row(
@@ -248,11 +460,13 @@ fn workspace_row(
     device: String,
     active: impl Fn() -> Option<usize> + Clone + 'static,
     desktops: impl Fn() -> bool + Copy + 'static,
-    row_h: Memo<f32>,
+    ctx: Ctx,
 ) -> View {
     let index = w.get_untracked().index;
     let is_active = move || active() == Some(index);
     let (a1, a2) = (is_active.clone(), is_active.clone());
+    let selected = move || ctx.selected.get() == Some(Sel { ws: index, win: None });
+    let target = move || ctx.drag.with(|d| d.as_ref().is_some_and(|d| d.dest.is_some_and(|t| t.ws == index)));
     let name = move || {
         let ws = w.get();
         let noun = if desktops() { "Desktop" } else { "Workspace" };
@@ -268,10 +482,16 @@ fn workspace_row(
     };
     let windows = move || w.get().windows;
     let last = move || w.get().active_window;
+    let row_ref = element_ref();
+    ROW_REFS.with(|r| r.borrow_mut().push((index, row_ref.clone())));
+    cleanup(move || ROW_REFS.with(|r| r.borrow_mut().retain(|(ws, _)| *ws != index)));
     view()
+        .element_ref(&row_ref)
         .flex_row()
-        .h(move || px(row_h.get()))
+        .h(move || px(ctx.row_h.get()))
         .gap(px(THUMB_GAP))
+        .rounded(px(14.0))
+        .bg(move || if target() { fade(theme().accent, 0.10) } else { Rgba { a: 0.0, ..theme().accent } })
         .child(
             view()
                 .w(px(LABEL))
@@ -280,6 +500,8 @@ fn workspace_row(
                 .gap(px(4.0))
                 .px(px(14.0))
                 .rounded(px(12.0))
+                .border_2()
+                .border_color(move || if selected() { theme().accent } else { Rgba { a: 0.0, ..theme().accent } })
                 .bg(move || if a1() { fade(theme().text, 0.10) } else { Rgba { a: 0.0, ..theme().text } })
                 .hover(|s| s.bg(move || fade(theme().text, 0.14)))
                 .on_press(move || {
@@ -298,34 +520,109 @@ fn workspace_row(
         )
         .child(
             scroll().horizontal().flex_1().child(
-                view()
-                    .flex_row()
-                    .gap(px(THUMB_GAP))
-                    .child(each(windows, |v: &WindowView| v.hwnd, move |v, _| thumb(v, row_h, last).into_element())),
+                view().flex_row().gap(px(THUMB_GAP)).child(each(windows, |v: &WindowView| v.hwnd, move |v, _| thumb(v, index, ctx, last).into_element())),
             ),
         )
 }
 
-fn thumb(v: ReadSignal<WindowView>, row_h: Memo<f32>, last: impl Fn() -> Option<isize> + Copy + 'static) -> View {
+fn thumb(v: ReadSignal<WindowView>, ws: usize, ctx: Ctx, last: impl Fn() -> Option<isize> + Copy + 'static) -> View {
     let hwnd = v.get_untracked().hwnd;
+    let floating = v.get_untracked().floating;
     // The window's own proportions (its visible frame), within reason.
     let aspect = thumbnail::frame(hwnd).map(|(_, _, w, h)| w as f32 / h as f32).unwrap_or(1.6).clamp(0.5, 2.6);
-    let pic_h = move || row_h.get() - CAPTION;
+    let pic_h = move || ctx.row_h.get() - CAPTION;
     let pic_w = move || pic_h() * aspect;
     let icon_url = move || app_icon(&v.get().icon_key);
     let icon_url2 = icon_url;
     let was_last = move || last() == Some(hwnd);
+    let selected = move || ctx.selected.get().is_some_and(|s| s.win == Some(hwnd));
+    let lifted = move || ctx.drag.with(|d| d.as_ref().is_some_and(|d| d.hwnd == hwnd));
+    // Tiled windows are where a drag measures slots (floating ones stay where they float).
+    let thumb_ref = element_ref();
+    if !floating {
+        THUMB_REFS.with(|r| r.borrow_mut().push((hwnd, ws, thumb_ref.clone())));
+        cleanup(move || THUMB_REFS.with(|r| r.borrow_mut().retain(|(h, _, _)| *h != hwnd)));
+    }
     view()
+        .element_ref(&thumb_ref)
         .w(move || px(pic_w()))
         .gap(px(6.0))
-        .on_press(move || act("focusing a window", move || wm::focus_window(hwnd).map(|_| ())))
+        .opacity(move || if lifted() { 0.35f32 } else { 1.0 })
+        .on_touch(move |e: &TouchEvent| {
+            let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };
+            let (x, y) = (p.page.x.0, p.page.y.0);
+            match e.phase {
+                TouchPhase::Start => {
+                    if ctx.drag.get_untracked().is_none() {
+                        ctx.press.set(Some(Press { hwnd, ws, x, y }));
+                    }
+                }
+                TouchPhase::Move => {
+                    let Some(pr) = ctx.press.get_untracked() else { return };
+                    if ctx.drag.get_untracked().is_none() {
+                        // Only tiled windows, and where the window manager can move them.
+                        if floating || (x - pr.x).hypot(y - pr.y) < DRAG_START || !wm::caps().moves {
+                            return;
+                        }
+                        ctx.geo.set(None);
+                        measure(ctx.geo);
+                        ctx.drag.set(Some(Drag { hwnd, from: pr.ws, dest: None }));
+                        return;
+                    }
+                    let dest = ctx.geo.with(|g| g.as_ref().and_then(|g| destination(g, hwnd, x, y)));
+                    ctx.drag.update(|d| {
+                        if let Some(d) = d {
+                            d.dest = dest;
+                        }
+                    });
+                }
+                TouchPhase::End | TouchPhase::Cancel => {
+                    let pressed = ctx.press.get_untracked();
+                    ctx.press.set(None);
+                    let Some(d) = ctx.drag.get_untracked() else {
+                        // A click: go to the window.
+                        if pressed.is_some() && e.phase == TouchPhase::End {
+                            act("focusing a window", move || wm::focus_window(hwnd).map(|_| ()));
+                        }
+                        return;
+                    };
+                    let own = ctx.geo.with(|g| g.as_ref().and_then(|g| own_slot(g, hwnd)));
+                    match d.dest.filter(|t| e.phase == TouchPhase::End && own != Some((t.ws, t.slot))) {
+                        None => ctx.drag.set(None),
+                        Some(t) if std::env::var_os("VIJVER_DRY_MOVES").is_some() => {
+                            log::info!("overview (dry run): move window {hwnd} from workspace {} to {} slot {}", d.from + 1, t.ws + 1, t.slot);
+                            ctx.drag.set(None);
+                        }
+                        Some(t) => {
+                            // It stays open: the window shows up in its new place.
+                            spawn(async move {
+                                match blocking(move || wm::move_window(hwnd, t.ws, t.slot)).await {
+                                    Ok(Err(e)) => log::warn!("overview: moving a window: {e}"),
+                                    Err(e) => log::warn!("overview: moving a window: {e}"),
+                                    Ok(Ok(())) => log::info!("overview: moved window {hwnd} from workspace {} to {} slot {}", d.from + 1, t.ws + 1, t.slot),
+                                }
+                                ctx.drag.set(None);
+                            });
+                        }
+                    }
+                }
+            }
+        })
         .child(
             view()
                 .w(move || px(pic_w()))
                 .h(move || px(pic_h()))
                 .rounded(px(10.0))
                 .border_2()
-                .border_color(move || if was_last() { fade(theme().accent, 0.7) } else { Rgba { a: 0.0, ..theme().accent } })
+                .border_color(move || {
+                    if selected() {
+                        theme().accent
+                    } else if was_last() {
+                        fade(theme().accent, 0.45)
+                    } else {
+                        Rgba { a: 0.0, ..theme().accent }
+                    }
+                })
                 .bg(move || fade(theme().text, 0.06))
                 .hover(|s| s.border_color(tok(|t| t.accent)))
                 .items_center()

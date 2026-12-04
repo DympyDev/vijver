@@ -27,7 +27,7 @@ window_manager = "auto"   # or "leopardwm", "glazewm", "komorebi", "windows"
 
 ## The overview
 
-**Win+Shift+Tab** shows every workspace of the screen you're on at once: a row each, its windows as live pictures in the window manager's order, the one used last on each workspace outlined. Click a window to go to it, or a workspace's name to switch to it; Escape, the shortcut again or a click beside the rows closes it. It also opens from *All workspaces* in the minimap's peek, and with `vijver ipc overview toggle`. Change the shortcut in **Settings → System → Overview shortcut** (`[overview] hotkey`; empty turns it off).
+**Win+Shift+Tab** shows every workspace of the screen you're on at once: a row each, its windows as live pictures in the window manager's order, the one used last on each workspace outlined. Click a window to go to it, or a workspace's name to switch to it; Escape, the shortcut again or a click beside the rows closes it. From the keyboard: the selection starts on the window you were in, the arrow keys move it (left of a row's first window is the workspace's name) and Enter goes there. Drag a window to another workspace's row, or along its own, to move it there: the row lights up and a bar marks where it lands (where the window manager can move windows, as for the minimap's drag). It also opens from *All workspaces* in the minimap's peek, and with `vijver ipc overview toggle`. Change the shortcut in **Settings → System → Overview shortcut** (`[overview] hotkey`; empty turns it off).
 
 The pictures are Windows' own window thumbnails. A window that doesn't draw while it's out of view (some browsers stop painting when hidden) shows as it last looked; a minimised one (komorebi can hide windows that way) shows its app's icon.
 
