@@ -1,0 +1,28 @@
+# Checks themes submitted to the gallery (gallery/themes/*.json) on pull requests:
+# errors (bad JSON, no author, a taken id, an unknown base, a wallpaper that isn't a
+# gradient or an https link) fail the check; warnings (low contrast, unknown tokens)
+# show on the files and in the run's summary for the reviewer to weigh. See
+# gallery/README.md for the rules.
+name: Gallery
+
+on:
+  pull_request:
+    paths:
+      - "gallery/**"
+      - "site/scripts/check-gallery.ts"
+      - ".github/workflows/gallery.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # The check uses only the site's theme code (no packages), so no npm ci.
+      - run: node scripts/check-gallery.ts
+        working-directory: site

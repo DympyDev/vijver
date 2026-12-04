@@ -8,7 +8,8 @@
     "build": "astro build",
     "preview": "astro preview",
     "astro": "astro",
-    "test": "node --test src/lib/theme/theme.test.ts"
+    "test": "node --test src/lib/theme/theme.test.ts",
+    "check-gallery": "node scripts/check-gallery.ts"
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.2",

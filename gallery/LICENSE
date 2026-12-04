@@ -1,0 +1,15 @@
+The themes in gallery/themes/ are dedicated to the public domain under CC0 1.0
+Universal (https://creativecommons.org/publicdomain/zero/1.0/): to the extent possible
+under law, their authors have waived all copyright and related or neighboring rights to
+them. Anyone may copy, change, share and use them, for any purpose, without asking.
+
+A theme's wallpaper link points at an image that isn't part of the theme: it stays its
+owner's. Submitting a theme with a wallpaper link means you may share that link this way.
+
+The full legal code: https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+The gallery on vijver-shell.app also lists Vijver's bundled and example themes, which are
+not in this folder and keep their own terms: Unthemed, Sepia, Daylight, Hazel, Wisteria
+and North are based on Butterfly Pond's themes (pond-interface, BSD-3-Clause, Butterfly
+Interaction Inc., ../third_party/pond-interface/LICENSE); Light, Dark, Grayscale and Linen
+are Vijver's own and CC0 like the gallery.

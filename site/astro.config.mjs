@@ -17,7 +17,7 @@ export default defineConfig({
         favicon: '/favicon.svg',
         customCss: ['./src/styles/vijver.css'],
         social: [{ icon: 'github', label: 'GitHub', href: repo }],
-        // Docs and the Theme editor in the header, before the GitHub icon.
+        // Docs, the Gallery and the Theme editor in the header, before the GitHub icon.
         components: { SocialIcons: './src/components/HeaderLinks.astro' },
         editLink: { baseUrl: `${repo}/edit/main/site/` },
         lastUpdated: true,
@@ -42,6 +42,7 @@ export default defineConfig({
                     { label: 'Launcher', slug: 'use/launcher' },
                     { label: 'Widgets', slug: 'use/widgets' },
                     { label: 'Themes', slug: 'use/themes' },
+                    { label: 'Theme gallery', slug: 'use/theme-gallery' },
                     { label: 'Window managers', slug: 'use/window-managers' },
                 ],
             },
@@ -63,6 +64,7 @@ export default defineConfig({
             },
         ],
 		}), svelte()],
-    // The theme editor reads Vijver's own themes and icons from native/ and examples/.
+    // The theme editor and gallery read Vijver's own themes and icons from native/, and the
+    // themes in examples/ and gallery/.
     vite: { server: { fs: { allow: ['..'] } } },
 });

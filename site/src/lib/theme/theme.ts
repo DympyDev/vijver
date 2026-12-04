@@ -15,6 +15,8 @@ export interface ThemeFile {
 	style?: 'glass' | 'solid';
 	extends?: string;
 	wallpaper?: string;
+	/** Who made it (gallery themes); Vijver itself ignores it. */
+	author?: { name: string; url?: string };
 	tokens?: Tokens;
 }
 

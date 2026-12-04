@@ -9,10 +9,12 @@ on:
     branches: [main]
     paths:
       - "site/**"
-      # The theme editor reads Vijver's themes and icons, and the example themes.
+      # The theme editor reads Vijver's themes and icons, the example themes and the
+      # gallery's.
       - "native/themes/**"
       - "native/assets/icons/**"
       - "examples/themes/**"
+      - "gallery/**"
       - ".github/workflows/site.yml"
   workflow_dispatch:
 
@@ -39,6 +41,9 @@ jobs:
         with:
           node-version: 24
       - run: npm ci && npm test
+        working-directory: site
+      # The gallery's themes, as their pull requests check them (gallery.yml).
+      - run: node scripts/check-gallery.ts
         working-directory: site
       - uses: withastro/action@v6
         with:

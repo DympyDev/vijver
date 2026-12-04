@@ -7,6 +7,7 @@ A theme is a JSON file of design tokens. One theme restyles the sidebar, popups,
 
 - **Bundled themes** live in [`native/themes`](https://github.com/DympyDev/vijver/tree/main/native/themes) (compiled into the app): `unthemed` (the default: solid dark, Pond's classic look), `light` and `dark` (close to Windows 11's light and dark mode, glass, Segoe UI Variable), `sepia` (warm brown glass) and `grayscale` (solid neutral greys).
 - **More themes** to copy into your themes folder are in [`examples/themes`](https://github.com/DympyDev/vijver/tree/main/examples/themes): `daylight`, `hazel`, `wisteria` and `north` (Pond's glass themes, Vijver's bundled set until November 2026) and `linen` (light glass). Hazel, Wisteria and North extend Daylight, so copy that one too.
+- **The [theme gallery](/themes/)** shows all of these and the themes people share, each with a preview and **Open in Vijver** to install it in one click. Sharing your own: [Theme gallery](/use/theme-gallery/).
 - **Your themes** go in `%APPDATA%\vijver\themes\<id>.json` (the file name is the id). The easiest way to make one is the theme editor (below); files you drop in that folder show up in **Settings → Appearance** the next time you open it. A user theme with a bundled id replaces the bundled one.
 
 ## Following Windows light and dark
@@ -40,5 +41,6 @@ The [online theme editor](/themes/editor/) is the same editor in a web page, wit
 - **Open in Vijver** installs it: Vijver (0.5 or later) shows the theme's name and asks before it saves it to your themes folder, then you can use it at once. If the theme suggests a wallpaper (a gradient, or a link to an image the preview shows), *Install and use* sets that too, unless you turn off *Set its wallpaper too*. The question stays until you answer it or close Settings. Afterwards, **Settings → Appearance → Installed from theme links** lists the themes you installed this way, with when, **Use** and **Remove**.
 - **Download** saves the file, to put in `%APPDATA%\vijver\themes` yourself.
 - **Copy JSON** puts it on the clipboard, for **Paste JSON** in Vijver's own editor.
+- **Submit to the gallery** shares it with everyone: see [Theme gallery](/use/theme-gallery/).
 
 The file format and every token: [Theme tokens](/reference/theme-tokens/).

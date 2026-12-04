@@ -51,6 +51,15 @@ export const GET: APIRoute = ({ site }) => {
 				type: 'string',
 				description: 'A suggested wallpaper: an https:// link to a JPEG, PNG or BMP image (downloaded when the user sets it), a CSS linear-gradient(<angle>deg, <colour> <position>%, …) that Vijver renders, or an image file on the PC (absolute, or next to the theme file; not for themes shared as links).',
 			},
+			author: {
+				type: 'object',
+				description: 'Who made it, for themes in the gallery (https://vijver-shell.app/themes/), which credits it. Vijver itself ignores it.',
+				required: ['name'],
+				properties: {
+					name: { type: 'string', description: 'The name the gallery shows.' },
+					url: { type: 'string', pattern: '^https://', description: 'A page of theirs the name links to (https).' },
+				},
+			},
 			tokens: { type: 'object', description: 'Only the tokens this theme changes.', properties, additionalProperties: true },
 		},
 		additionalProperties: true,

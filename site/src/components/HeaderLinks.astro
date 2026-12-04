@@ -1,13 +1,16 @@
 ---
-// The header's right side: Docs and the Theme editor, to switch between them from any
+// The header's right side: Docs, the Gallery and the Theme editor, to switch between them from any
 // page, then Starlight's own social icons. Replaces Starlight's SocialIcons (see
 // astro.config.mjs), which also renders in the mobile menu.
 import Default from '@astrojs/starlight/components/SocialIcons.astro';
 
 const path = Astro.url.pathname;
+const editor = path.startsWith('/themes/editor');
+const gallery = !editor && path.startsWith('/themes');
 const links = [
-	{ label: 'Docs', href: '/start/install/', current: !path.startsWith('/themes/editor') && path !== '/' },
-	{ label: 'Theme editor', href: '/themes/editor/', current: path.startsWith('/themes/editor') },
+	{ label: 'Docs', href: '/start/install/', current: !editor && !gallery && path !== '/' },
+	{ label: 'Gallery', href: '/themes/', current: gallery },
+	{ label: 'Theme editor', href: '/themes/editor/', current: editor },
 ];
 ---
 

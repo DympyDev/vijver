@@ -1,11 +1,12 @@
-// What the online theme editor works with: Vijver's bundled themes and the example
-// themes (read from the repo at build time), its icons in every weight, and a theme's
-// file, share link and "Open in Vijver" link.
+// What the online theme editor and the gallery work with: Vijver's bundled themes, the
+// example themes and the gallery's (read from the repo at build time), its icons in
+// every weight, and a theme's file, share link and "Open in Vijver" link.
 
 import type { ThemeFile, Tokens } from './theme.ts';
 
 const bundledFiles = import.meta.glob('../../../../native/themes/*.json', { eager: true, import: 'default' }) as Record<string, ThemeFile>;
 const exampleFiles = import.meta.glob('../../../../examples/themes/*.json', { eager: true, import: 'default' }) as Record<string, ThemeFile>;
+const galleryFiles = import.meta.glob('../../../../gallery/themes/*.json', { eager: true, import: 'default' }) as Record<string, ThemeFile>;
 const iconFiles = import.meta.glob('../../../../native/assets/icons/*/*.svg', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>;
 
 const idOf = (path: string) => path.split('/').pop()!.replace(/\.(json|svg)$/, '');
@@ -13,23 +14,30 @@ const idOf = (path: string) => path.split('/').pop()!.replace(/\.(json|svg)$/, '
 /** Bundled themes in Vijver's order, then the examples. */
 const ORDER = ['unthemed', 'light', 'dark', 'sepia', 'grayscale'];
 
+/** Where a theme comes from: built into Vijver, one of the repo's examples, or the gallery. */
+export type Kind = 'built-in' | 'example' | 'gallery';
+
 export interface Listed {
 	id: string;
 	label: string;
 	description: string;
 	bundled: boolean;
+	kind: Kind;
 }
 
 export const THEMES: Record<string, ThemeFile> = {};
-for (const [path, file] of Object.entries(bundledFiles)) THEMES[idOf(path)] = file;
-for (const [path, file] of Object.entries(exampleFiles)) THEMES[idOf(path)] ??= file;
+export const KIND: Record<string, Kind> = {};
+for (const [path, file] of Object.entries(bundledFiles)) (THEMES[idOf(path)] = file), (KIND[idOf(path)] = 'built-in');
+for (const [path, file] of Object.entries(exampleFiles)) if (!THEMES[idOf(path)]) (THEMES[idOf(path)] = file), (KIND[idOf(path)] = 'example');
+// A gallery theme can't take an id that's built in or an example (its check refuses it).
+for (const [path, file] of Object.entries(galleryFiles)) if (!THEMES[idOf(path)]) (THEMES[idOf(path)] = file), (KIND[idOf(path)] = 'gallery');
 
+const byLabel = (ids: string[]) => ids.sort((a, b) => (THEMES[a].label ?? a).localeCompare(THEMES[b].label ?? b));
 export const LISTED: Listed[] = [
 	...ORDER.filter((id) => THEMES[id]),
-	...Object.keys(THEMES)
-		.filter((id) => !ORDER.includes(id))
-		.sort(),
-].map((id) => ({ id, label: THEMES[id].label ?? id, description: THEMES[id].description ?? '', bundled: ORDER.includes(id) }));
+	...byLabel(Object.keys(THEMES).filter((id) => KIND[id] === 'example')),
+	...byLabel(Object.keys(THEMES).filter((id) => KIND[id] === 'gallery')),
+].map((id) => ({ id, label: THEMES[id].label ?? id, description: THEMES[id].description ?? '', bundled: ORDER.includes(id), kind: KIND[id] }));
 
 /** The examples extend other examples (Hazel extends Daylight), so installing one means its base too. */
 export function isBundled(id: string): boolean {
@@ -53,6 +61,8 @@ export interface Draft {
 	glass: boolean;
 	extends: string | null;
 	wallpaper: string;
+	/** Who made it, for the gallery (optional). */
+	author?: string;
 	tokens: Tokens;
 }
 
@@ -63,6 +73,7 @@ export function toFile(d: Draft): ThemeFile {
 	file.style = d.glass ? 'glass' : 'solid';
 	if (d.extends) file.extends = d.extends;
 	if (d.wallpaper.trim()) file.wallpaper = d.wallpaper.trim();
+	if (d.author?.trim()) file.author = { name: d.author.trim() };
 	file.tokens = { ...d.tokens };
 	return file;
 }
@@ -82,6 +93,7 @@ export function fromFile(v: unknown): Draft | null {
 		glass: f.style !== 'solid',
 		extends: typeof f.extends === 'string' ? f.extends : null,
 		wallpaper: typeof f.wallpaper === 'string' ? f.wallpaper : '',
+		author: typeof f.author?.name === 'string' ? f.author.name : '',
 		tokens: { ...f.tokens },
 	};
 }

@@ -146,6 +146,23 @@
 		URL.revokeObjectURL(url);
 		say(`Saved ${idFor(draft.label)}.json: put it in %APPDATA%\\vijver\\themes`);
 	}
+	/**
+	 * Share it in the gallery: GitHub's page for a new file in gallery/themes, with this
+	 * theme filled in; committing it opens a pull request (from a fork, made for you).
+	 */
+	function submit() {
+		if (!draft.author?.trim()) return say('Add your name as Author first: the gallery credits it');
+		const w = draft.wallpaper.trim();
+		if (w && !w.startsWith('linear-gradient(') && !/^https:\/\/[^\s/][^\s]*$/.test(w))
+			return say('The gallery takes a gradient or an https link as wallpaper, not a file on your PC');
+		const id = idFor(draft.label);
+		if (THEMES[id]) return say(`The gallery already has a theme called "${THEMES[id].label ?? id}": give yours another name`);
+		const file = `${id}.json`;
+		const url = `https://github.com/DympyDev/vijver/new/main/gallery/themes?filename=${encodeURIComponent(file)}&value=${encodeURIComponent(toJson(draft) + '\n')}`;
+		window.open(url, '_blank', 'noopener');
+		say(`Opened GitHub with ${file}: commit it there to open a pull request`);
+	}
+
 	async function share() {
 		await navigator.clipboard.writeText(location.origin + location.pathname + shareHash(draft));
 		say('Copied a link to this theme');
@@ -270,13 +287,16 @@
 <div class="editor">
 	<div class="side">
 		<div class="fields">
-			<label>Name <input bind:value={draft.label} oninput={remember} /></label>
+			<div class="pair">
+				<label>Name <input bind:value={draft.label} oninput={remember} /></label>
+				<label>Author <input bind:value={draft.author} oninput={remember} placeholder="For the gallery" /></label>
+			</div>
 			<label>Description <input bind:value={draft.description} oninput={remember} placeholder="One line, shown as the tile's tooltip" /></label>
 			<div class="pair">
 				<label>
 					Based on
 					<select value={draft.extends ?? 'unthemed'} onchange={(e) => setBase(e.currentTarget.value)}>
-						{#each LISTED as t}<option value={t.id}>{t.label}{t.bundled ? '' : ' (example)'}</option>{/each}
+						{#each LISTED as t}<option value={t.id}>{t.label}{t.kind === 'example' ? ' (example)' : t.kind === 'gallery' ? ' (gallery)' : ''}</option>{/each}
 					</select>
 				</label>
 				<label>
@@ -364,6 +384,7 @@
 			<button onclick={copy}>Copy JSON</button>
 			<button onclick={share}>Copy link</button>
 			<button onclick={() => (importing = !importing)}>Open a theme…</button>
+			<button onclick={submit} title="Opens GitHub with this theme as a new file in the gallery, for a pull request">Submit to the gallery</button>
 			{#if flash}<span class="flash" role="status">{flash}</span>{/if}
 		</div>
 

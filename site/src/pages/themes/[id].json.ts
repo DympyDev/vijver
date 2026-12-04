@@ -1,5 +1,5 @@
-// /themes/<id>.json: Vijver's bundled themes and the example themes as plain theme
-// files, at stable addresses (for tools, AI assistants and the editor's links).
+// /themes/<id>.json: Vijver's bundled themes, the example themes and the gallery's as
+// plain theme files, at stable addresses (for tools, AI assistants and the editor's links).
 import type { APIRoute, GetStaticPaths } from 'astro';
 import { THEMES } from '../../lib/theme/library.ts';
 

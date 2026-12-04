@@ -1,0 +1,268 @@
+---
+// The theme gallery: every theme the site knows, as cards with a preview of the shell
+// (the editor's Preview, rendered at build time and scaled down), who made it, and its
+// links. Filters for light or dark and glass or solid run in the page.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import Preview from '../../components/editor/Preview.svelte';
+import { entries } from '../../lib/theme/gallery.ts';
+
+const all = entries();
+const kinds = { 'built-in': 'Built into Vijver', example: 'Example', gallery: 'Gallery' } as const;
+const licenses = { 'CC0-1.0': 'CC0', 'BSD-3-Clause': 'BSD-3-Clause' } as const;
+---
+
+<StarlightPage
+	frontmatter={{
+		title: 'Theme gallery',
+		description: "Themes for Vijver: preview them, open them in Vijver with one click, or start your own from one.",
+		template: 'splash',
+		tableOfContents: false,
+	}}
+>
+	<p class="vj-lede">
+		Themes for Vijver, from the ones it comes with to the ones people share. <strong>Open in Vijver</strong> installs one (Vijver 0.5 or later asks first), <strong>Edit</strong> opens it in the <a href="/themes/editor/">theme editor</a>{' '}to make it your own. Made one you like? <a href="/use/theme-gallery/">Share it in the gallery</a>.
+	</p>
+
+	<div class="vj-gallery not-content">
+		<div class="vj-filters" role="group" aria-label="Show">
+			<button type="button" data-filter="all" aria-pressed="true">All</button>
+			<button type="button" data-filter="dark" aria-pressed="false">Dark</button>
+			<button type="button" data-filter="light" aria-pressed="false">Light</button>
+			<button type="button" data-filter="glass" aria-pressed="false">Glass</button>
+			<button type="button" data-filter="solid" aria-pressed="false">Solid</button>
+			<span class="vj-count">{all.length} themes</span>
+		</div>
+
+		<ul class="vj-cards">
+			{
+				all.map((e) => (
+					<li class="vj-card" data-light={String(e.light)} data-glass={String(e.glass)}>
+						<a class="vj-thumb" href={e.edit} aria-label={`${e.label} in the theme editor`}>
+							<div class="vj-thumb-inner" aria-hidden="true">
+								<Preview tokens={e.tokens} glass={e.glass} light={e.light} behind="wallpaper" wallpaper={e.wallpaper} />
+							</div>
+						</a>
+						<div class="vj-card-body">
+							<div class="vj-card-head">
+								<h2>{e.label}</h2>
+								<span class="vj-tag">{kinds[e.kind]}</span>
+							</div>
+							{e.description && <p class="vj-desc">{e.description}</p>}
+							<p class="vj-meta">
+								{e.light ? 'Light' : 'Dark'} · {e.glass ? 'Glass' : 'Solid'} · by {e.credit.url ? <a href={e.credit.url}>{e.credit.author}</a> : e.credit.author}
+								{e.credit.note && <span class="vj-note">{e.credit.note}</span>}
+								<span class="vj-license">{licenses[e.credit.license]}</span>
+							</p>
+							<div class="vj-card-actions">
+								{e.install ? <a class="vj-cta" href={e.install}>Open in Vijver</a> : <span class="vj-in">In Vijver already</span>}
+								<a class="vj-more" href={e.edit}>
+									Edit
+								</a>
+								<a class="vj-more" href={e.json}>
+									JSON
+								</a>
+							</div>
+						</div>
+					</li>
+				))
+			}
+		</ul>
+	</div>
+</StarlightPage>
+
+<script>
+	// Filters: one at a time; "all" shows everything.
+	const buttons = document.querySelectorAll<HTMLButtonElement>('.vj-filters button');
+	const cards = document.querySelectorAll<HTMLElement>('.vj-card');
+	const count = document.querySelector('.vj-count');
+	const show = (f: string) => {
+		let n = 0;
+		for (const c of cards) {
+			const visible =
+				f === 'all' ||
+				(f === 'dark' && c.dataset.light === 'false') ||
+				(f === 'light' && c.dataset.light === 'true') ||
+				(f === 'glass' && c.dataset.glass === 'true') ||
+				(f === 'solid' && c.dataset.glass === 'false');
+			c.hidden = !visible;
+			if (visible) n++;
+		}
+		for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.filter === f));
+		if (count) count.textContent = `${n} ${n === 1 ? 'theme' : 'themes'}`;
+	};
+	for (const b of buttons) b.addEventListener('click', () => show(b.dataset.filter!));
+
+	// The previews are the editor's 760 px wide scene, scaled to the cards' width (the grid's
+	// columns are all as wide). Without this script they stay at half size.
+	const grid = document.querySelector<HTMLElement>('.vj-cards');
+	if (grid) {
+		const fit = () => {
+			const card = [...cards].find((c) => !c.hidden);
+			if (card) grid.style.setProperty('--vj-scale', String(card.clientWidth / 760));
+		};
+		new ResizeObserver(fit).observe(grid);
+		for (const b of buttons) b.addEventListener('click', fit);
+	}
+</script>
+
+<style>
+	/* Wider than Starlight's splash pages (67.5rem), for three or four columns of cards. */
+	:global(html:root:not([data-has-sidebar])) {
+		--sl-content-width: 104rem;
+	}
+	.vj-lede {
+		max-width: 52rem;
+		color: var(--sl-color-gray-2);
+	}
+	.vj-gallery {
+		margin-top: 2rem;
+	}
+	.vj-filters {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		align-items: center;
+		margin-bottom: 1.5rem;
+	}
+	.vj-filters button {
+		font: inherit;
+		font-size: var(--sl-text-sm);
+		padding: 0.35rem 0.9rem;
+		border-radius: 999px;
+		border: none;
+		cursor: pointer;
+		color: var(--sl-color-white);
+		background: color-mix(in srgb, var(--sl-color-white) 7%, transparent);
+	}
+	.vj-filters button[aria-pressed='true'] {
+		background: var(--sl-color-accent);
+		color: var(--sl-color-black);
+		font-weight: 600;
+	}
+	:global([data-theme='light']) .vj-filters button[aria-pressed='true'] {
+		color: #fff;
+	}
+	.vj-count {
+		margin-left: auto;
+		font-size: var(--sl-text-sm);
+		color: var(--sl-color-gray-3);
+	}
+	.vj-cards {
+		list-style: none;
+		padding: 0;
+		margin: 0;
+		display: grid;
+		/* As many columns of at least 22rem as fit: two to four on a desktop, one on a phone. */
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+		gap: 1.5rem;
+		--vj-scale: 0.5;
+	}
+	.vj-card {
+		border-radius: 16px;
+		background: color-mix(in srgb, var(--sl-color-white) 5%, transparent);
+		overflow: hidden;
+		display: flex;
+		flex-direction: column;
+	}
+	.vj-card[hidden] {
+		display: none;
+	}
+	/* The editor's 760 × 560 preview, scaled to the card (the script sets --vj-scale). */
+	.vj-thumb {
+		display: block;
+		height: calc(560px * var(--vj-scale));
+		overflow: hidden;
+		position: relative;
+	}
+	.vj-thumb-inner {
+		width: 760px;
+		transform: scale(var(--vj-scale));
+		transform-origin: top left;
+		pointer-events: none;
+	}
+	.vj-thumb-inner :global(.scene) {
+		border-radius: 0;
+	}
+	.vj-card-body {
+		padding: 1rem 1.25rem 1.25rem;
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+		flex: 1;
+	}
+	.vj-card-head {
+		display: flex;
+		align-items: baseline;
+		gap: 0.75rem;
+	}
+	.vj-card-head h2 {
+		font-family: var(--vj-display);
+		font-weight: 400;
+		font-size: 1.6rem;
+		margin: 0;
+		flex: 1;
+		color: var(--sl-color-white);
+	}
+	.vj-tag {
+		font-size: var(--sl-text-xs);
+		color: var(--sl-color-gray-3);
+		white-space: nowrap;
+	}
+	.vj-desc {
+		margin: 0;
+		font-size: var(--sl-text-sm);
+		color: var(--sl-color-gray-2);
+	}
+	.vj-meta {
+		margin: 0;
+		font-size: var(--sl-text-xs);
+		color: var(--sl-color-gray-3);
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.2rem 0.5rem;
+		align-items: baseline;
+	}
+	.vj-meta a {
+		color: inherit;
+	}
+	.vj-note {
+		flex-basis: 100%;
+	}
+	.vj-license {
+		margin-left: auto;
+	}
+	.vj-card-actions {
+		display: flex;
+		align-items: center;
+		gap: 1.25rem;
+		margin-top: auto;
+		padding-top: 0.75rem;
+	}
+	.vj-in {
+		font-size: var(--sl-text-sm);
+		color: var(--sl-color-gray-3);
+	}
+	/* The home page's action styles, outside .sl-markdown-content. */
+	.vj-cta {
+		display: inline-flex;
+		padding: 0.5rem 1rem;
+		border-radius: 999px;
+		background: var(--sl-color-accent);
+		color: var(--sl-color-black);
+		font-weight: 600;
+		text-decoration: none;
+		font-size: var(--sl-text-sm);
+	}
+	:global([data-theme='light']) .vj-cta {
+		color: #fff;
+	}
+	.vj-more {
+		color: var(--sl-color-text-accent);
+		font-weight: 600;
+		text-decoration: none;
+		font-size: var(--sl-text-sm);
+	}
+	.vj-more::after {
+		content: ' →';
+	}
+</style>
