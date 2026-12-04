@@ -4,6 +4,12 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Added
+- Three `vijver/ui` components for widgets: `Field`, a text field with `onChange` and `onSubmit`; `Segmented`, one of a few options as segments, with the arrow keys between them; and `Tile`, a round switch as the Quick toggles widget's, with a tooltip. Each has its props, events and pictures under the Light and Dark themes on the site's vijver/ui page, and types for editors through `vijver widget types`.
+
+### Changed
+- The Checklist example uses `Segmented` for All / Open and `Field` for adding an item.
+
 ## [0.7.0] - 2026-12-04
 
 ### Added

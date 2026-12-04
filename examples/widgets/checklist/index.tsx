@@ -1,11 +1,10 @@
-// A Vijver widget made of vijver/ui's components (Label, Row, Toggle), following the
+// A Vijver widget made of vijver/ui's components (Label, Row, Segmented, Field), following the
 // widget guidelines: theme tokens only, the sidebar's spacing (10 px padding, 28 px
 // rows, 8 px gaps), a badge for the collapsed card, and a card that grows and shrinks
 // with its list through host.post("height", …).
 
-import { effect, host, Scroll, signal, Storage, token, View } from "nsh";
-import { Input } from "nsh/base";
-import { Label, Row, Toggle } from "vijver/ui";
+import { effect, host, Scroll, signal, Storage, View } from "nsh";
+import { Field, Label, Row, Segmented } from "vijver/ui";
 
 type Settings = { title?: string; rows?: number };
 type Item = { id: number; text: string; done: boolean };
@@ -13,7 +12,7 @@ type Item = { id: number; text: string; done: boolean };
 const PAD = 10;
 const ROW = 28;
 const GAP = 2;
-const HEADER = 24;
+const HEADER = 28;
 
 export default function Checklist() {
   const settings = signal<Settings>((host.params.settings as Settings) ?? {});
@@ -59,8 +58,12 @@ export default function Checklist() {
         <View style={{ flex: 1 }}>
           <Label text={settings().title || "Today"} variant="caption" />
         </View>
-        <Label text="Done" variant="caption" />
-        <Toggle value={showDone()} onChange={({ value }) => setShowDone(value)} />
+        <Segmented
+          options={["All", "Open"]}
+          value={showDone() ? "All" : "Open"}
+          onChange={({ value }) => setShowDone(value === "All")}
+          style={{ width: 96 }}
+        />
       </View>
       <Scroll style={{ flex: 1 }}>
         <View style={{ gap: GAP }}>
@@ -76,13 +79,7 @@ export default function Checklist() {
           </Each>
         </View>
       </Scroll>
-      <Input
-        value={draft()}
-        placeholder="Add an item"
-        onChange={({ value }) => draft.set(value)}
-        onSubmit={add}
-        style={{ height: ROW, paddingHorizontal: 8, fontSize: 12, borderRadius: 6, color: token("card-text"), backgroundColor: token("card-control-hover") }}
-      />
+      <Field value={draft()} placeholder="Add an item" onChange={({ value }) => draft.set(value)} onSubmit={add} />
     </View>
   );
 }

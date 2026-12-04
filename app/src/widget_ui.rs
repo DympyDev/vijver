@@ -6,6 +6,7 @@
 
 use nsh_base::theme;
 use crate::ui::HideIf;
+use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 
@@ -303,6 +304,197 @@ pub fn Toggle(props: ToggleProps, cx: Scope<ToggleEvent>) -> impl IntoElement {
                     theme().color(if on() { "toggle-on-mark" } else { "toggle-off-mark" }).unwrap_or(AdaptiveColor::TRANSPARENT)
                 })),
         )
+}
+
+/// A theme colour as a plain colour, for the text field's caret and placeholder (the
+/// theme sets one value for light and dark).
+fn hsla(name: &'static str, opacity: f32) -> impl Fn() -> Hsla + 'static {
+    move || theme().color(name).map(|c| c.opacity(opacity).dark).unwrap_or_default()
+}
+
+/// Props of [`Field`].
+#[derive(Clone, PartialEq, Props)]
+pub struct FieldProps {
+    /// The text in it. Keep it in a signal and set it from `onChange`.
+    #[prop(default = SharedString::from(""))]
+    pub value: Prop<SharedString>,
+    /// Shown faint while it's empty. None by default.
+    #[prop(default = SharedString::from(""))]
+    pub placeholder: Prop<SharedString>,
+}
+
+/// What [`Field`] reports.
+#[derive(Event)]
+pub enum FieldEvent {
+    /// The text changed (every keystroke): the text now.
+    Change(SharedString),
+    /// Enter was pressed: the text.
+    Submit(SharedString),
+}
+
+/// A 28 px text field on a faint fill of the card's text colour, in the theme's font, with the accent
+/// as its caret: a search, a name, a note. While it has the keyboard the sidebar takes
+/// the focus, and gives it back to the window you came from afterwards.
+#[component]
+pub fn Field(props: FieldProps, cx: Scope<FieldEvent>) -> impl IntoElement {
+    let (value, placeholder) = (props.value.clone(), props.placeholder.clone());
+    view()
+        .h(px(28.0))
+        .rounded(move || px(theme().number("card-radius").unwrap_or(16.0).min(10.0) * 0.6))
+        .bg(move || theme().color("card-text").map(|c| c.opacity(0.08)).unwrap_or(AdaptiveColor::TRANSPARENT))
+        .transition_colors()
+        .hover(|s| s.bg(move || theme().color("card-text").map(|c| c.opacity(0.12)).unwrap_or(AdaptiveColor::TRANSPARENT)))
+        .child(
+            input()
+                .absolute()
+                .inset_0()
+                .px(px(8.0))
+                .value(move || value.get().to_string())
+                .placeholder(move || placeholder.get().to_string())
+                .placeholder_color(hsla("card-text", 0.4))
+                .caret_color(hsla("accent", 1.0))
+                .font_family(family("font"))
+                .text_size(px(12.0))
+                .text_color(token("card-text"))
+                .on_change(move |v: &str| cx.emit(FieldEvent::Change(SharedString::from(v.to_string()))))
+                .on_submit(move |v: &str| cx.emit(FieldEvent::Submit(SharedString::from(v.to_string())))),
+        )
+}
+
+/// Props of [`Segmented`].
+#[derive(Clone, PartialEq, Props)]
+pub struct SegmentedProps {
+    /// The options, as they read; each is also its value.
+    pub options: Prop<Vec<SharedString>>,
+    /// The option that's picked. Keep it in a signal and set it from `onChange`.
+    pub value: Prop<SharedString>,
+}
+
+/// What [`Segmented`] reports.
+#[derive(Event)]
+pub enum SegmentedEvent {
+    /// An option was picked: the option.
+    Change(SharedString),
+}
+
+/// One of a few options as a row of segments that share its width, the picked one in
+/// the accent (as Settings' choices): a mode, a range, a view. Give it a `width` to
+/// keep it small. The arrow keys move between the options once it has the keyboard.
+#[component]
+pub fn Segmented(props: SegmentedProps, cx: Scope<SegmentedEvent>) -> impl IntoElement {
+    use nsh_base::{toggle, toggle_group};
+    let roundness = || theme().number("control-roundness").unwrap_or(1.0);
+    let (options, value) = (props.options.clone(), props.value.clone());
+    let segments = move || {
+        options
+            .get()
+            .into_iter()
+            .map(|option| {
+                let (v1, v2, v3) = (value.clone(), value.clone(), value.clone());
+                let (o1, o2, o3, o4) = (option.clone(), option.clone(), option.clone(), option.clone());
+                toggle()
+                    .flex_grow(1.0)
+                    .h(px(24.0))
+                    .px(px(6.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded(move || px(6.0 * roundness()))
+                    .pressed(move || v1.get() == o1)
+                    // Picking the option that's on asks to turn it off: it stays.
+                    .on_change(move |pressed: &bool| {
+                        if *pressed {
+                            cx.emit(SegmentedEvent::Change(o2.clone()));
+                        }
+                    })
+                    .bg(move || if v2.get() == o3 { token("accent")() } else { AdaptiveColor::TRANSPARENT })
+                    .transition_colors()
+                    .hover(|s| s.opacity(0.9))
+                    .child(
+                        text(o4.clone())
+                            .flex_shrink(1.0)
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .font_family(family("font"))
+                            .number_of_lines(1u32)
+                            .pointer_events(PointerEvents::None)
+                            .text_color(move || if v3.get() == o4 { token("on-accent")() } else { token("card-text")() }),
+                    )
+                    .into_element()
+            })
+            .collect::<Vec<_>>()
+    };
+    toggle_group().axis(Some(nsh_core::geometry::Axis::Horizontal)).child(
+        view()
+            .flex_row()
+            .gap(px(2.0))
+            .p(px(2.0))
+            .rounded(move || px(8.0 * roundness()))
+            .bg(move || theme().color("card-text").map(|c| c.opacity(0.08)).unwrap_or(AdaptiveColor::TRANSPARENT))
+            .child(nsh_core::element::dynamic(segments)),
+    )
+}
+
+/// Props of [`Tile`].
+#[derive(Clone, PartialEq, Props)]
+pub struct TileProps {
+    /// The character it shows (`⏻`, `☀`, a letter).
+    pub glyph: Prop<SharedString>,
+    /// On: filled with the accent. Off by default.
+    #[prop(default = false)]
+    pub on: Prop<bool>,
+    /// What it is, in a tooltip on hover ("Night light"). None by default.
+    #[prop(default = SharedString::from(""))]
+    pub title: Prop<SharedString>,
+}
+
+/// What [`Tile`] reports.
+#[derive(Event)]
+pub enum TileEvent {
+    /// It was pressed.
+    Press,
+}
+
+/// A 28 px round tile, as the Quick toggles widget's: outlined while off, filled with
+/// the accent while on. Put several in a row (`flexDirection: "row"`, `gap: 8`) for a
+/// strip of switches or shortcuts; four fit across a card.
+#[component]
+pub fn Tile(props: TileProps, cx: Scope<TileEvent>) -> impl IntoElement {
+    let roundness = || theme().number("control-roundness").unwrap_or(1.0);
+    let (on1, on2, on3, on4) = (props.on.clone(), props.on.clone(), props.on.clone(), props.on.clone());
+    let title = props.title.clone();
+    let tile = view()
+        .w(px(28.0))
+        .h(px(28.0))
+        .items_center()
+        .justify_center()
+        .rounded(move || px(14.0 * roundness()))
+        .border_1()
+        .border_color(move || if on1.get() { token("accent")() } else { token("card-outline")() })
+        .bg(move || if on2.get() { token("accent")() } else { AdaptiveColor::TRANSPARENT })
+        .transition_colors()
+        .hover(move |s| if on3.get() { s.opacity(0.9) } else { s.bg(token("card-control-hover")) })
+        .on_press(move || cx.emit(TileEvent::Press))
+        .child(
+            text(move || props.glyph.get())
+                .text_size(px(13.0))
+                .font_family(family("font"))
+                .pointer_events(PointerEvents::None)
+                .text_color(move || if on4.get() { token("on-accent")() } else { token("card-text")() }),
+        );
+    if title.get_untracked().is_empty() {
+        return tile;
+    }
+    tile.tooltip(
+        view()
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(8.0))
+            .bg(token("card-fill"))
+            .border_1()
+            .border_color(token("card-outline"))
+            .child(text(move || title.get()).text_size(px(12.0)).font_family(family("font")).text_color(token("card-text")))
+            .into_element(),
+    )
 }
 
 /// The site's `vijver/ui` reference (site/src/data/vijver-ui.json): each component's

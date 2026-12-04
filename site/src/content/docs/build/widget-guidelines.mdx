@@ -98,6 +98,9 @@ Themes decide every one of these, including whether the card is light. Status co
 | `Toggle` | `value` | `onChange` with `{ value }`: what it asks to change to |
 | `StepButton` | `glyph`, `selected` | `onPress` |
 | `Meter` | `value` (0 to 1), `status` | |
+| `Field` | `value`, `placeholder` | `onChange` and `onSubmit` (Enter), each with `{ value }` |
+| `Segmented` | `options`, `value` | `onChange` with `{ value }`: the option picked |
+| `Tile` | `glyph`, `on`, `title` (on hover) | `onPress` |
 
 ```tsx
 import { Label, Row, Toggle } from "vijver/ui";
@@ -107,7 +110,7 @@ import { Label, Row, Toggle } from "vijver/ui";
 <Toggle value={showDone()} onChange={({ value }) => showDone.set(value)} />
 ```
 
-For a text field, use `Input` from `nsh/base`, styled like a row: 28 high, 12-point text, `card-control-hover` behind it and 8 points inside. A field gives the keyboard back to the window you came from after Enter, so to add several things in a row the person clicks it again.
+For a text field, use `Field`: a row's height, 12-point text, the theme's font and caret. A field gives the keyboard back to the window you came from after Enter, so to add several things in a row the person clicks it again.
 
 ## Height
 

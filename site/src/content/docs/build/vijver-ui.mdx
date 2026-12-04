@@ -1,6 +1,6 @@
 ---
 title: vijver/ui
-description: The sidebar's own components for widgets, Label, Row, Toggle, StepButton and Meter, with their props, events and examples.
+description: The sidebar's own components for widgets, Label, Row, Toggle, StepButton, Meter, Field, Segmented and Tile, with their props, events and examples.
 ---
 
 import UiComponent from '../../../components/UiComponent.astro';
@@ -8,7 +8,7 @@ import UiComponent from '../../../components/UiComponent.astro';
 `vijver/ui` gives a widget the controls Vijver's own cards are made of, drawn in the theme's fonts and colours, so they look right under every theme, light or dark, glass or solid. Use them before building your own from `View` and `Text`; when you do build your own, follow the [Widget guidelines](/build/widget-guidelines/) and use [theme tokens](/build/widget-api/#the-module) for every colour.
 
 ```tsx
-import { Label, Meter, Row, StepButton, Toggle } from "vijver/ui";
+import { Field, Label, Meter, Row, Segmented, StepButton, Tile, Toggle } from "vijver/ui";
 ```
 
 The props and events below come from the components' own definitions, the same ones your editor's types come from (`vijver widget types`, see [Make a widget](/build/make-a-widget/#types-in-your-editor)). Every component also takes the props any element does, such as `style`. The images show each one in the Light and Dark themes.
@@ -69,6 +69,42 @@ For a few small actions next to a value, as the Counter example has. Mark the ma
 
 A level, from 0 to 1: a battery, a quota, a download. Give it a `status` when the level means something (nearly full, low), and leave it in the accent colour otherwise.
 
+## Field
+
+<UiComponent name="Field" />
+
+```tsx
+const draft = signal("");
+<Field value={draft()} placeholder="Add an item" onChange={({ value }) => draft.set(value)} onSubmit={add} />
+```
+
+A text field the height of a row. Keep its text in a signal: `onChange` gives the text after every keystroke, `onSubmit` the text when Enter is pressed. To clear it after a submit, set the signal back to `""`. While it has the keyboard the sidebar holds the focus; after Enter it goes back to the window you came from, so to add several things in a row the person clicks the field again.
+
+## Segmented
+
+<UiComponent name="Segmented" />
+
+```tsx
+const range = signal("Week");
+<Segmented options={["Day", "Week", "Month"]} value={range()} onChange={({ value }) => range.set(value)} />
+<Segmented options={["All", "Open"]} value={showAll() ? "All" : "Open"} onChange={({ value }) => showAll.set(value === "All")} style={{ width: 96 }} />
+```
+
+One of two to four short options: a mode, a range, a filter. It takes the width it's given and shares it between the options; in a header, give it a `width` so the title keeps its room. Each option is also its value, so `onChange` hands back the text that was picked.
+
+## Tile
+
+<UiComponent name="Tile" />
+
+```tsx
+<View style={{ flexDirection: "row", gap: 8 }}>
+  <Tile glyph="⏻" title="Power" on={on()} onPress={() => on.set(!on())} />
+  <Tile glyph="◐" title="Theme" />
+</View>
+```
+
+A round switch or shortcut, as the Quick toggles widget's tiles. Four fit across a card with 8 points between them. `on` fills it with the accent; `title` shows on hover, so a glyph alone stays understandable. As with `StepButton`, the glyph is a single character.
+
 ## More
 
-For a text field, use `Input` from `nsh/base`, styled as the guidelines describe. The [Checklist example](https://github.com/DympyDev/vijver/tree/main/examples/widgets/checklist) uses `Label`, `Row` and `Toggle` together with an `Input`; the [Counter](https://github.com/DympyDev/vijver/tree/main/examples/widgets/counter) uses `StepButton`.
+The [Checklist example](https://github.com/DympyDev/vijver/tree/main/examples/widgets/checklist) uses `Label`, `Row`, `Segmented` and `Field` together; the [Counter](https://github.com/DympyDev/vijver/tree/main/examples/widgets/counter) uses `StepButton`; the [Docker widget](https://github.com/DympyDev/vijver/tree/main/widgets/docker) shows a list driven by a program (`docker`).

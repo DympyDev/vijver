@@ -2,6 +2,36 @@
   "note": "Written by app/src/widget_ui.rs (VIJVER_WRITE_UI=1 cargo test ui_reference). Don't edit.",
   "components": [
     {
+      "name": "Field",
+      "doc": "A 28 px text field on a faint fill of the card's text colour, in the theme's font, with the accent as its caret: a search, a name, a note. While it has the keyboard the sidebar takes the focus, and gives it back to the window you came from afterwards.",
+      "props": [
+        {
+          "name": "value",
+          "type": "string",
+          "optional": true,
+          "doc": "The text in it. Keep it in a signal and set it from `onChange`."
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "optional": true,
+          "doc": "Shown faint while it's empty. None by default."
+        }
+      ],
+      "events": [
+        {
+          "name": "onChange",
+          "type": "(event: { value: string }) => void",
+          "doc": "The text changed (every keystroke): the text now."
+        },
+        {
+          "name": "onSubmit",
+          "type": "(event: { value: string }) => void",
+          "doc": "Enter was pressed: the text."
+        }
+      ]
+    },
+    {
       "name": "Label",
       "doc": "Text in the sidebar's type scale and the theme's fonts and colours, as the built-in cards set it.",
       "props": [
@@ -89,6 +119,31 @@
       ]
     },
     {
+      "name": "Segmented",
+      "doc": "One of a few options as a row of segments that share its width, the picked one in the accent (as Settings' choices): a mode, a range, a view. Give it a `width` to keep it small. The arrow keys move between the options once it has the keyboard.",
+      "props": [
+        {
+          "name": "options",
+          "type": "(string)[]",
+          "optional": false,
+          "doc": "The options, as they read; each is also its value."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "optional": false,
+          "doc": "The option that's picked. Keep it in a signal and set it from `onChange`."
+        }
+      ],
+      "events": [
+        {
+          "name": "onChange",
+          "type": "(event: { value: string }) => void",
+          "doc": "An option was picked: the option."
+        }
+      ]
+    },
+    {
       "name": "StepButton",
       "doc": "A round card control, as the sidebar's own: 28 px, rounded by the theme's `control-roundness`, hover and selected fills from the card tokens.",
       "props": [
@@ -103,6 +158,37 @@
           "type": "boolean",
           "optional": true,
           "doc": "Drawn as the card's selected control (the primary action). Off by default."
+        }
+      ],
+      "events": [
+        {
+          "name": "onPress",
+          "type": "() => void",
+          "doc": "It was pressed."
+        }
+      ]
+    },
+    {
+      "name": "Tile",
+      "doc": "A 28 px round tile, as the Quick toggles widget's: outlined while off, filled with the accent while on. Put several in a row (`flexDirection: \"row\"`, `gap: 8`) for a strip of switches or shortcuts; four fit across a card.",
+      "props": [
+        {
+          "name": "glyph",
+          "type": "string",
+          "optional": false,
+          "doc": "The character it shows (`⏻`, `☀`, a letter)."
+        },
+        {
+          "name": "on",
+          "type": "boolean",
+          "optional": true,
+          "doc": "On: filled with the accent. Off by default."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "optional": true,
+          "doc": "What it is, in a tooltip on hover (\"Night light\"). None by default."
         }
       ],
       "events": [

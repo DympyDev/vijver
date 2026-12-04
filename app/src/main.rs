@@ -41,6 +41,9 @@ fn native(registry: &mut Registry) {
     registry.register::<widget_ui::Label>();
     registry.register::<widget_ui::Row>();
     registry.register::<widget_ui::Toggle>();
+    registry.register::<widget_ui::Field>();
+    registry.register::<widget_ui::Segmented>();
+    registry.register::<widget_ui::Tile>();
 }
 mod win;
 
