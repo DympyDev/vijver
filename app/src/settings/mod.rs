@@ -862,8 +862,8 @@ fn pick_widget_zip() {
         let _ = tx.send(());
     });
     // A task ends with its owner, and closing Settings drops this button's: wait under
-    // one of its own.
-    Owner::detached().run(|| {
+    // the shared app-lifetime owner.
+    detached_run(|| {
         spawn(async move {
             let _ = blocking(move || rx.recv()).await;
             SCROLL_END.with(|s| s.set(true));

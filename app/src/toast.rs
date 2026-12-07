@@ -46,20 +46,24 @@ fn attributes() -> WindowAttributes {
 pub fn toasts() -> impl IntoElement {
     let state = hub::subscribe::<NotificationsState>("notifications");
     let config = hub::subscribe::<crate::config::Config>("config");
+    let collapsed = computed(move || progress() >= 0.56);
+    let has_card = computed(move || config.with(|c| c.as_ref().is_none_or(|c| c.sidebar.shows("notifications"))));
     let current = move || {
-        let s = state.get()?;
-        let id = s.transient?;
-        let device = s.transient_monitor?;
-        let collapsed = progress() >= 0.56;
-        // The expanded sidebar previews arrivals in its notifications card; without that
-        // card in the sidebar, the toast shows beside it instead.
-        let card = config.get().is_none_or(|c| c.sidebar.shows("notifications"));
+        let collapsed = collapsed.get();
+        let card = has_card.get();
+        let (id, device, item) = state.with(|s| {
+            let s = s.as_ref()?;
+            let id = s.transient?;
+            let device = s.transient_monitor.clone()?;
+            let item = s.items.iter().find(|i| i.id == id)?.clone();
+            Some((id, device, item))
+        })?;
+        let _ = id;
         // With the center closed and no fullscreen app.
         if (!collapsed && card) || crate::popup::current().is_some_and(|o| o.name == "notifications") || crate::appbar::is_fullscreen_on(&device) {
             return None;
         }
         let cx = crate::ipc::sidebar_on(&device)?;
-        let item = s.items.into_iter().find(|i| i.id == id)?;
         let (o, _) = crate::popup::strip_origin(cx);
         // Pond: x = outer margin + collapsed card + 10, y = 10; past the expanded sidebar
         // the same way.

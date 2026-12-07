@@ -25,14 +25,18 @@ struct Now {
 }
 
 /// Whether Windows shows time in 12 hours (its short time format has `h`, not `H`).
+/// Cached once at startup instead of querying the registry on every minute tick.
 fn windows_12_hour() -> bool {
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
-    let mut buf = [0u16; 80];
-    let mut len = (buf.len() * 2) as u32;
-    let ok = unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, windows::core::w!(r"Control Panel\International"), windows::core::w!("sTimeFormat"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
-    };
-    ok.is_ok() && String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]).contains('h')
+    static TWELVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TWELVE.get_or_init(|| {
+        use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+        let mut buf = [0u16; 80];
+        let mut len = (buf.len() * 2) as u32;
+        let ok = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, windows::core::w!(r"Control Panel\International"), windows::core::w!("sTimeFormat"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len))
+        };
+        ok.is_ok() && String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]).contains('h')
+    })
 }
 
 /// The hour as the `[widgets.clock] hours` setting shows it: "24", "12" (no 0: midnight
@@ -66,25 +70,66 @@ fn stacked(top: f32, content: impl Fn() -> String + 'static, dim: f32, from: f32
         .opacity(move || dim * ramp(collapse_height(progress()), from, to))
 }
 
+/// One shared clock signal for all monitors, waking at each minute boundary (with a
+/// 1 s margin for clock adjustments) rather than running a 1 s timer per monitor.
+fn shared_time() -> Signal<Now> {
+    thread_local! {
+        static CLOCK: std::cell::Cell<Option<Signal<Now>>> = const { std::cell::Cell::new(None) };
+    }
+    CLOCK.with(|c| match c.get() {
+        Some(s) => s,
+        None => {
+            let s = detached_run(|| {
+                let s = signal(now());
+                fn schedule_next(s: Signal<Now>) {
+                    let t = crate::win::local_time_full();
+                    let remain_ms = ((60u64.saturating_sub(t.wSecond as u64)) * 1000)
+                        .saturating_sub(t.wMilliseconds as u64)
+                        .clamp(250, 60_000);
+                    set_timeout(Duration::from_millis(remain_ms + 50), move || {
+                        s.set(now());
+                        schedule_next(s);
+                    });
+                }
+                schedule_next(s);
+                s
+            });
+            c.set(Some(s));
+            s
+        }
+    })
+}
+
 pub fn clock(cx: super::SidebarCx) -> impl IntoElement {
-    let time = signal(now());
-    // A timer on the engine thread; the signal only notifies when the minute turns.
-    set_interval(Duration::from_secs(1), move || time.set(now()));
+    let time = shared_time();
     let battery = hub::subscribe::<BatteryState>("battery");
     // `[widgets.clock]`: hours ("system", "24", "12") and battery (shown on devices
     // with one).
     let config = hub::subscribe::<crate::config::Config>("config");
-    let setting = move |key: &str| config.get().and_then(|c| c.widgets.get("clock").and_then(|t| t.get(key)).cloned());
-    let hours = computed(move || setting("hours").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "system".into()));
-    let show_battery = move || setting("battery").and_then(|v| v.as_bool()).unwrap_or(true);
+    let hours = computed(move || {
+        config.with(|c| {
+            c.as_ref()
+                .and_then(|c| c.widgets.get("clock").and_then(|t| t.get("hours")).and_then(|v| v.as_str()).map(str::to_string))
+                .unwrap_or_else(|| "system".into())
+        })
+    });
+    let show_battery = computed(move || {
+        config.with(|c| {
+            c.as_ref()
+                .and_then(|c| c.widgets.get("clock").and_then(|t| t.get("battery")).and_then(|v| v.as_bool()))
+                .unwrap_or(true)
+        })
+    });
     let hour = move || shown_hour(time.get().h, &hours.get());
-    let present = move || show_battery() && battery.get().is_some_and(|b| b.present);
-    let level = move || battery.get().map(|b| b.percentage as f32).unwrap_or(0.0);
-    let charging = move || battery.get().is_some_and(|b| b.charging);
+    let present_memo = computed(move || show_battery.get() && battery.with(|b| b.as_ref().is_some_and(|b| b.present)));
+    let present = move || present_memo.get();
+    let level = move || battery.with(|b| b.as_ref().map(|b| b.percentage as f32).unwrap_or(0.0));
+    let charging = move || battery.with(|b| b.as_ref().is_some_and(|b| b.charging));
 
     let wp = move || collapse_width(progress());
     let hp = move || collapse_height(progress());
-    let collapsed = move || progress() >= 0.56;
+    let collapsed_memo = computed(move || progress() >= 0.56);
+    let collapsed = move || collapsed_memo.get();
     let height = move || {
         let p = present();
         lerp(if p { 75.0 } else { 58.0 }, if p { 155.0 } else { 113.0 }, hp())

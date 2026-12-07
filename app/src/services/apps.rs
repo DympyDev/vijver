@@ -100,19 +100,21 @@ fn enumerate() -> Vec<App> {
         };
         let Ok(items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else { return apps };
         loop {
-            let mut batch = [None];
+            let mut batch: [Option<IShellItem>; 64] = std::array::from_fn(|_| None);
             let mut fetched = 0;
             if items.Next(&mut batch, Some(&mut fetched)).is_err() || fetched == 0 {
                 break;
             }
-            let Some(item) = batch[0].take() else { break };
-            let (Some(name), Some(id)) = (name_of(&item, SIGDN_NORMALDISPLAY), name_of(&item, SIGDN_PARENTRELATIVEPARSING)) else {
-                continue;
-            };
-            if name.trim().is_empty() || is_noise(&name, &id) {
-                continue;
+            for slot in &mut batch[..fetched as usize] {
+                let Some(item) = slot.take() else { continue };
+                let (Some(name), Some(id)) = (name_of(&item, SIGDN_NORMALDISPLAY), name_of(&item, SIGDN_PARENTRELATIVEPARSING)) else {
+                    continue;
+                };
+                if name.trim().is_empty() || is_noise(&name, &id) {
+                    continue;
+                }
+                apps.push(App { icon_key: format!("aumid:{id}"), id, name });
             }
-            apps.push(App { icon_key: format!("aumid:{id}"), id, name });
         }
     }
     apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
@@ -131,13 +133,26 @@ fn worker() -> &'static Mutex<Sender<Reply>> {
             }
             let mut cache: Option<(Instant, Vec<App>)> = None;
             for reply in rx {
-                // Re-index when the launcher opens after a while (new installs show up).
-                if cache.as_ref().map(|(t, _)| t.elapsed() > Duration::from_secs(30)).unwrap_or(true) {
-                    let apps = enumerate();
-                    super::icons::warm(apps.iter().map(|a| a.icon_key.clone()).collect());
-                    cache = Some((Instant::now(), apps));
+                match &cache {
+                    // Cold start: enumerate before answering.
+                    None => {
+                        let apps = enumerate();
+                        super::icons::warm(apps.iter().map(|a| a.icon_key.clone()).collect());
+                        let _ = reply.send(apps.clone());
+                        cache = Some((Instant::now(), apps));
+                    }
+                    // Stale (>30 s): answer immediately with the cached list, then refresh
+                    // in the background so opening the launcher never stalls on Shell COM.
+                    Some((t, apps)) if t.elapsed() > Duration::from_secs(30) => {
+                        let _ = reply.send(apps.clone());
+                        let fresh = enumerate();
+                        super::icons::warm(fresh.iter().map(|a| a.icon_key.clone()).collect());
+                        cache = Some((Instant::now(), fresh));
+                    }
+                    Some((_, apps)) => {
+                        let _ = reply.send(apps.clone());
+                    }
                 }
-                let _ = reply.send(cache.as_ref().unwrap().1.clone());
             }
         });
         Mutex::new(tx)
@@ -165,17 +180,27 @@ fn history_path() -> std::path::PathBuf {
     paths::config_dir().join("launcher-history.json")
 }
 
-pub fn launcher_history() -> HashMap<String, Use> {
+static HISTORY: Mutex<Option<HashMap<String, Use>>> = Mutex::new(None);
+
+fn load_history() -> HashMap<String, Use> {
     std::fs::read_to_string(history_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
+pub fn launcher_history() -> HashMap<String, Use> {
+    HISTORY.lock().unwrap().get_or_insert_with(load_history).clone()
+}
+
 fn record(id: &str) {
-    let mut h = launcher_history();
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let e = h.entry(id.to_string()).or_default();
-    e.count += 1;
-    e.last = now;
-    if let Ok(json) = serde_json::to_string(&h) {
+    let json = {
+        let mut guard = HISTORY.lock().unwrap();
+        let h = guard.get_or_insert_with(load_history);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let e = h.entry(id.to_string()).or_default();
+        e.count += 1;
+        e.last = now;
+        serde_json::to_string(h).ok()
+    };
+    if let Some(json) = json {
         let _ = std::fs::write(history_path(), json);
     }
 }
@@ -183,11 +208,13 @@ fn record(id: &str) {
 /// Forget an item's launches (Remove from recent): it leaves Recent and loses its
 /// frecency boost in search.
 pub fn launcher_forget(id: &str) {
-    let mut h = launcher_history();
-    if h.remove(id).is_some() {
-        if let Ok(json) = serde_json::to_string(&h) {
-            let _ = std::fs::write(history_path(), json);
-        }
+    let json = {
+        let mut guard = HISTORY.lock().unwrap();
+        let h = guard.get_or_insert_with(load_history);
+        if h.remove(id).is_some() { serde_json::to_string(h).ok() } else { None }
+    };
+    if let Some(json) = json {
+        let _ = std::fs::write(history_path(), json);
     }
 }
 
@@ -258,9 +285,7 @@ pub fn target_exe(id: &str) -> Option<String> {
 
 /// [`target_exe`] from any thread (blocking: run it off the UI thread).
 pub fn launcher_target(id: &str) -> Option<String> {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-    }
+    let _com = super::win::ComGuard::sta();
     target_exe(id)
 }
 

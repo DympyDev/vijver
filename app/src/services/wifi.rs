@@ -313,7 +313,8 @@ pub fn init() {
             Ok(())
         }));
     }
-    if let Some(radio) = radios::find(RadioKind::WiFi) {
+    let radio = radios::find(RadioKind::WiFi);
+    if let Some(radio) = &radio {
         let tx = tx.clone();
         let _ = radio.StateChanged(&windows::Foundation::TypedEventHandler::new(move |_, _| {
             let _ = tx.send(Msg::Refresh);
@@ -322,6 +323,9 @@ pub fn init() {
     }
 
     std::thread::spawn(move || {
+        // Keep the WinRT Radio alive so its StateChanged handler stays subscribed, and read
+        // its State() directly instead of re-enumerating all radios every loop iteration.
+        let mut radio = radio;
         let mut wlan = match Wlan::open() {
             Ok(w) => Some(w),
             Err(e) => {
@@ -336,7 +340,15 @@ pub fn init() {
             w.scan();
         }
         loop {
-            let enabled = radios::is_on(RadioKind::WiFi).unwrap_or(wlan.as_ref().map(|w| w.iface.is_some()).unwrap_or(false));
+            let enabled = radio
+                .as_ref()
+                .and_then(|r| r.State().ok())
+                .map(|s| s == windows::Devices::Radios::RadioState::On)
+                .or_else(|| {
+                    radio = radios::find(RadioKind::WiFi);
+                    radio.as_ref().and_then(|r| r.State().ok()).map(|s| s == windows::Devices::Radios::RadioState::On)
+                })
+                .unwrap_or(wlan.as_ref().map(|w| w.iface.is_some()).unwrap_or(false));
             let (networks, location_blocked) = match (&mut wlan, enabled) {
                 (Some(w), true) => w.networks(),
                 _ => (vec![], false),
@@ -370,8 +382,12 @@ pub fn init() {
                 }
             }
             let Ok(msg) = msg else {
-                if let Some(w) = &wlan {
-                    w.scan(); // periodic background rescan
+                // Only run active off-channel WlanScan while the Wi-Fi panel is open
+                // (avoids laptop battery drain and periodic game/call ping spikes at idle).
+                if crate::popup::open_name() == Some("wifi") {
+                    if let Some(w) = &wlan {
+                        w.scan();
+                    }
                 }
                 continue;
             };

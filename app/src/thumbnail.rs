@@ -49,6 +49,10 @@ struct Thumbnail {
     source: Option<isize>,
     host: Option<HWND>,
     thumb: Option<isize>,
+    /// Don't retry `DwmRegisterThumbnail` every frame for an HWND that already failed.
+    failed: bool,
+    /// Cached `frame(source)` so we don't issue synchronous DWM RPCs on every frame.
+    cached_frame: Option<(std::time::Instant, Option<(i32, i32, i32, i32)>)>,
     /// What it last told DWM, so a frame that changes nothing calls nothing.
     shown: Option<(RECT, RECT, u8)>,
 }
@@ -59,7 +63,21 @@ impl Thumbnail {
             // SAFETY: a thumbnail this component registered.
             let _ = unsafe { DwmUnregisterThumbnail(t) };
         }
+        self.failed = false;
+        self.cached_frame = None;
         self.shown = None;
+    }
+
+    fn source_frame(&mut self) -> Option<(i32, i32, i32, i32)> {
+        let source = self.source?;
+        if let Some((at, cached)) = self.cached_frame
+            && at.elapsed() < std::time::Duration::from_millis(250)
+        {
+            return cached;
+        }
+        let f = frame(source);
+        self.cached_frame = Some((std::time::Instant::now(), f));
+        f
     }
 
     fn hide(&mut self) {
@@ -75,7 +93,7 @@ impl Thumbnail {
 
     /// The thumbnail of `source` in the overview's window, registered on first use.
     fn thumb(&mut self) -> Option<isize> {
-        if self.thumb.is_some() {
+        if self.thumb.is_some() || self.failed {
             return self.thumb;
         }
         let source = self.source?;
@@ -90,7 +108,10 @@ impl Thumbnail {
         // SAFETY: registering a thumbnail of a window into one of ours; a gone source fails.
         match unsafe { DwmRegisterThumbnail(host, HWND(source as *mut _)) } {
             Ok(t) => self.thumb = Some(t),
-            Err(e) => log::warn!("overview: no thumbnail of window {source}: {e}"),
+            Err(e) => {
+                self.failed = true;
+                log::warn!("overview: no thumbnail of window {source}: {e}");
+            }
         }
         self.thumb
     }
@@ -109,7 +130,7 @@ impl NativeComponent for Thumbnail {
 
     fn placed(&mut self, at: Option<Placement>) {
         let Some(at) = at else { return self.hide() };
-        let Some((sx, sy, sw, sh)) = self.source.and_then(frame) else { return self.hide() };
+        let Some((sx, sy, sw, sh)) = self.source_frame() else { return self.hide() };
         let m = at.matrix;
         let dest = (m.M31, m.M32, m.M31 + at.size.0 as f32 * m.M11, m.M32 + at.size.1 as f32 * m.M22);
         // What a scroll view or the window leaves of it, and the part of the source that is.

@@ -17,9 +17,23 @@ use windows::Win32::Storage::FileSystem::{ReadFile, PIPE_ACCESS_INBOUND};
 use windows::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT};
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
-/// `komorebic`, next to the running komorebi, else on PATH.
+static CACHED_EXE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// `komorebic`, next to the running komorebi, else on PATH. Cached so CLI calls don't
+/// snapshot the entire OS process table every time.
 fn exe() -> PathBuf {
-    super::process_dir("komorebi.exe").map(|d| d.join("komorebic.exe")).filter(|p| p.exists()).unwrap_or_else(|| PathBuf::from("komorebic.exe"))
+    let mut cache = CACHED_EXE.lock().unwrap();
+    if let Some(p) = cache.as_ref().filter(|p| p.exists()) {
+        return p.clone();
+    }
+    let found = super::process_dir("komorebi.exe")
+        .map(|d| d.join("komorebic.exe"))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| PathBuf::from("komorebic.exe"));
+    if found.is_absolute() {
+        *cache = Some(found.clone());
+    }
+    found
 }
 
 /// The screens in komorebi's order (its commands take their index).

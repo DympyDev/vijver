@@ -25,9 +25,9 @@ fn recent_apps(items: &[Item]) -> Vec<Item> {
         .collect()
 }
 
-fn sender_icon(state: &NotificationsState, aumid: &str) -> Option<String> {
+fn sender_icon(state: &NotificationsState, aumid: &str) -> Option<SharedString> {
     let icon = state.icons.get(aumid)?;
-    icon.key.as_deref().and_then(app_icon).or_else(|| icon.url.clone())
+    icon.key.as_deref().and_then(app_icon).or_else(|| icon.url.clone().map(SharedString::from))
 }
 
 /// "Now", "5m", "2h", "3d" (the inline preview's time).
@@ -111,26 +111,34 @@ fn inline_card(item: Item, now: Signal<i64>) -> View {
 pub fn notifications_card(cx: SidebarCx) -> impl IntoElement {
     let state = hub::subscribe::<NotificationsState>("notifications");
     let config = hub::subscribe::<Config>("config");
-    let s = move || state.get().unwrap_or_default();
-    let count = move || s().items.len();
+    let count_memo = computed(move || state.with(|s| s.as_ref().map_or(0, |s| s.items.len())));
+    let count = move || count_memo.get();
     let empty = move || count() == 0;
-    let unavailable = move || !matches!(s().status, "ok" | "starting");
+    let unavailable = move || state.with(|s| s.as_ref().is_some_and(|s| !matches!(s.status, "ok" | "starting")));
     let center_open = move || crate::popup::current().is_some_and(|o| o.name == "notifications");
-    let app_icons = move || {
-        config
-            .get()
-            .and_then(|c| c.widgets.get("notifications").and_then(|w| w.get("app_icons")).and_then(|v| v.as_bool()))
-            .unwrap_or(true)
-    };
+    let app_icons_memo = computed(move || {
+        config.with(|c| {
+            c.as_ref()
+                .and_then(|c| c.widgets.get("notifications").and_then(|w| w.get("app_icons")).and_then(|v| v.as_bool()))
+                .unwrap_or(true)
+        })
+    });
+    let app_icons = move || app_icons_memo.get();
 
     // A new arrival for this screen, while the center isn't open.
     let transient_item = move || {
-        let st = s();
-        let id = st.transient?;
-        if st.transient_monitor != cx.monitor.get() || center_open() {
+        if center_open() {
             return None;
         }
-        st.items.into_iter().find(|i| i.id == id)
+        let monitor = cx.monitor.get();
+        state.with(|s| {
+            let st = s.as_ref()?;
+            let id = st.transient?;
+            if st.transient_monitor != monitor {
+                return None;
+            }
+            st.items.iter().find(|i| i.id == id).cloned()
+        })
     };
     // Keep the last preview while it animates out; animate it in and out (Pond's 300 ms).
     let shown = signal(None::<Item>);
@@ -213,11 +221,11 @@ pub fn notifications_card(cx: SidebarCx) -> impl IntoElement {
                         .hide_if(move || empty() || progress() >= 0.31 || !app_icons())
                         .child(view().w(px(1.0)).h(px(14.0)).bg(tok(|t| t.el.divider)))
                         .child(each(
-                            move || recent_apps(&s().items),
+                            move || state.with(|s| s.as_ref().map(|s| recent_apps(&s.items)).unwrap_or_default()),
                             |i: &Item| i.aumid.clone() + &i.app,
                             move |i, index| {
                                 let aumid = i.get_untracked().aumid;
-                                let src = move || sender_icon(&s(), &aumid);
+                                let src = move || state.with(|s| s.as_ref().and_then(|s| sender_icon(s, &aumid)));
                                 let src2 = src.clone();
                                 let opacity = move || if index.get() == 0 { 1.0f32 } else { 0.4 };
                                 view()
@@ -226,7 +234,7 @@ pub fn notifications_card(cx: SidebarCx) -> impl IntoElement {
                                     .opacity(opacity)
                                     .child(when(move || src().is_some(), move || {
                                         let src = src2.clone();
-                                        image(move || SharedString::from(src().unwrap_or_default())).w(px(14.0)).h(px(14.0)).object_fit(ResizeMode::Contain)
+                                        image(move || src().unwrap_or_default()).w(px(14.0)).h(px(14.0)).object_fit(ResizeMode::Contain)
                                     }))
                             },
                         )),

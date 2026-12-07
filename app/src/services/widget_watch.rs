@@ -81,34 +81,39 @@ fn both_forms(path: &Path) -> Vec<PathBuf> {
     vec![canonical, plain]
 }
 
-enum Linked {
+enum Msg {
+    Fs(notify::Result<notify::Event>),
     Add(PathBuf, String),
     Remove(PathBuf),
 }
 
-static LINKS: Mutex<Option<Sender<Linked>>> = Mutex::new(None);
+static TX: Mutex<Option<Sender<Msg>>> = Mutex::new(None);
 
 /// Watch a folder linked for development as the widget `id`.
 pub fn watch_linked(dir: PathBuf, id: String) {
-    if let Some(tx) = LINKS.lock().unwrap().as_ref() {
-        let _ = tx.send(Linked::Add(dir, id));
+    if let Some(tx) = TX.lock().unwrap().as_ref() {
+        let _ = tx.send(Msg::Add(dir, id));
     }
 }
 
 /// Stop watching a folder linked for development.
 pub fn unwatch_linked(dir: PathBuf) {
-    if let Some(tx) = LINKS.lock().unwrap().as_ref() {
-        let _ = tx.send(Linked::Remove(dir));
+    if let Some(tx) = TX.lock().unwrap().as_ref() {
+        let _ = tx.send(Msg::Remove(dir));
     }
 }
 
 pub fn init(roots: Vec<PathBuf>) {
     hub::publish("widget-files", &WidgetFiles::default());
-    let (links_tx, links_rx) = std::sync::mpsc::channel();
-    *LINKS.lock().unwrap() = Some(links_tx);
+    let (tx, rx) = std::sync::mpsc::channel::<Msg>();
+    *TX.lock().unwrap() = Some(tx.clone());
     std::thread::spawn(move || {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let Ok(mut watcher) = notify::recommended_watcher(tx) else { return };
+        let fs_tx = tx;
+        let Ok(mut watcher) = notify::recommended_watcher(move |res| {
+            let _ = fs_tx.send(Msg::Fs(res));
+        }) else {
+            return;
+        };
         let roots: Vec<PathBuf> = roots.into_iter().filter(|r| r.is_dir()).collect();
         for root in &roots {
             if let Err(e) = watcher.watch(root, RecursiveMode::Recursive) {
@@ -119,33 +124,37 @@ pub fn init(roots: Vec<PathBuf>) {
         let mut linked: Vec<(PathBuf, String)> = Vec::new();
         let mut changed = BTreeSet::new();
         loop {
-            // Folders linked or unlinked since.
-            while let Ok(link) = links_rx.try_recv() {
-                match link {
-                    Linked::Add(dir, id) => {
-                        if let Err(e) = watcher.watch(&dir, RecursiveMode::Recursive) {
-                            log::warn!("widget {id}: can't watch {}: {e}", dir.display());
-                        }
-                        let forms = both_forms(&dir);
-                        linked.retain(|(d, _)| !forms.contains(d));
-                        linked.extend(forms.into_iter().map(|d| (d, id.clone())));
-                    }
-                    Linked::Remove(dir) => {
-                        let _ = watcher.unwatch(&dir);
-                        let forms = both_forms(&dir);
-                        linked.retain(|(d, _)| !forms.contains(d));
-                    }
+            // Block indefinitely when idle; only wait with `SETTLE` timeout while coalescing a burst.
+            let msg = if changed.is_empty() {
+                match rx.recv() {
+                    Ok(m) => Ok(m),
+                    Err(_) => return,
                 }
-            }
-            match rx.recv_timeout(SETTLE) {
-                Ok(Ok(event)) => {
+            } else {
+                rx.recv_timeout(SETTLE)
+            };
+            match msg {
+                Ok(Msg::Add(dir, id)) => {
+                    if let Err(e) = watcher.watch(&dir, RecursiveMode::Recursive) {
+                        log::warn!("widget {id}: can't watch {}: {e}", dir.display());
+                    }
+                    let forms = both_forms(&dir);
+                    linked.retain(|(d, _)| !forms.contains(d));
+                    linked.extend(forms.into_iter().map(|d| (d, id.clone())));
+                }
+                Ok(Msg::Remove(dir)) => {
+                    let _ = watcher.unwatch(&dir);
+                    let forms = both_forms(&dir);
+                    linked.retain(|(d, _)| !forms.contains(d));
+                }
+                Ok(Msg::Fs(Ok(event))) => {
                     let counts = matches!(event.kind, EventKind::Create(_) | EventKind::Remove(_))
                         || matches!(event.kind, EventKind::Modify(m) if !matches!(m, notify::event::ModifyKind::Metadata(_)));
                     if counts {
                         changed.extend(event.paths.iter().filter_map(|p| widget_of(p, &all, &linked)));
                     }
                 }
-                Ok(Err(_)) => {}
+                Ok(Msg::Fs(Err(_))) => {}
                 Err(RecvTimeoutError::Timeout) if !changed.is_empty() => {
                     let mut files = hub::get::<WidgetFiles>("widget-files").unwrap_or_default();
                     for name in std::mem::take(&mut changed) {

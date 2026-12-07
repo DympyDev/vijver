@@ -19,10 +19,11 @@ use crate::ui::theme;
 /// The strip: only this much of the wallpaper is ever behind the cards.
 const STRIP_WIDTH: f32 = 200.0;
 
-/// A sidebar's strip: a PNG data URL and its size in points (the window's coordinates).
+/// A sidebar's strip: a PNG data URL (`SharedString` so every card in the sidebar shares
+/// one allocation) and its size in points (the window's coordinates).
 #[derive(Clone, PartialEq, Debug)]
 pub struct Strip {
-    pub url: String,
+    pub url: SharedString,
     pub w: f32,
     pub h: f32,
 }
@@ -78,14 +79,11 @@ pub fn follow(hwnd: Signal<Option<isize>>) -> Backdrop {
             let seq = seq.clone();
             spawn(async move {
                 let built = blocking(move || {
-                    // SAFETY: the shell decodes the wallpaper through COM on this thread.
-                    unsafe {
-                        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
-                    }
+                    let _com = crate::services::win::ComGuard::sta();
                     let (w, h, rgba) = wallpaper::strip(&path, spec)?;
                     let png = crate::services::icons::encode_png(w, h, &rgba)?;
                     use base64::Engine;
-                    Ok::<_, String>(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
+                    Ok::<_, String>(SharedString::from(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))))
                 })
                 .await;
                 if seq.get() != n {

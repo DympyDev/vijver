@@ -248,12 +248,14 @@ pub fn windows_light() -> bool {
 
 /// The theme on screen now.
 pub fn active_theme() -> String {
-    current().active_theme(windows_light()).to_string()
+    let light = windows_light();
+    with(|c| c.active_theme(light).to_string())
 }
 
 /// Use theme `id` (the editor saving it) in place of whichever theme is on screen.
 pub fn use_theme(id: &str) -> Result<(), String> {
-    let key = current().theme_key(windows_light());
+    let light = windows_light();
+    let key = with(|c| c.theme_key(light));
     set_string(key, id)
 }
 
@@ -387,36 +389,56 @@ impl Default for LauncherConfig {
     }
 }
 
+/// Read the current config in place without cloning it.
+pub fn with<R>(f: impl FnOnce(&Config) -> R) -> R {
+    hub::with::<Config, _>("config", |c| match c {
+        Some(c) => f(c),
+        None => f(&Config::default()),
+    })
+}
+
 pub fn current() -> Config {
     hub::get::<Config>("config").unwrap_or_default()
 }
 
+/// Whether `name` is currently shown in either sidebar stack (without cloning `Config`).
+pub fn sidebar_shows(name: &str) -> bool {
+    with(|c| c.sidebar.shows(name))
+}
+
 /// A number from `[widgets.<widget>]`; `default` must match the widget's own.
 pub fn widget_number(widget: &str, key: &str, default: f64) -> f64 {
-    current()
-        .widgets
-        .get(widget)
-        .and_then(|t| t.get(key))
-        .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)))
-        .unwrap_or(default)
+    with(|c| {
+        c.widgets
+            .get(widget)
+            .and_then(|t| t.get(key))
+            .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)))
+            .unwrap_or(default)
+    })
+}
+
+fn apply_extra_cards(cfg: &mut Config) {
+    // VIJVER_EXTRA_CARDS=docker,weather adds cards to the top stack in memory only
+    // (testing a card without touching config.toml).
+    if let Some(extra) = std::env::var_os("VIJVER_EXTRA_CARDS") {
+        for name in extra.to_string_lossy().split(',').map(str::trim).filter(|n| !n.is_empty()) {
+            if !cfg.sidebar.shows(name) {
+                cfg.sidebar.cards.push(name.to_string());
+            }
+        }
+    }
+}
+
+fn parse(text: &str) -> Result<Config, String> {
+    let mut cfg: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+    apply_extra_cards(&mut cfg);
+    Ok(cfg)
 }
 
 fn load() -> Config {
     let path = paths::config_file();
-    match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|s| toml::from_str(&s).map_err(|e| e.to_string())) {
-        Ok(mut cfg) => {
-            // VIJVER_EXTRA_CARDS=docker,weather adds cards to the top stack in memory only
-            // (testing a card without touching config.toml).
-            if let Some(extra) = std::env::var_os("VIJVER_EXTRA_CARDS") {
-                for name in extra.to_string_lossy().split(',').map(str::trim).filter(|n| !n.is_empty()) {
-                    let cfg: &mut Config = &mut cfg;
-                    if !cfg.sidebar.shows(name) {
-                        cfg.sidebar.cards.push(name.to_string());
-                    }
-                }
-            }
-            cfg
-        }
+    match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|s| parse(&s)) {
+        Ok(cfg) => cfg,
         Err(e) => {
             log::warn!("config {}: {e}; using defaults", path.display());
             Config::default()
@@ -473,15 +495,21 @@ pub fn set_value(key: &str, value: toml_edit::Item) -> Result<(), String> {
     edit(|doc| put(doc, key, value))
 }
 
+/// Serializes concurrent read-modify-write edits to config.toml.
+static EDIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Change config.toml in one read and one write (changes made apart, at once, would
 /// each write the whole file and lose the other's), then publish it.
 pub fn edit(f: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<(), String>) -> Result<(), String> {
+    let _guard = EDIT_LOCK.lock().unwrap();
     let path = paths::config_file();
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
     f(&mut doc)?;
-    std::fs::write(&path, doc.to_string()).map_err(|e| e.to_string())?;
-    hub::publish("config", &load());
+    let out = doc.to_string();
+    std::fs::write(&path, &out).map_err(|e| e.to_string())?;
+    let next = parse(&out).unwrap_or_else(|_| load());
+    hub::publish("config", &next);
     Ok(())
 }
 

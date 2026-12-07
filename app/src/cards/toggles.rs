@@ -84,12 +84,12 @@ pub fn toggles_card(cx: SidebarCx) -> impl IntoElement {
     // What Windows reports; `None`: not on this PC (or not known yet).
     let reported = move |id: &str| -> Option<bool> {
         match id {
-            "wifi" => wifi.get().filter(|w| w.available).map(|w| w.enabled),
-            "bluetooth" => bluetooth.get().filter(|b| b.available).map(|b| b.enabled),
-            "mute" => audio.get().filter(|a| a.output.available).map(|a| a.output.muted),
-            "mic_mute" => audio.get().filter(|a| a.input.available).map(|a| a.input.muted),
-            _ => {
-                let t = others.get()?;
+            "wifi" => wifi.with(|w| w.as_ref().filter(|w| w.available).map(|w| w.enabled)),
+            "bluetooth" => bluetooth.with(|b| b.as_ref().filter(|b| b.available).map(|b| b.enabled)),
+            "mute" => audio.with(|a| a.as_ref().filter(|a| a.output.available).map(|a| a.output.muted)),
+            "mic_mute" => audio.with(|a| a.as_ref().filter(|a| a.input.available).map(|a| a.input.muted)),
+            _ => others.with(|t| {
+                let t = t.as_ref()?;
                 match id {
                     "mobile" => t.mobile,
                     "airplane" => t.airplane,
@@ -100,24 +100,34 @@ pub fn toggles_card(cx: SidebarCx) -> impl IntoElement {
                     "keep_awake" => Some(t.keep_awake),
                     _ => None,
                 }
-            }
+            }),
         }
     };
     // Settle a click once Windows reports what was asked.
     effect(move || {
-        let pending = wanted.get();
-        let settled: Vec<&'static str> = pending.iter().filter(|(id, on)| reported(id) == Some(**on)).map(|(id, _)| *id).collect();
+        let settled: Vec<&'static str> = wanted.with(|pending| {
+            pending.iter().filter(|(id, on)| reported(id) == Some(**on)).map(|(id, _)| *id).collect()
+        });
         if !settled.is_empty() {
             wanted.update(|w| settled.iter().for_each(|id| {
                 w.remove(id);
             }));
         }
     });
-    let is_on = move |id: &'static str| wanted.get().get(id).copied().or_else(|| reported(id)).unwrap_or(false);
-    let enabled = move |d: &Def| {
-        config.get().and_then(|c| c.widgets.get("toggles").and_then(|t| t.get(d.id)).and_then(|v| v.as_bool())).unwrap_or(d.default)
-    };
-    let shown = move || DEFS.iter().filter(|d| enabled(d) && reported(d.id).is_some()).map(|d| d.id).collect::<Vec<&'static str>>();
+    let is_on = move |id: &'static str| wanted.with(|w| w.get(id).copied()).or_else(|| reported(id)).unwrap_or(false);
+    let shown_memo = computed(move || {
+        config.with(|c| {
+            let table = c.as_ref().and_then(|c| c.widgets.get("toggles"));
+            DEFS.iter()
+                .filter(|d| {
+                    let on = table.and_then(|t| t.get(d.id)).and_then(|v| v.as_bool()).unwrap_or(d.default);
+                    on && reported(d.id).is_some()
+                })
+                .map(|d| d.id)
+                .collect::<Vec<&'static str>>()
+        })
+    });
+    let shown = move || shown_memo.get();
 
     let flip = move |id: &'static str| {
         let to = !is_on(id);
@@ -155,7 +165,7 @@ pub fn toggles_card(cx: SidebarCx) -> impl IntoElement {
     let wp = move || collapse_width(progress());
     let hp = move || collapse_height(progress());
     let height = move || {
-        let n = shown().len().max(1);
+        let n = shown_memo.with(|s| s.len()).max(1);
         let rows = n.div_ceil(PER_ROW) as f32;
         lerp(PAD * 2.0 + rows * TILE + (rows - 1.0) * GAP, 8.0 + n as f32 * 40.0, hp())
     };

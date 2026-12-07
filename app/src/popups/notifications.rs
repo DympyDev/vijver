@@ -63,9 +63,9 @@ fn message_of(n: &Item) -> String {
 }
 
 /// The sender's Start-menu icon (crisp), else its package logo or registered icon.
-fn sender_icon(state: &NotificationsState, aumid: &str) -> Option<String> {
+fn sender_icon(state: &NotificationsState, aumid: &str) -> Option<SharedString> {
     let icon = state.icons.get(aumid)?;
-    icon.key.as_deref().and_then(app_icon).or_else(|| icon.url.clone())
+    icon.key.as_deref().and_then(app_icon).or_else(|| icon.url.clone().map(SharedString::from))
 }
 
 /// Pond's notification card as a panel row: icon, sender, time (a dismiss button on

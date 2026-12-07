@@ -503,24 +503,42 @@ fn collapsed_row(row: ReadSignal<Row>, cx: SidebarCx) -> impl IntoElement {
 
 pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
     let state = hub::subscribe::<WorkspacesState>("workspaces");
-    let available = move || state.get().is_some_and(|s| s.available);
+    let available_memo = computed(move || state.with(|s| s.as_ref().is_some_and(|s| s.available)));
+    let available = move || available_memo.get();
     let config = hub::subscribe::<crate::config::Config>("config");
-    let setting = move |key: &str| config.get().and_then(|c| c.widgets.get("workspaces").and_then(|w| w.get(key)).cloned());
-    let spare = move || setting("spare_row").and_then(|v| v.as_bool()).unwrap_or(true);
+    let spare_memo = computed(move || {
+        config.with(|c| {
+            c.as_ref()
+                .and_then(|c| c.widgets.get("workspaces").and_then(|w| w.get("spare_row")).and_then(|v| v.as_bool()))
+                .unwrap_or(true)
+        })
+    });
     // Pond keeps room for three rows; `min_rows` changes that.
-    let min_rows = move || {
-        let n = setting("min_rows").and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64))).unwrap_or(3.0);
+    let min_rows_memo = computed(move || {
+        let n = config.with(|c| {
+            c.as_ref()
+                .and_then(|c| c.widgets.get("workspaces").and_then(|w| w.get("min_rows")).and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64))))
+                .unwrap_or(3.0)
+        });
         n.round().clamp(1.0, 9.0) as usize
-    };
+    });
+    let min_rows = move || min_rows_memo.get();
     let carousel = Carousel::default();
-    let list = computed(move || state.get().map(|s| rows(&s, cx.monitor.get().as_deref(), &carousel, spare())).unwrap_or_default());
-    let focused_window = move || state.get().and_then(|s| s.focused_window);
+    let list = computed(move || {
+        let monitor = cx.monitor.get();
+        let spare = spare_memo.get();
+        state.with(|s| s.as_ref().map(|s| rows(s, monitor.as_deref(), &carousel, spare)).unwrap_or_default())
+    });
+    let focused_memo = computed(move || state.with(|s| s.as_ref().and_then(|s| s.focused_window)));
+    let focused_window = move || focused_memo.get();
     let hp = move || collapse_height(progress());
-    let collapsed = move || progress() >= 0.56;
+    let collapsed_memo = computed(move || progress() >= 0.56);
+    let collapsed = move || collapsed_memo.get();
     let height = move || {
-        let n = list.get().len().max(min_rows()).max(1) as f32;
+        let count = list.with(|l| l.len());
+        let n = count.max(min_rows()).max(1) as f32;
         let expanded = PAD * 2.0 + n * CONTROL + (n - 1.0) * ROW_GAP;
-        let folded = 8.0 + list.get().len().max(1) as f32 * C_PITCH;
+        let folded = 8.0 + count.max(1) as f32 * C_PITCH;
         lerp(expanded, folded, hp())
     };
     let drag = signal(None::<Drag>);
@@ -546,8 +564,7 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
         drag.with(|d| {
             let d = d.as_ref().filter(|d| !d.settling)?;
             let (r, s) = d.dest?;
-            let rows = list.get();
-            Some(slot_origin(r, rows.get(r)?.start, s))
+            list.with(|rows| Some(slot_origin(r, rows.get(r)?.start, s)))
         })
     };
 
@@ -577,7 +594,7 @@ pub fn workspaces(cx: SidebarCx) -> impl IntoElement {
                 ))
                 // Filler rows up to `min_rows`: three quiet dots each, so the card keeps its size.
                 .child(each(
-                    move || (list.get().len()..min_rows()).collect::<Vec<_>>(),
+                    move || (list.with(|l| l.len())..min_rows()).collect::<Vec<_>>(),
                     |r: &usize| *r,
                     |r, _| {
                         let mut slots = view()

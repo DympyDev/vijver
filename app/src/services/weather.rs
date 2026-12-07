@@ -166,15 +166,15 @@ fn forecast(place: &Place, imperial: bool) -> Result<(Current, Vec<Hour>, Vec<Da
     Ok((current, hours, days))
 }
 
-fn setting(key: &str) -> String {
-    config::current()
-        .widgets
-        .get("weather")
-        .and_then(|t| t.get(key))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string()
+fn read_settings() -> (bool, String, &'static str) {
+    config::with(|c| {
+        let shown = c.sidebar.shows("weather");
+        let table = c.widgets.get("weather");
+        let get = |key: &str| table.and_then(|t| t.get(key)).and_then(|v| v.as_str()).unwrap_or("").trim();
+        let place = get("place").to_string();
+        let units = if get("units") == "imperial" { "imperial" } else { "metric" };
+        (shown, place, units)
+    })
 }
 
 fn now_ms() -> i64 {
@@ -183,6 +183,7 @@ fn now_ms() -> i64 {
 
 pub fn init() {
     std::thread::spawn(move || {
+        let waiter = state::wake_on(&["config"]);
         let mut state = WeatherState::default();
         let publish = |s: &WeatherState, last: &mut WeatherState| {
             if s != last {
@@ -196,9 +197,8 @@ pub fn init() {
         let mut next: Option<Instant> = None;
         let mut last_key = String::new();
         loop {
-            let shown = config::current().sidebar.shows("weather");
-            let place = setting("place");
-            let units = if setting("units") == "imperial" { "imperial" } else { "metric" };
+            let seen = waiter.seq();
+            let (shown, place, units) = read_settings();
             let key = format!("{place}|{units}");
             if key != last_key {
                 last_key = key;
@@ -257,7 +257,16 @@ pub fn init() {
                 state.status = if state.current.is_some() { "ok".into() } else { "loading".into() };
             }
             publish(&state, &mut published);
-            std::thread::sleep(Duration::from_secs(2));
+            // Block until config changes or the next scheduled forecast refresh (zero idle wakeups).
+            let wake_at = (shown && !place.is_empty()).then_some(next).flatten();
+            match wake_at {
+                Some(at) => {
+                    waiter.wait_until(seen, at);
+                }
+                None => {
+                    waiter.wait(seen);
+                }
+            }
         }
     });
 }

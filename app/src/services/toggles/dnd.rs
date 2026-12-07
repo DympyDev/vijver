@@ -6,7 +6,7 @@
 
 #![allow(non_snake_case)]
 
-use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::core::{GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, PCWSTR, PWSTR, interface};
 
 const CLSID_QUIET_HOURS_SETTINGS: GUID = GUID::from_u128(0xf53321fa_34f8_4b7f_b9a3_361877cb94cf);
@@ -21,15 +21,12 @@ unsafe trait IQuietHoursSettings: IUnknown {
 }
 
 fn settings() -> Option<IQuietHoursSettings> {
-    // SAFETY: COM on this thread (a second call, or another model, only fails harmlessly).
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        CoCreateInstance(&CLSID_QUIET_HOURS_SETTINGS, None, CLSCTX_LOCAL_SERVER).ok()
-    }
+    unsafe { CoCreateInstance(&CLSID_QUIET_HOURS_SETTINGS, None, CLSCTX_LOCAL_SERVER).ok() }
 }
 
 /// `None` where Windows has no quiet hours settings.
 pub fn is_on() -> Option<bool> {
+    let _com = crate::services::win::ComGuard::mta();
     let s = settings()?;
     let mut profile = PWSTR::null();
     // SAFETY: the out string is ours to free with CoTaskMemFree.
@@ -45,6 +42,7 @@ pub fn is_on() -> Option<bool> {
 }
 
 pub fn set(on: bool) -> Result<(), String> {
+    let _com = crate::services::win::ComGuard::mta();
     let s = settings().ok_or("no quiet hours settings")?;
     let id = HSTRING::from(if on { ON } else { OFF });
     // SAFETY: `id` is a NUL-terminated string that outlives the call.

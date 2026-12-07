@@ -50,7 +50,7 @@ fn send(msg: Msg) {
 }
 
 fn shown() -> bool {
-    config::current().sidebar.shows("toggles")
+    config::sidebar_shows("toggles")
 }
 
 /// Keep awake is on (the request lives on this service's thread).
@@ -94,6 +94,7 @@ pub fn init() {
 }
 
 fn run(rx: Receiver<Msg>) {
+    let _com = super::win::ComGuard::mta();
     let mut last: Option<TogglesState> = None;
     loop {
         if shown() {

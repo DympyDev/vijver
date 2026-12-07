@@ -190,7 +190,7 @@ fn job() -> Option<HANDLE> {
 
 /// Settings as the widget sees them: saved values, else the manifest's defaults.
 fn settings_for(name: &str, manifest: &Value) -> Value {
-    let saved = crate::config::current().widgets.get(name).cloned().unwrap_or_default();
+    let saved = crate::config::with(|c| c.widgets.get(name).cloned()).unwrap_or_default();
     let mut out = serde_json::Map::new();
     for s in manifest.get("settings").and_then(Value::as_array).into_iter().flatten() {
         let Some(key) = s["key"].as_str() else { continue };
@@ -228,7 +228,7 @@ fn backend_problem(program: &str, args: &[String], dir: &std::path::Path) -> Opt
     None
 }
 
-fn start(name: &str, dir: &std::path::Path, manifest: &Value, key: String) -> Result<Proc, String> {
+fn start(name: &str, dir: &std::path::Path, manifest: &Value, key: String, on_exit: &state::Waiter) -> Result<Proc, String> {
     let (program, args) = backend_of(manifest).ok_or("no backend")?;
     if let Some(problem) = backend_problem(&program, &args, dir) {
         return Err(problem);
@@ -259,7 +259,7 @@ fn start(name: &str, dir: &std::path::Path, manifest: &Value, key: String) -> Re
     let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
 
     // stdout: JSON lines.
-    let (out, pend, id) = (child.stdout.take().ok_or("no stdout")?, pending.clone(), name.to_string());
+    let (out, pend, id, exit_tx) = (child.stdout.take().ok_or("no stdout")?, pending.clone(), name.to_string(), on_exit.clone());
     std::thread::spawn(move || {
         for line in BufReader::new(out).lines() {
             let Ok(line) = line else { break };
@@ -283,10 +283,13 @@ fn start(name: &str, dir: &std::path::Path, manifest: &Value, key: String) -> Re
                 _ => {}
             }
         }
-        // Gone: fail whatever is still waiting.
+        // Gone: fail whatever is still waiting and wake the supervisor right away.
         for (_, tx) in pend.lock().unwrap().drain() {
             let _ = tx.send(Err("the backend stopped".into()));
         }
+        // Give the child a moment to finish exiting so `try_wait` sees its code.
+        std::thread::sleep(Duration::from_millis(20));
+        exit_tx.notify();
     });
     // stderr: to the log (the first 200 lines of a run).
     let (err, id) = (child.stderr.take().ok_or("no stderr")?, name.to_string());
@@ -312,109 +315,148 @@ fn stop(name: &str, mut p: Proc) {
 }
 
 /// One pass: start what should run, stop what shouldn't, notice crashes.
-fn reconcile(sup: &mut Supervisor) {
-    let config = crate::config::current();
-    let consents = state::get::<Consents>("widget-consents").unwrap_or_default();
-    // Shown, allowed widgets with a backend: (folder, manifest, command line and the
-    // generation of its files, so an edit restarts it). Shown: in the sidebar, or
-    // linked for development (`vijver widget dev`), which shows it.
+/// Releases `SUP` around blocking process stop/start so `call()` isn't stalled.
+/// Returns the next backoff retry instant, if any backend is waiting to restart.
+fn reconcile(on_exit: &state::Waiter) -> (Statuses, Option<Instant>) {
     let dev = super::widget_dev::ids();
-    let wanted: HashMap<String, (PathBuf, Value, String)> = config
-        .sidebar
-        .cards
-        .iter()
-        .chain(&config.sidebar.bottom)
-        .chain(&dev)
+    // Skip built-in cards so we never hit the filesystem for them.
+    let names: Vec<String> = crate::config::with(|c| {
+        c.sidebar
+            .cards
+            .iter()
+            .chain(&c.sidebar.bottom)
+            .chain(&dev)
+            .filter(|n| !crate::cards::is_builtin(n))
+            .cloned()
+            .collect()
+    });
+    let consents = state::get::<Consents>("widget-consents").unwrap_or_default();
+    let files = state::get::<super::widget_watch::WidgetFiles>("widget-files").unwrap_or_default();
+    let wanted: HashMap<String, (PathBuf, Value, String)> = names
+        .into_iter()
         .filter_map(|name| {
-            let (dir, manifest) = crate::widgets::locate(name)?;
+            let (dir, manifest) = crate::widgets::locate(&name)?;
             let (program, args) = backend_of(&manifest)?;
-            (crate::widgets::consent_of(name, &manifest, &consents) == Consent::Granted)
-                .then(|| {
-                    let command = std::iter::once(program).chain(args).collect::<Vec<_>>().join(" ");
-                    (name.clone(), (dir, manifest, format!("{command} · files {}", super::widget_watch::generation(name))))
-                })
+            (crate::widgets::consent_of(&name, &manifest, &consents) == Consent::Granted).then(|| {
+                let command = std::iter::once(program).chain(args).collect::<Vec<_>>().join(" ");
+                let generation = files.of(&name);
+                (name, (dir, manifest, format!("{command} · files {generation}")))
+            })
         })
         .collect();
 
-    // Stop the unwanted and the changed; collect the crashed.
-    let names: Vec<String> = sup.running.keys().cloned().collect();
-    for name in names {
-        let outdated = wanted.get(&name).is_none_or(|(_, _, key)| *key != sup.running[&name].key);
-        if outdated {
-            if let Some(p) = sup.running.remove(&name) {
-                stop(&name, p);
-            }
-            sup.crashes.remove(&name);
-            sup.status.remove(&name);
-            continue;
-        }
-        let exited = sup.running.get_mut(&name).and_then(|p| p.child.try_wait().ok().flatten());
-        if let Some(code) = exited {
-            let p = sup.running.remove(&name).unwrap();
-            let quick = p.started.elapsed() < QUICK;
-            let (n, _, _) = sup.crashes.get(&name).cloned().unwrap_or((0, Instant::now(), String::new()));
-            let n = if quick { n + 1 } else { 1 };
-            let error = format!("stopped with exit code {}", code.code().unwrap_or(-1));
-            log::warn!("widget {name}: backend {error}");
-            let delay = Duration::from_secs(1u64 << (n - 1).min(5)).min(Duration::from_secs(30));
-            sup.crashes.insert(name.clone(), (n, Instant::now() + delay, p.key.clone()));
-            let failed = n >= MAX_QUICK_CRASHES;
-            sup.status.insert(name.clone(), Status { status: if failed { "failed" } else { "restarting" }.into(), error, restarts: n });
-        }
-    }
-    // Start the wanted that aren't running (after any back-off).
-    for (name, (dir, manifest, key)) in &wanted {
-        if sup.running.contains_key(name) {
-            continue;
-        }
-        if let Some((n, at, k)) = sup.crashes.get(name) {
-            if *k == *key && (*n >= MAX_QUICK_CRASHES || Instant::now() < *at) {
+    // Collect outdated/crashed processes and candidates to start under the lock, then
+    // drop the lock before killing/waiting/spawning child processes.
+    let mut to_stop: Vec<(String, Proc)> = Vec::new();
+    let mut to_start: Vec<(String, PathBuf, Value, String)> = Vec::new();
+    {
+        let mut guard = SUP.lock().unwrap();
+        let sup = guard.as_mut().unwrap();
+        let running_names: Vec<String> = sup.running.keys().cloned().collect();
+        for name in running_names {
+            let outdated = wanted.get(&name).is_none_or(|(_, _, key)| *key != sup.running[&name].key);
+            if outdated {
+                if let Some(p) = sup.running.remove(&name) {
+                    to_stop.push((name.clone(), p));
+                }
+                sup.crashes.remove(&name);
+                sup.status.remove(&name);
                 continue;
             }
+            let exited = sup.running.get_mut(&name).and_then(|p| p.child.try_wait().ok().flatten());
+            if let Some(code) = exited {
+                let p = sup.running.remove(&name).unwrap();
+                let quick = p.started.elapsed() < QUICK;
+                let (n, _, _) = sup.crashes.get(&name).cloned().unwrap_or((0, Instant::now(), String::new()));
+                let n = if quick { n + 1 } else { 1 };
+                let error = format!("stopped with exit code {}", code.code().unwrap_or(-1));
+                log::warn!("widget {name}: backend {error}");
+                let delay = Duration::from_secs(1u64 << (n - 1).min(5)).min(Duration::from_secs(30));
+                sup.crashes.insert(name.clone(), (n, Instant::now() + delay, p.key.clone()));
+                let failed = n >= MAX_QUICK_CRASHES;
+                sup.status.insert(name.clone(), Status { status: if failed { "failed" } else { "restarting" }.into(), error, restarts: n });
+            }
         }
-        match start(name, dir, manifest, key.clone()) {
+        for (name, (dir, manifest, key)) in &wanted {
+            if sup.running.contains_key(name) {
+                continue;
+            }
+            if let Some((n, at, k)) = sup.crashes.get(name) {
+                if *k == *key && (*n >= MAX_QUICK_CRASHES || Instant::now() < *at) {
+                    continue;
+                }
+            }
+            to_start.push((name.clone(), dir.clone(), manifest.clone(), key.clone()));
+        }
+        // Settings changes go to running backends.
+        for (name, p) in sup.running.iter_mut() {
+            if let Some((_, manifest, _)) = wanted.get(name) {
+                let now = settings_for(name, manifest);
+                if now != p.settings {
+                    let _ = send(&p.stdin, &json!({ "type": "settings", "data": now }));
+                    p.settings = now;
+                }
+            }
+        }
+        sup.status.retain(|name, _| wanted.contains_key(name));
+    }
+
+    for (name, p) in to_stop {
+        stop(&name, p);
+    }
+
+    let mut started: Vec<(String, String, Result<Proc, String>)> = Vec::new();
+    for (name, dir, manifest, key) in to_start {
+        let res = start(&name, &dir, &manifest, key.clone(), on_exit);
+        started.push((name, key, res));
+    }
+
+    let mut guard = SUP.lock().unwrap();
+    let sup = guard.as_mut().unwrap();
+    for (name, key, res) in started {
+        match res {
             Ok(p) => {
-                let restarts = sup.crashes.get(name).map_or(0, |c| c.0);
+                let restarts = sup.crashes.get(&name).map_or(0, |c| c.0);
                 sup.running.insert(name.clone(), p);
                 sup.status.insert(name.clone(), Status { status: "running".into(), error: String::new(), restarts });
             }
             Err(e) => {
                 log::warn!("widget {name}: {e}");
-                let n = sup.crashes.get(name).map_or(0, |c| c.0) + 1;
-                sup.crashes.insert(name.clone(), (n, Instant::now() + Duration::from_secs(30), key.clone()));
+                let n = sup.crashes.get(&name).map_or(0, |c| c.0) + 1;
+                sup.crashes.insert(name.clone(), (n, Instant::now() + Duration::from_secs(30), key));
                 sup.status.insert(name.clone(), Status { status: if n >= MAX_QUICK_CRASHES { "failed" } else { "restarting" }.into(), error: e, restarts: n });
             }
         }
     }
-    // Settings changes go to running backends.
-    for (name, p) in sup.running.iter_mut() {
-        if let Some((_, manifest, _)) = wanted.get(name) {
-            let now = settings_for(name, manifest);
-            if now != p.settings {
-                let _ = send(&p.stdin, &json!({ "type": "settings", "data": now }));
-                p.settings = now;
-            }
-        }
-    }
-    sup.status.retain(|name, _| wanted.contains_key(name));
+    let next_retry = sup
+        .crashes
+        .iter()
+        .filter(|(name, (n, _, _))| *n < MAX_QUICK_CRASHES && wanted.contains_key(*name) && !sup.running.contains_key(*name))
+        .map(|(_, (_, at, _))| *at)
+        .min();
+    (Statuses(sup.status.clone()), next_retry)
 }
 
 pub fn init() {
     *SUP.lock().unwrap() = Some(Supervisor::default());
     std::thread::spawn(move || {
+        let waiter = state::wake_on(&["config", "widget-consents", "widget-files", "dev-widgets", "widgets-revision"]);
         let mut last: Option<Statuses> = None;
         loop {
-            let status = {
-                let mut guard = SUP.lock().unwrap();
-                let sup = guard.as_mut().unwrap();
-                reconcile(sup);
-                Statuses(sup.status.clone())
-            };
+            let seen = waiter.seq();
+            let (status, next_retry) = reconcile(&waiter);
             if last.as_ref() != Some(&status) {
                 state::publish("widget-backends", &status);
                 last = Some(status);
             }
-            std::thread::sleep(Duration::from_secs(1));
+            match next_retry {
+                Some(at) => {
+                    waiter.wait_until(seen, at);
+                }
+                None => {
+                    waiter.wait(seen);
+                }
+            }
         }
     });
 }

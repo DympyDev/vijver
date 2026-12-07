@@ -83,35 +83,40 @@ fn encode(on: bool, epoch: u64, filetime: u64) -> Vec<u8> {
 }
 
 /// The state's key under the store: `default$…` so far, but newer builds put a GUID
-/// in front of other records, so it's found by its suffix.
-fn key_path() -> Option<String> {
-    let mut store = HKEY::default();
-    // SAFETY: `store` is written by the call and closed below.
-    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(STORE), None, KEY_READ, &mut store) } != ERROR_SUCCESS {
-        return None;
-    }
-    let mut found = None;
-    let mut name = [0u16; 256];
-    for index in 0.. {
-        let mut len = name.len() as u32;
-        // SAFETY: `name` holds `len` characters.
-        let r: WIN32_ERROR = unsafe { RegEnumKeyExW(store, index, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) };
-        if r != ERROR_SUCCESS {
-            break;
-        }
-        let sub = String::from_utf16_lossy(&name[..len as usize]);
-        if sub.ends_with(SUFFIX) {
-            found = Some(format!("{STORE}\\{sub}\\{LEAF}"));
-            if sub.starts_with("default$") {
-                break;
+/// in front of other records, so it's found by its suffix and cached once discovered.
+fn key_path() -> Option<&'static str> {
+    static CACHED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            let mut store = HKEY::default();
+            // SAFETY: `store` is written by the call and closed below.
+            if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(STORE), None, KEY_READ, &mut store) } != ERROR_SUCCESS {
+                return None;
             }
-        }
-    }
-    // SAFETY: opened above.
-    unsafe {
-        let _ = RegCloseKey(store);
-    }
-    found
+            let mut found = None;
+            let mut name = [0u16; 256];
+            for index in 0.. {
+                let mut len = name.len() as u32;
+                // SAFETY: `name` holds `len` characters.
+                let r: WIN32_ERROR = unsafe { RegEnumKeyExW(store, index, Some(PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) };
+                if r != ERROR_SUCCESS {
+                    break;
+                }
+                let sub = String::from_utf16_lossy(&name[..len as usize]);
+                if sub.ends_with(SUFFIX) {
+                    found = Some(format!("{STORE}\\{sub}\\{LEAF}"));
+                    if sub.starts_with("default$") {
+                        break;
+                    }
+                }
+            }
+            // SAFETY: opened above.
+            unsafe {
+                let _ = RegCloseKey(store);
+            }
+            found
+        })
+        .as_deref()
 }
 
 fn read(path: &str) -> Option<Vec<u8>> {

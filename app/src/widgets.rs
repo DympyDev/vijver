@@ -207,14 +207,30 @@ pub fn find(name: &str) -> Option<Widget> {
     let (dir, manifest) = locate(name)?;
     let code = match entry_of(&dir, &manifest) {
         Some(entry) => {
-            let started = std::time::Instant::now();
-            let code = compile(&dir, &entry);
-            log::info!("widget {name}: compiled {} in {:?}", dir.join(&entry).display(), started.elapsed());
-            code
+            static COMPILED: std::sync::LazyLock<std::sync::Mutex<HashMap<(PathBuf, String, u64), Result<String, String>>>> =
+                std::sync::LazyLock::new(Default::default);
+            let generation = crate::services::widget_watch::generation(name);
+            let cache_key = (dir.clone(), entry.clone(), generation);
+            if let Some(cached) = COMPILED.lock().unwrap().get(&cache_key).cloned() {
+                cached
+            } else {
+                let started = std::time::Instant::now();
+                let code = compile(&dir, &entry);
+                log::info!("widget {name}: compiled {} in {:?}", dir.join(&entry).display(), started.elapsed());
+                let mut map = COMPILED.lock().unwrap();
+                map.retain(|(d, _, _), _| d != &dir);
+                map.insert(cache_key, code.clone());
+                code
+            }
         }
         None => Err(format!("{} isn't a .tsx or .jsx file in {}", entry_name(&manifest), dir.display())),
     };
     Some(Widget { dir, manifest, code })
+}
+
+fn ui_set_descriptions() -> &'static [SetDescription] {
+    static SETS: std::sync::OnceLock<Vec<SetDescription>> = std::sync::OnceLock::new();
+    SETS.get_or_init(|| ui_sets().iter().map(SetDescription::from).collect())
 }
 
 /// The widget folder's TSX module `entry`, compiled as Vijver runs it (in its frame);
@@ -222,8 +238,7 @@ pub fn find(name: &str) -> Option<Widget> {
 pub fn compile(dir: &std::path::Path, entry: &str) -> Result<String, String> {
     let src = std::fs::read_to_string(dir.join(entry)).map_err(|e| format!("{entry}: {e}"))?;
     let src = with_frame(&src)?;
-    let sets: Vec<SetDescription> = ui_sets().iter().map(SetDescription::from).collect();
-    nsh_bundler::compile_module(entry, &src, &sets)
+    nsh_bundler::compile_module(entry, &src, ui_set_descriptions())
 }
 
 /// A widget module exports its component as its default export; Vijver mounts it, in
@@ -495,6 +510,16 @@ pub fn backend_state(name: &str, data: Value) {
     send_to_views(name, "backend", data);
 }
 
+/// `event` with `data` to a single live widget instance `key` (`name@sidebar`). Any thread.
+fn send_to_instance(key: &str, event: &str, data: Value) {
+    for (k, _, send) in HOSTS.lock().unwrap().iter() {
+        if k == key {
+            send(event, data);
+            return;
+        }
+    }
+}
+
 /// `event` with `data` to every live view of widget `name`. Any thread.
 fn send_to_views(name: &str, event: &str, data: Value) {
     for (_, n, send) in HOSTS.lock().unwrap().iter() {
@@ -646,7 +671,15 @@ fn set_theme_all(json: String) {
 
 pub fn stop(key: String) {
     HOSTS.lock().unwrap().retain(|(k, _, _)| *k != key);
+    set_badge(&key, None);
     if let Some(view) = VIEWS.with(|v| v.borrow_mut().remove(&key)) {
+        let own = view.hwnd().0 as isize;
+        KEYBOARD.with(|k| {
+            let (want, have) = k.get();
+            let want = want.filter(|w| w.1 != own);
+            let have = have.filter(|h| h.1 != own);
+            k.set((want, have));
+        });
         view.stop();
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(view.hwnd());
@@ -691,15 +724,17 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
         }
     };
     // Its height while expanded: what it last asked for (`host.post("height", n)`), else
-    // the manifest's.
+    // the manifest's. Precompute the instance key once when `sidebar` becomes known.
+    let instance_key = {
+        let name = name.clone();
+        computed(move || sidebar.get().map(|p| format!("{name}@{p}")))
+    };
     let manifest_height = widget.manifest.get("height").and_then(Value::as_f64).unwrap_or(84.0) as f32;
     let heights = crate::hub::subscribe::<Heights>("widget-heights");
-    let height = {
-        let name = name.clone();
-        move || {
-            let own = sidebar.get().and_then(|p| heights.get().and_then(|h| h.0.get(&format!("{name}@{p}")).copied()));
-            own.unwrap_or(manifest_height)
-        }
+    let height = move || {
+        instance_key
+            .with(|k| k.as_deref().and_then(|k| heights.with(|h| h.as_ref().and_then(|h| h.0.get(k).copied()))))
+            .unwrap_or(manifest_height)
     };
     // Your consent to what it asks for (`widget-consent.json`).
     let consents = crate::hub::subscribe::<Consents>("widget-consents");
@@ -744,12 +779,13 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
         })
     };
     {
-        let name = name.clone();
         let first = std::cell::Cell::new(true);
         effect(move || {
             let now = settings.get();
             if !first.replace(false) {
-                send_to_views(&name, "settings", now);
+                if let Some(inst) = instance_key.get_untracked() {
+                    send_to_instance(&inst, "settings", now);
+                }
             }
         });
     }
@@ -760,9 +796,8 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
     let title = widget.manifest.get("name").and_then(Value::as_str).unwrap_or(&name).to_string();
     let icon = icon_url(&widget.dir, &widget.manifest);
     let badges = crate::hub::subscribe::<Badges>("widget-badges");
-    let badge = {
-        let name = name.clone();
-        move || sidebar.get().and_then(|p| badges.get().and_then(|b| b.0.get(&format!("{name}@{p}")).cloned()))
+    let badge = move || {
+        instance_key.with(|k| k.as_deref().and_then(|k| badges.with(|b| b.as_ref().and_then(|b| b.0.get(k).cloned()))))
     };
     // The widget's own view shows until the card starts narrowing (Pond fades it there).
     let view_shown = move || custom || progress() < 0.25;
@@ -802,7 +837,9 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
                 theme: theme_json(&theme()),
             });
             crate::widget_host::prepare(key.clone(), start);
-            *last_key.borrow_mut() = Some(key.clone());
+            if let Some(prev) = last_key.borrow_mut().replace(key.clone()) {
+                crate::widget_host::forget(&prev);
+            }
             host_key.set(Some(key));
         });
     }

@@ -12,7 +12,7 @@
 use crate::{hub as state, paths};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -41,6 +41,7 @@ pub struct StopwatchState {
 }
 
 static STATE: Mutex<Option<StopwatchState>> = Mutex::new(None);
+static WAKE: Condvar = Condvar::new();
 
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -115,15 +116,16 @@ fn save(s: &StopwatchState) {
     }
 }
 
-/// Change the state, save and publish it.
+/// Change the state, save (outside the lock) and publish it.
 fn update(f: impl FnOnce(&mut StopwatchState)) {
     let snapshot = {
         let mut guard = STATE.lock().unwrap();
         let s = guard.get_or_insert_with(load);
         f(s);
-        save(s);
+        WAKE.notify_one();
         s.clone()
     };
+    save(&snapshot);
     state::publish("stopwatch", &snapshot);
 }
 
@@ -190,18 +192,37 @@ fn beep() {
 }
 
 pub fn init() {
-    update(|_| {});
-    // Fire the timer: once a second is plenty for a minutes-long countdown.
+    // Publish initial state without rewriting stopwatch.json on startup.
+    let initial = {
+        let mut guard = STATE.lock().unwrap();
+        guard.get_or_insert_with(load).clone()
+    };
+    state::publish("stopwatch", &initial);
+    // Sleep until the active countdown expires (zero wakeups when no timer runs).
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(1));
-        let due = STATE.lock().unwrap().as_ref().and_then(|s| s.timer.as_ref()).is_some_and(|t| !t.done && now_ms() >= t.ends_at);
-        if due {
+        let remaining_ms = {
+            let mut guard = STATE.lock().unwrap();
+            loop {
+                match guard.as_ref().and_then(|s| s.timer.as_ref()).filter(|t| !t.done) {
+                    Some(t) => break t.ends_at - now_ms(),
+                    None => guard = WAKE.wait(guard).unwrap(),
+                }
+            }
+        };
+        if remaining_ms <= 0 {
+            let mut fired = false;
             update(|s| {
-                if let Some(t) = s.timer.as_mut() {
+                if let Some(t) = s.timer.as_mut().filter(|t| !t.done && now_ms() >= t.ends_at) {
                     t.done = true;
+                    fired = true;
                 }
             });
-            beep();
+            if fired {
+                beep();
+            }
+        } else {
+            let guard = STATE.lock().unwrap();
+            let _ = WAKE.wait_timeout(guard, Duration::from_millis(remaining_ms as u64)).unwrap();
         }
     });
 }

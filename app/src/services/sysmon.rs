@@ -12,7 +12,7 @@ use windows::core::w;
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
 use windows::Win32::System::Performance::{
-    PdhAddEnglishCounterW, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W,
+    PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W,
     PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -79,6 +79,15 @@ fn network_octets() -> Option<(u64, u64)> {
 struct Gpu {
     query: PDH_HQUERY,
     counter: PDH_HCOUNTER,
+    buf: Vec<u8>,
+}
+
+impl Drop for Gpu {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = PdhCloseQuery(self.query);
+        }
+    }
 }
 
 impl Gpu {
@@ -90,14 +99,15 @@ impl Gpu {
             }
             let mut counter = PDH_HCOUNTER::default();
             if PdhAddEnglishCounterW(query, w!("\\GPU Engine(*engtype_3D)\\Utilization Percentage"), 0, &mut counter) != 0 {
+                let _ = PdhCloseQuery(query);
                 return None;
             }
             PdhCollectQueryData(query);
-            Some(Self { query, counter })
+            Some(Self { query, counter, buf: Vec::new() })
         }
     }
 
-    fn sample(&self) -> Option<f64> {
+    fn sample(&mut self) -> Option<f64> {
         unsafe {
             if PdhCollectQueryData(self.query) != 0 {
                 return None;
@@ -108,8 +118,10 @@ impl Gpu {
             if size == 0 {
                 return Some(0.0);
             }
-            let mut buf = vec![0u8; size as usize];
-            let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+            if self.buf.len() < size as usize {
+                self.buf.resize(size as usize, 0);
+            }
+            let items = self.buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
             if PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut size, &mut count, Some(items)) != 0 {
                 return None;
             }
@@ -120,25 +132,35 @@ impl Gpu {
 }
 
 fn shown() -> bool {
-    config::current().sidebar.shows("system")
+    config::sidebar_shows("system")
 }
 
 pub fn init() {
     std::thread::spawn(move || {
+        let waiter = state::wake_on(&["config"]);
         let mut gpu: Option<Option<Gpu>> = None; // opened on first use
         let mut last: Option<(Instant, (u64, u64), Option<(u64, u64)>)> = None;
         loop {
-            let interval = config::widget_number("system", "interval", 2.0).clamp(1.0, 10.0);
-            std::thread::sleep(Duration::from_secs_f64(if last.is_some() { interval } else { 0.5 }));
+            let seen = waiter.seq();
             if !shown() {
                 last = None;
-                std::thread::sleep(Duration::from_secs(2));
+                gpu = None;
+                waiter.wait(seen);
+                continue;
+            }
+            let interval = config::widget_number("system", "interval", 2.0).clamp(1.0, 10.0);
+            let delay = Duration::from_secs_f64(if last.is_some() { interval } else { 0.5 });
+            if waiter.wait_timeout(seen, delay) {
+                continue;
+            }
+            if !shown() {
+                last = None;
                 continue;
             }
             let now = Instant::now();
             let Some(cpu_now) = cpu_times() else { continue };
             let net_now = network_octets();
-            let gpu_value = gpu.get_or_insert_with(Gpu::open).as_ref().and_then(Gpu::sample);
+            let gpu_value = gpu.get_or_insert_with(Gpu::open).as_mut().and_then(Gpu::sample);
             if let Some((then, cpu_then, net_then)) = last {
                 let secs = now.duration_since(then).as_secs_f64().max(0.001);
                 let (idle, total) = (cpu_now.0.saturating_sub(cpu_then.0), cpu_now.1.saturating_sub(cpu_then.1));
@@ -168,25 +190,33 @@ pub struct NetRates {
     pub up: f64,
 }
 
-static RATES_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static RATES_STATE: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(false), std::sync::Condvar::new());
 
 /// The Wi-Fi button is hovered (`true`) or not: rates are sampled every second only
-/// while it is.
+/// while it is (zero wakeups while idle).
 pub fn want_rates(on: bool) {
-    RATES_WANTED.store(on, std::sync::atomic::Ordering::Relaxed);
+    let mut wanted = RATES_STATE.0.lock().unwrap();
+    if *wanted != on {
+        *wanted = on;
+        RATES_STATE.1.notify_one();
+    }
 }
 
 pub fn init_rates() {
     state::publish("net-rates", &None::<NetRates>);
     std::thread::spawn(move || {
         let mut last: Option<(Instant, (u64, u64))> = None;
+        let mut published = false;
         loop {
-            if !RATES_WANTED.load(std::sync::atomic::Ordering::Relaxed) {
-                if last.take().is_some() {
-                    state::publish("net-rates", &None::<NetRates>);
+            {
+                let mut wanted = RATES_STATE.0.lock().unwrap();
+                while !*wanted {
+                    if last.take().is_some() || published {
+                        published = false;
+                        state::publish("net-rates", &None::<NetRates>);
+                    }
+                    wanted = RATES_STATE.1.wait(wanted).unwrap();
                 }
-                std::thread::sleep(Duration::from_millis(100));
-                continue;
             }
             let now = Instant::now();
             if let Some(octets) = network_octets() {
@@ -194,11 +224,16 @@ pub fn init_rates() {
                     let secs = now.duration_since(then).as_secs_f64().max(0.001);
                     let rates = NetRates { down: octets.0.saturating_sub(before.0) as f64 / secs, up: octets.1.saturating_sub(before.1) as f64 / secs };
                     state::publish("net-rates", &Some(rates));
+                    published = true;
                 }
                 last = Some((now, octets));
             }
             // Short at first, so the first rates show within half a second.
-            std::thread::sleep(Duration::from_millis(if last.is_some() && state::get::<Option<NetRates>>("net-rates").flatten().is_none() { 500 } else { 1000 }));
+            let wait = Duration::from_millis(if last.is_some() && !published { 500 } else { 1000 });
+            let wanted = RATES_STATE.0.lock().unwrap();
+            if *wanted {
+                let _ = RATES_STATE.1.wait_timeout(wanted, wait).unwrap();
+            }
         }
     });
 }

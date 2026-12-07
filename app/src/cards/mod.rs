@@ -30,6 +30,13 @@ pub struct SidebarCx {
     pub origin: Signal<Point<Points>>,
 }
 
+pub fn is_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "clock" | "workspaces" | "media" | "system" | "shortcuts" | "installs" | "stopwatch" | "weather" | "notifications" | "profiles" | "toggles"
+    )
+}
+
 pub fn card_for(name: &str, cx: SidebarCx) -> AnyElement {
     match name {
         "clock" => clock::clock(cx).into_element(),

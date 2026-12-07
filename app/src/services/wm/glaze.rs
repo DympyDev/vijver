@@ -30,11 +30,22 @@ const EVENTS: &[&str] = &[
     "monitor_updated",
 ];
 
+static CACHED_EXE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
 /// The CLI: the running GlazeWM's exe (it takes the CLI's commands too), else on PATH.
+/// Cached so every `query monitors` doesn't snapshot the entire OS process table.
 fn exe() -> PathBuf {
-    super::process_dir("glazewm.exe")
+    let mut cache = CACHED_EXE.lock().unwrap();
+    if let Some(p) = cache.as_ref().filter(|p| p.exists()) {
+        return p.clone();
+    }
+    let found = super::process_dir("glazewm.exe")
         .map(|d| if d.join("cli").join("glazewm.exe").exists() { d.join("cli").join("glazewm.exe") } else { d.join("glazewm.exe") })
-        .unwrap_or_else(|| PathBuf::from("glazewm.exe"))
+        .unwrap_or_else(|| PathBuf::from("glazewm.exe"));
+    if found.is_absolute() {
+        *cache = Some(found.clone());
+    }
+    found
 }
 
 /// What commands need from the last state: each (screen, index)'s workspace name, and
@@ -51,20 +62,24 @@ fn names() -> &'static Mutex<Names> {
 }
 
 /// A workspace's windows, depth first through its splits: tiled ones in order, then
-/// floating (and minimized or fullscreen) ones.
-fn windows_in(node: &Value, tiled: &mut Vec<(isize, String)>, floating: &mut Vec<(isize, String)>) {
+/// floating (and minimized or fullscreen) ones, also capturing whichever has focus in O(W).
+fn windows_in(node: &Value, tiled: &mut Vec<(isize, String)>, floating: &mut Vec<(isize, String)>, focused: &mut Option<isize>) {
     for child in node["children"].as_array().into_iter().flatten() {
         match child["type"].as_str() {
             Some("window") => {
                 let Some(h) = child["handle"].as_i64() else { continue };
+                let h = h as isize;
+                if child["hasFocus"].as_bool() == Some(true) {
+                    *focused = Some(h);
+                }
                 let id = child["id"].as_str().unwrap_or_default().to_string();
                 if child["state"]["type"].as_str() == Some("tiling") {
-                    tiled.push((h as isize, id));
+                    tiled.push((h, id));
                 } else {
-                    floating.push((h as isize, id));
+                    floating.push((h, id));
                 }
             }
-            Some("split") => windows_in(child, tiled, floating),
+            Some("split") => windows_in(child, tiled, floating, focused),
             _ => {}
         }
     }
@@ -87,12 +102,13 @@ fn parse(monitors: &[Value]) -> (Snapshot, Names) {
                 snap.active = i;
             }
             let (mut tiled, mut floating) = (Vec::new(), Vec::new());
-            windows_in(w, &mut tiled, &mut floating);
+            let mut focused_here = None;
+            windows_in(w, &mut tiled, &mut floating, &mut focused_here);
             for (h, id) in tiled.iter().chain(&floating) {
                 names.containers.insert(*h, id.clone());
             }
-            if let Some((h, _)) = tiled.iter().chain(&floating).find(|(h, _)| focused(w, *h)) {
-                snapshot.focused_window = Some(*h);
+            if let Some(h) = focused_here {
+                snapshot.focused_window = Some(h);
             }
             let display = w["displayName"].as_str().filter(|s| !s.is_empty()).map(String::from);
             names.workspaces.insert((device.clone(), i), name.clone());
@@ -115,14 +131,6 @@ fn parse(monitors: &[Value]) -> (Snapshot, Names) {
         snapshot.monitors.push(snap);
     }
     (snapshot, names)
-}
-
-/// Whether the window `hwnd` under `node` has the focus.
-fn focused(node: &Value, hwnd: isize) -> bool {
-    node["children"].as_array().into_iter().flatten().any(|c| {
-        (c["type"].as_str() == Some("window") && c["handle"].as_i64() == Some(hwnd as i64) && c["hasFocus"].as_bool() == Some(true))
-            || (c["type"].as_str() == Some("split") && focused(c, hwnd))
-    })
 }
 
 fn query() -> Result<(Snapshot, Names), String> {

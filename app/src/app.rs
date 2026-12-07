@@ -140,10 +140,11 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
         }
     });
 
-    let cfg = move || config.get().unwrap_or_default();
-    let shown = move |name: &str| !(progress() >= 0.56 && cfg().sidebar.hide_collapsed.iter().any(|h| h == name));
-    // A widget installed, updated or removed, or its files edited: its cards are built
-    // again.
+    let hide_collapsed = computed(move || config.with(|c| c.as_ref().map(|c| c.sidebar.hide_collapsed.clone()).unwrap_or_default()));
+    let collapsed = computed(move || progress() >= 0.56);
+    let shown = move |name: &str| !(collapsed.get() && hide_collapsed.with(|h| h.iter().any(|x| x == name)));
+    // A widget installed, updated or removed, or its files edited: only third-party
+    // widget cards build again (built-in cards keep their state and history).
     let widgets_revision = hub::subscribe::<u64>("widgets-revision");
     let widget_files = hub::subscribe::<crate::services::widget_watch::WidgetFiles>("widget-files");
     // Widgets linked for development (`vijver widget dev`) head the top stack, unless
@@ -154,19 +155,36 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
             move || {
                 let revision = widgets_revision.get().unwrap_or(0);
                 let files = widget_files.get().unwrap_or_default();
-                let config = cfg();
-                let mut list = names(&config);
+                let (mut list, shown_set) = config.with(|c| match c {
+                    Some(c) => (names(c), (c.sidebar.cards.clone(), c.sidebar.bottom.clone())),
+                    None => {
+                        let d = Config::default();
+                        (names(&d), (d.sidebar.cards, d.sidebar.bottom))
+                    }
+                });
                 if with_dev {
-                    let shown = |n: &String| config.sidebar.cards.contains(n) || config.sidebar.bottom.contains(n);
-                    let dev: Vec<String> = dev_widgets.get().unwrap_or_default().0.into_iter().filter(|n| !shown(n)).collect();
+                    let in_sidebar = |n: &String| shown_set.0.contains(n) || shown_set.1.contains(n);
+                    let dev: Vec<String> = dev_widgets.get().unwrap_or_default().0.into_iter().filter(|n| !in_sidebar(n)).collect();
                     list.splice(0..0, dev);
                 }
-                list.into_iter().map(|n| {
-                    let generation = files.of(&n);
-                    (n, revision, generation)
-                }).collect::<Vec<_>>()
+                list.into_iter()
+                    .map(|n| {
+                        if crate::cards::is_builtin(&n) {
+                            (n, 0, 0)
+                        } else {
+                            let generation = files.of(&n);
+                            (n, revision, generation)
+                        }
+                    })
+                    .collect::<Vec<_>>()
             },
-            |(n, revision, generation): &(String, u64, u64)| format!("{n}#{revision}.{generation}"),
+            |(n, revision, generation): &(String, u64, u64)| {
+                if *revision == 0 && *generation == 0 && crate::cards::is_builtin(n) {
+                    n.clone()
+                } else {
+                    format!("{n}#{revision}.{generation}")
+                }
+            },
             move |name, _| {
                 let n = name.get_untracked().0;
                 let hide = n.clone();

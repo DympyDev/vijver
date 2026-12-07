@@ -241,7 +241,7 @@ fn refresh(listener: &UserNotificationListener, logos: &mut HashMap<String, Send
             return;
         }
     };
-    let filter = config::current().notifications;
+    let filter = config::with(|c| c.notifications.clone());
     let mut items = Vec::new();
     for n in &list {
         match read(&n) {
@@ -278,7 +278,7 @@ fn refresh(listener: &UserNotificationListener, logos: &mut HashMap<String, Send
 }
 
 fn arrived(id: u32) {
-    if !config::current().notifications.toasts {
+    if !config::with(|c| c.notifications.toasts) {
         return;
     }
     let s = snapshot();
@@ -354,7 +354,7 @@ pub fn init() {
         let mut logos: HashMap<String, SenderIcon> = HashMap::new();
         refresh(&listener, &mut logos);
         // The ignore list, to notice a change (from Settings or a hand edit) within a second.
-        let ignore_list = || config::current().notifications.ignore;
+        let ignore_list = || config::with(|c| c.notifications.ignore.clone());
         let mut ignoring = ignore_list();
         loop {
             let first = match rx.recv_timeout(Duration::from_secs(1)) {
@@ -482,7 +482,10 @@ pub fn notice(title: &str, body: &str, open: Option<String>) {
     let id = NEXT_NOTICE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     let item = Item { id, app: VIJVER.into(), aumid: VIJVER.into(), title: title.into(), body: body.into(), time: now_ms() };
     NOTICES.lock().unwrap().push(Notice { item, open });
-    let logo = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../package/logo.png")));
+    static LOGO: OnceLock<String> = OnceLock::new();
+    let logo = LOGO
+        .get_or_init(|| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../package/logo.png"))))
+        .clone();
     update(|s| {
         s.items = with_notices(std::mem::take(&mut s.items));
         s.icons.insert(VIJVER.into(), SenderIcon { key: None, url: Some(logo) });

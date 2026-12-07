@@ -26,7 +26,7 @@ use crate::config::Config;
 use crate::hub;
 use crate::services::apps::{self, App, Use};
 use crate::ui::*;
-use search::{boost, calculate, format_number, score_all};
+use search::{boost_at, calculate, format_number, now_secs, score_all};
 
 const WIDTH: f32 = 750.0;
 const HEIGHT: f32 = 474.0;
@@ -353,6 +353,14 @@ fn file_item(hit: &crate::services::files::FileHit) -> Item {
 
 fn sections(query: &str, src: &Sources) -> Vec<(&'static str, Vec<Item>)> {
     let Sources { apps, commands, history, search_url, hidden, show_hidden, files } = *src;
+    let q = query.trim();
+    let file_items = || -> Vec<Item> { files.iter().map(file_item).collect() };
+    // "/" first: files only (avoid building/cloning app and command lists).
+    if q.starts_with('/') {
+        let found = file_items();
+        return if found.is_empty() { Vec::new() } else { vec![("Files", found)] };
+    }
+    let now = now_secs();
     let (hidden_apps, apps): (Vec<&App>, Vec<&App>) = apps.iter().partition(|a| hidden.contains(&a.id));
     let app_item = |a: &App| Item {
         id: format!("app:{}", a.id),
@@ -366,23 +374,20 @@ fn sections(query: &str, src: &Sources) -> Vec<(&'static str, Vec<Item>)> {
         action: Action::App(a.id.clone()),
     };
     let app_items: Vec<Item> = apps.into_iter().map(app_item).collect();
-    let all: Vec<Item> = app_items.iter().chain(commands).cloned().collect();
-    let q = query.trim();
-    let file_items = || -> Vec<Item> { files.iter().map(file_item).collect() };
-    // "/" first: files only.
-    if q.starts_with('/') {
-        let found = file_items();
-        return if found.is_empty() { Vec::new() } else { vec![("Files", found)] };
-    }
     if q.is_empty() {
-        let mut recent: Vec<Item> = all.iter().filter(|i| usage(history, i).is_some()).cloned().collect();
-        recent.sort_by(|a, b| boost(usage(history, b)).total_cmp(&boost(usage(history, a))));
-        recent.truncate(5);
+        let mut recent: Vec<(f32, Item)> = app_items
+            .iter()
+            .chain(commands)
+            .filter_map(|i| usage(history, i).map(|u| (boost_at(Some(u), now), i.clone())))
+            .collect();
+        recent.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let recent: Vec<Item> = recent.into_iter().take(5).map(|(_, i)| i).collect();
         return [("Recent", recent), ("Applications", app_items), ("Commands", commands.to_vec())]
             .into_iter()
             .filter(|(_, items)| !items.is_empty())
             .collect();
     }
+    let all: Vec<Item> = app_items.into_iter().chain(commands.iter().cloned()).collect();
     let mut out = Vec::new();
     if let Some(v) = calculate(q) {
         let text = format_number(v);
@@ -406,7 +411,7 @@ fn sections(query: &str, src: &Sources) -> Vec<(&'static str, Vec<Item>)> {
             .into_iter()
             .filter_map(|item| {
                 let s = score_all(q, &[&item.title, item.keywords]);
-                (s >= 0.0).then(|| (s + boost(usage(history, &item)), item))
+                (s >= 0.0).then(|| (s + boost_at(usage(history, &item), now), item))
             })
             .collect();
         scored.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -683,45 +688,78 @@ fn launcher() -> impl IntoElement {
             });
         }
     });
-    let all_sections = move || {
-        let launcher = config.get().map(|c| c.launcher).unwrap_or_default();
-        let (apps, commands, history) = (apps_list.get(), commands(&theme().id, &config.get().unwrap_or_default().sidebar), history.get());
+    // Memoize commands (avoids scanning the themes folder from disk on every keystroke
+    // and arrow-key move), sections, rows and flat list so selection changes are O(1).
+    let commands_list = computed(move || {
+        let theme_id = with_theme(|t| t.id.clone());
+        config.with(|c| match c {
+            Some(c) => commands(&theme_id, &c.sidebar),
+            None => commands(&theme_id, &crate::config::SidebarConfig::default()),
+        })
+    });
+    let all_sections = computed(move || {
         let q = query.get();
-        let files = match (file_query(&q), file_results.get()) {
-            (Some(fq), Some(r)) if r.query == fq => r.hits,
-            _ => Vec::new(),
+        let show_hidden = show_hidden.get();
+        let files = match file_query(&q) {
+            Some(fq) => file_results.with(|r| match r {
+                Some(r) if r.query == fq => r.hits.clone(),
+                _ => Vec::new(),
+            }),
+            None => Vec::new(),
         };
-        sections(
-            &q,
-            &Sources {
-                apps: &apps,
-                commands: &commands,
-                history: &history,
-                search_url: &launcher.search_url,
-                hidden: &launcher.hidden,
-                show_hidden: show_hidden.get(),
-                files: &files,
-            },
-        )
-    };
-    let rows = move || {
-        let mut out = Vec::new();
-        let mut index = 0;
-        for (title, items) in all_sections() {
-            out.push(Row::Section(title));
-            for item in items {
-                out.push(Row::Item(item, index, title));
-                index += 1;
+        let (search_url, hidden) = config.with(|c| match c {
+            Some(c) => (c.launcher.search_url.clone(), c.launcher.hidden.clone()),
+            None => {
+                let d = crate::config::LauncherConfig::default();
+                (d.search_url, d.hidden)
             }
-        }
-        out
-    };
+        });
+        apps_list.with(|apps| {
+            commands_list.with(|cmds| {
+                history.with(|hist| {
+                    sections(
+                        &q,
+                        &Sources {
+                            apps,
+                            commands: cmds,
+                            history: hist,
+                            search_url: &search_url,
+                            hidden: &hidden,
+                            show_hidden,
+                            files: &files,
+                        },
+                    )
+                })
+            })
+        })
+    });
+    let rows_memo = computed(move || {
+        all_sections.with(|secs| {
+            let mut out = Vec::new();
+            let mut index = 0;
+            for (title, items) in secs {
+                out.push(Row::Section(title));
+                for item in items {
+                    out.push(Row::Item(item.clone(), index, title));
+                    index += 1;
+                }
+            }
+            out
+        })
+    });
     // Items with their section, in list order.
-    let flat = move || all_sections().into_iter().flat_map(|(title, items)| items.into_iter().map(move |i| (title, i))).collect::<Vec<_>>();
+    let flat_memo = computed(move || {
+        all_sections.with(|secs| {
+            secs.iter().flat_map(|(title, items)| items.iter().cloned().map(move |i| (*title, i))).collect::<Vec<_>>()
+        })
+    });
+    let rows = move || rows_memo.get();
     let current_in = move || {
-        let f = flat();
-        let i = selected.get().min(f.len().saturating_sub(1));
-        f.get(i).cloned()
+        let sel = selected.get();
+        flat_memo.with(|f| {
+            let i = sel.min(f.len().saturating_sub(1));
+            f.get(i).cloned()
+        })
     };
     let current = move || current_in().map(|(_, i)| i);
     // The selected row's extra actions, for the footer and their shortcuts.
@@ -850,14 +888,17 @@ fn launcher() -> impl IntoElement {
     let scroll_y = signal(0.0f32);
     let reveal = move || {
         let target = selected.get_untracked();
-        let mut y = 6.0;
-        for row in rows() {
-            match row {
-                Row::Section(_) => y += SECTION,
-                Row::Item(_, i, _) if i == target => break,
-                Row::Item(..) => y += ROW,
+        let y = rows_memo.with_untracked(|rows| {
+            let mut y = 6.0;
+            for row in rows {
+                match row {
+                    Row::Section(_) => y += SECTION,
+                    Row::Item(_, i, _) if *i == target => break,
+                    Row::Item(..) => y += ROW,
+                }
             }
-        }
+            y
+        });
         let viewport = HEIGHT - 56.0 - 40.0;
         let top = scroll_y.get_untracked();
         let next = if y < top { y - SECTION } else if y + ROW > top + viewport { y + ROW + 8.0 - viewport } else { top };
@@ -875,7 +916,7 @@ fn launcher() -> impl IntoElement {
             }
             return;
         }
-        let n = flat().len() as i64;
+        let n = flat_memo.with_untracked(|f| f.len() as i64);
         if n == 0 {
             return;
         }
@@ -947,16 +988,26 @@ fn launcher() -> impl IntoElement {
                 .opacity(0.45)
                 .into_element(),
             Row::Item(..) => {
-                let item = move || match row.get() {
-                    Row::Item(i, ..) => i,
-                    Row::Section(_) => unreachable!("keyed rows keep their kind"),
+                let with_item = move |f: fn(&Item) -> SharedString| {
+                    row.with(|r| match r {
+                        Row::Item(i, ..) => f(i),
+                        Row::Section(_) => SharedString::from(""),
+                    })
                 };
-                let index = move || match row.get() {
-                    Row::Item(_, n, _) => n,
-                    Row::Section(_) => 0,
+                let index = move || {
+                    row.with(|r| match r {
+                        Row::Item(_, n, _) => *n,
+                        Row::Section(_) => 0,
+                    })
                 };
+                let icon_url = computed(move || {
+                    row.with(|r| match r {
+                        Row::Item(i, ..) => i.icon_key.as_deref().and_then(app_icon),
+                        Row::Section(_) => None,
+                    })
+                });
                 let on = move || selected.get() == index();
-                let ui = |size: f32, weight: FontWeight| move |t: Text| t.font_family(move || SharedString::from(theme().font)).text_size(px(size)).font_weight(weight).text_color(tok(|t| t.text));
+                let ui = |size: f32, weight: FontWeight| move |t: Text| t.font_family(move || with_theme(|t| SharedString::from(t.font.clone()))).text_size(px(size)).font_weight(weight).text_color(tok(|t| t.text));
                 view()
                     .h(px(ROW))
                     .px(px(12.0))
@@ -964,10 +1015,11 @@ fn launcher() -> impl IntoElement {
                     .items_center()
                     .gap(px(12.0))
                     .rounded(px(10.0))
-                    .bg(move || if on() { theme().el.launcher_selected } else { Rgba { a: 0.0, ..theme().panel_text } })
+                    .bg(move || if on() { with_theme(|t| t.el.launcher_selected) } else { with_theme(|t| Rgba { a: 0.0, ..t.panel_text }) })
                     .on_mouse_move(move |_: &MouseEvent| {
-                        if !on() {
-                            selected.set(index());
+                        let i = index();
+                        if selected.get_untracked() != i {
+                            selected.set(i);
                             confirming.set(None);
                         }
                     })
@@ -987,28 +1039,54 @@ fn launcher() -> impl IntoElement {
                             .items_center()
                             .justify_center()
                             .child(when(
-                                move || item().icon_key.as_deref().and_then(app_icon).is_some(),
-                                move || image(move || SharedString::from(item().icon_key.as_deref().and_then(app_icon).unwrap_or_default())).w(px(24.0)).h(px(24.0)),
+                                move || icon_url.with(|u| u.is_some()),
+                                move || image(move || icon_url.get().unwrap_or_default()).w(px(24.0)).h(px(24.0)),
                             ))
                             .child(when(
-                                move || item().icon_key.is_none() && item().glyph.is_some(),
-                                move || image(move || SharedString::from(icon_path(item().glyph.unwrap_or("search")))).w(px(16.0)).h(px(16.0)).tint_color(tok(|t| t.text)),
+                                move || row.with(|r| matches!(r, Row::Item(i, ..) if i.icon_key.is_none() && i.glyph.is_some())),
+                                move || {
+                                    image(move || {
+                                        let g = row.with(|r| match r {
+                                            Row::Item(i, ..) => i.glyph.unwrap_or("search"),
+                                            Row::Section(_) => "search",
+                                        });
+                                        icon_path(g)
+                                    })
+                                    .w(px(16.0))
+                                    .h(px(16.0))
+                                    .tint_color(tok(|t| t.text))
+                                },
                             ))
                             .child(when(
-                                move || item().glyph.is_none() && (item().kind == Kind::Calculator || item().icon_key.as_deref().and_then(app_icon).is_none()),
+                                move || {
+                                    row.with(|r| match r {
+                                        Row::Item(i, ..) => i.glyph.is_none() && (i.kind == Kind::Calculator || icon_url.with(|u| u.is_none())),
+                                        Row::Section(_) => false,
+                                    })
+                                },
                                 move || {
                                     ui(14.0, FontWeight::SEMIBOLD)(text(move || {
-                                        let i = item();
-                                        SharedString::from(if i.kind == Kind::Calculator { "=".into() } else { i.title.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default() })
+                                        with_item(|i| {
+                                            SharedString::from(if i.kind == Kind::Calculator {
+                                                "=".into()
+                                            } else {
+                                                i.title.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()
+                                            })
+                                        })
                                     }))
                                     .opacity(0.7)
                                 },
                             )),
                     )
-                    .child(ui(14.0, FontWeight::MEDIUM)(text(move || SharedString::from(item().title))).number_of_lines(1).flex_shrink(1.0))
-                    .child(ui(13.0, FontWeight::NORMAL)(text(move || SharedString::from(item().subtitle.unwrap_or_default()))).number_of_lines(1).opacity(0.5).hide_if(move || item().subtitle.is_none()))
+                    .child(ui(14.0, FontWeight::MEDIUM)(text(move || with_item(|i| SharedString::from(i.title.clone())))).number_of_lines(1).flex_shrink(1.0))
+                    .child(
+                        ui(13.0, FontWeight::NORMAL)(text(move || with_item(|i| SharedString::from(i.subtitle.clone().unwrap_or_default()))))
+                            .number_of_lines(1)
+                            .opacity(0.5)
+                            .hide_if(move || row.with(|r| matches!(r, Row::Item(i, ..) if i.subtitle.is_none()))),
+                    )
                     .child(view().flex_1())
-                    .child(ui(12.0, FontWeight::NORMAL)(text(move || SharedString::from(item().kind.label()))).opacity(0.4))
+                    .child(ui(12.0, FontWeight::NORMAL)(text(move || with_item(|i| SharedString::from(i.kind.label())))).opacity(0.4))
                     .into_element()
             }
         }
@@ -1075,10 +1153,10 @@ fn launcher() -> impl IntoElement {
                             text("No results")
                                 .m(px(24.0))
                                 .text_center()
-                                .font_family(move || SharedString::from(theme().font))
+                                .font_family(move || with_theme(|t| SharedString::from(t.font.clone())))
                                 .text_color(tok(|t| t.text))
                                 .opacity(0.5)
-                                .hide_if(move || !rows().is_empty()),
+                                .hide_if(move || rows_memo.with(|r| !r.is_empty())),
                         ),
                 ),
         )

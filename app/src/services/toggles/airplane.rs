@@ -5,7 +5,7 @@
 #![allow(non_snake_case)]
 
 use std::ffi::c_void;
-use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, interface};
 
 const CLSID_RADIO_MANAGEMENT_API: GUID = GUID::from_u128(0x581333f6_28db_41be_bc7a_ff201f12f3f6);
@@ -21,15 +21,12 @@ unsafe trait IRadioManager: IUnknown {
 }
 
 fn manager() -> Option<IRadioManager> {
-    // SAFETY: COM on this thread (a second call, or another model, only fails harmlessly).
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        CoCreateInstance(&CLSID_RADIO_MANAGEMENT_API, None, CLSCTX_ALL).ok()
-    }
+    unsafe { CoCreateInstance(&CLSID_RADIO_MANAGEMENT_API, None, CLSCTX_ALL).ok() }
 }
 
 /// `None` where Windows has no radio manager.
 pub fn is_on() -> Option<bool> {
+    let _com = crate::services::win::ComGuard::mta();
     let m = manager()?;
     let (mut enabled, mut unknown, mut reason) = (0i32, 0i32, 0u32);
     // SAFETY: plain out parameters.
@@ -38,6 +35,7 @@ pub fn is_on() -> Option<bool> {
 }
 
 pub fn set(on: bool) -> Result<(), String> {
+    let _com = crate::services::win::ComGuard::mta();
     let m = manager().ok_or("no radio manager")?;
     // SAFETY: a plain call.
     unsafe {

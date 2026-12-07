@@ -162,14 +162,14 @@ pub fn stepper(value: impl Fn() -> f64 + 'static, min: f64, max: f64, step: f64,
 }
 
 /// A text field that applies on Enter (Pond's Field): `value` fills it.
-pub fn field(value: impl Fn() -> String + 'static, placeholder: &'static str, on_enter: impl Fn(String) + 'static) -> View {
+pub fn field(value: impl Fn() -> String + 'static, placeholder: impl Into<String>, on_enter: impl Fn(String) + 'static) -> View {
     view().w_full().h(px(44.0)).rounded(move || px(row_radius())).bg(tok(|t| fade(t.panel_text, 0.08))).child(
         input()
             .absolute()
             .inset_0()
             .px(px(14.0))
             .default_value(value())
-            .placeholder(placeholder)
+            .placeholder(placeholder.into())
             .placeholder_color(move || Hsla::from(fade(theme().text, 0.4)))
             .caret_color(move || Hsla::from(theme().accent))
             .font_family(move || SharedString::from(theme().font))

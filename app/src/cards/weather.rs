@@ -70,57 +70,78 @@ fn describe(code: i64) -> &'static str {
 }
 
 /// The weather icon: sun or moon, a cloud in `cloud` (the card's text
-/// colour), and rain, snow, lightning or fog under it, as a `data:` SVG.
-fn icon_url(code: i64, day: bool, cloud: Rgba) -> String {
+/// colour), and rain, snow, lightning or fog under it, as a cached `data:` SVG.
+fn icon_url(code: i64, day: bool, cloud: Rgba) -> SharedString {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static CACHE: RefCell<HashMap<(u8, bool, [u8; 4]), SharedString>> = RefCell::new(HashMap::new());
+    }
     const SUN: &str = "#FFD45C";
     let kind = kind_of(code);
-    let ink = |a: f32| format!("rgba({},{},{},{})", (cloud.r * 255.0) as u8, (cloud.g * 255.0) as u8, (cloud.b * 255.0) as u8, cloud.a * a);
-    let mut body = String::new();
-    if matches!(kind, Kind::Clear | Kind::Partly) {
-        let transform = if kind == Kind::Partly { r#" transform="translate(-3 -3) scale(0.8)""# } else { "" };
-        body += &format!("<g{transform}>");
-        if day {
-            body += &format!(r#"<circle cx="12" cy="12" r="4.2" fill="{SUN}"/>"#);
-            for a in (0..360).step_by(45) {
-                body += &format!(r#"<line x1="12" y1="3.2" x2="12" y2="5.4" stroke="{SUN}" stroke-width="1.6" stroke-linecap="round" transform="rotate({a} 12 12)"/>"#);
-            }
-        } else {
-            body += r##"<path d="M15.5 4.5a7.5 7.5 0 1 0 4 12.6A6 6 0 0 1 15.5 4.5z" fill="#E6E9F5"/>"##;
+    let key = (
+        kind as u8,
+        day,
+        [(cloud.r * 255.0) as u8, (cloud.g * 255.0) as u8, (cloud.b * 255.0) as u8, (cloud.a * 255.0) as u8],
+    );
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(url) = cache.get(&key) {
+            return url.clone();
         }
-        body += "</g>";
-    }
-    if kind != Kind::Clear {
-        let transform = if kind == Kind::Partly { r#" transform="translate(2 1)""# } else { "" };
-        let opacity = if matches!(kind, Kind::Cloudy | Kind::Fog) { 0.9 } else { 0.8 };
-        body += &format!(r#"<path d="M7 18h10.5a3.5 3.5 0 0 0 .4-7 5 5 0 0 0-9.6-1.2A4 4 0 0 0 7 18z"{transform} fill="{}"/>"#, ink(opacity));
-    }
-    match kind {
-        Kind::Rain | Kind::Drizzle => {
-            let xs: &[i32] = if kind == Kind::Rain { &[8, 12, 16] } else { &[9, 15] };
-            for x in xs {
-                body += &format!(r##"<line x1="{x}" y1="19.5" x2="{}" y2="22" stroke="#7CC4FF" stroke-width="1.6" stroke-linecap="round"/>"##, x - 1);
+        let ink = |a: f32| format!("rgba({},{},{},{})", (cloud.r * 255.0) as u8, (cloud.g * 255.0) as u8, (cloud.b * 255.0) as u8, cloud.a * a);
+        let mut body = String::new();
+        if matches!(kind, Kind::Clear | Kind::Partly) {
+            let transform = if kind == Kind::Partly { r#" transform="translate(-3 -3) scale(0.8)""# } else { "" };
+            body += &format!("<g{transform}>");
+            if day {
+                body += &format!(r#"<circle cx="12" cy="12" r="4.2" fill="{SUN}"/>"#);
+                for a in (0..360).step_by(45) {
+                    body += &format!(r#"<line x1="12" y1="3.2" x2="12" y2="5.4" stroke="{SUN}" stroke-width="1.6" stroke-linecap="round" transform="rotate({a} 12 12)"/>"#);
+                }
+            } else {
+                body += r##"<path d="M15.5 4.5a7.5 7.5 0 1 0 4 12.6A6 6 0 0 1 15.5 4.5z" fill="#E6E9F5"/>"##;
             }
+            body += "</g>";
         }
-        Kind::Snow => {
-            for x in [8, 12, 16] {
-                body += &format!(r##"<circle cx="{x}" cy="21" r="1.1" fill="#F2F6FF"/>"##);
+        if kind != Kind::Clear {
+            let transform = if kind == Kind::Partly { r#" transform="translate(2 1)""# } else { "" };
+            let opacity = if matches!(kind, Kind::Cloudy | Kind::Fog) { 0.9 } else { 0.8 };
+            body += &format!(r#"<path d="M7 18h10.5a3.5 3.5 0 0 0 .4-7 5 5 0 0 0-9.6-1.2A4 4 0 0 0 7 18z"{transform} fill="{}"/>"#, ink(opacity));
+        }
+        match kind {
+            Kind::Rain | Kind::Drizzle => {
+                let xs: &[i32] = if kind == Kind::Rain { &[8, 12, 16] } else { &[9, 15] };
+                for x in xs {
+                    body += &format!(r##"<line x1="{x}" y1="19.5" x2="{}" y2="22" stroke="#7CC4FF" stroke-width="1.6" stroke-linecap="round"/>"##, x - 1);
+                }
             }
-        }
-        Kind::Storm => body += &format!(r#"<path d="M12.5 17.5 10 21h2.5l-1.5 2.8 4-4.3h-2.6l1.6-2z" fill="{SUN}"/>"#),
-        Kind::Fog => {
-            for y in ["20", "22.5"] {
-                body += &format!(r#"<line x1="6" y1="{y}" x2="18" y2="{y}" stroke="{}" stroke-width="1.4" stroke-linecap="round"/>"#, ink(0.6));
+            Kind::Snow => {
+                for x in [8, 12, 16] {
+                    body += &format!(r##"<circle cx="{x}" cy="21" r="1.1" fill="#F2F6FF"/>"##);
+                }
             }
+            Kind::Storm => body += &format!(r#"<path d="M12.5 17.5 10 21h2.5l-1.5 2.8 4-4.3h-2.6l1.6-2z" fill="{SUN}"/>"#),
+            Kind::Fog => {
+                for y in ["20", "22.5"] {
+                    body += &format!(r#"<line x1="6" y1="{y}" x2="18" y2="{y}" stroke="{}" stroke-width="1.4" stroke-linecap="round"/>"#, ink(0.6));
+                }
+            }
+            _ => {}
         }
-        _ => {}
-    }
-    let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" overflow="visible">{body}</svg>"#);
-    use base64::Engine;
-    format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg))
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" overflow="visible">{body}</svg>"#);
+        use base64::Engine;
+        let url = SharedString::from(format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg)));
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.insert(key, url.clone());
+        url
+    })
 }
 
 fn weather_icon(code: impl Fn() -> i64 + 'static, day: impl Fn() -> bool + 'static, size: f32) -> nsh_core::element::Image {
-    image(move || SharedString::from(icon_url(code(), day(), theme().card_text))).w(px(size)).h(px(size)).flex_shrink(0.0)
+    image(move || icon_url(code(), day(), with_theme(|t| t.card_text))).w(px(size)).h(px(size)).flex_shrink(0.0)
 }
 
 fn deg(t: f64) -> String {
@@ -148,33 +169,52 @@ fn weekday(date: &str) -> String {
 pub fn weather_card(cx: SidebarCx) -> impl IntoElement {
     let state = hub::subscribe::<WeatherState>("weather");
     let config = hub::subscribe::<Config>("config");
-    let setting = move |key: &str| config.get().and_then(|c| c.widgets.get("weather").and_then(|w| w.get(key)).and_then(|v| v.as_str().map(str::to_string)));
-    let forecast = move || setting("forecast").unwrap_or_else(|| "hours".into());
+    let place_setting = move || {
+        config.with(|c| {
+            c.as_ref()
+                .and_then(|c| c.widgets.get("weather").and_then(|w| w.get("place")).and_then(|v| v.as_str()).map(str::to_string))
+                .unwrap_or_default()
+        })
+    };
+    let forecast = computed(move || {
+        config.with(|c| {
+            c.as_ref()
+                .and_then(|c| c.widgets.get("weather").and_then(|w| w.get("forecast")).and_then(|v| v.as_str()).map(str::to_string))
+                .unwrap_or_else(|| "hours".into())
+        })
+    });
     let w = move || state.get();
-    let status = move || w().map(|w| w.status).unwrap_or_default();
-    let current = move || w().and_then(|w| w.current);
-    let ok = move || status() == "ok" && current().is_some();
+    let status = move || state.with(|w| w.as_ref().map(|w| w.status.clone()).unwrap_or_default());
+    let current = move || state.with(|w| w.as_ref().and_then(|w| w.current.clone()));
+    let ok = computed(move || state.with(|w| w.as_ref().is_some_and(|w| w.status == "ok" && w.current.is_some())));
+    let ok = move || ok.get();
     let c = move || current().unwrap_or_default();
 
-    let columns = move || -> Vec<Column> {
-        let Some(w) = w() else { return Vec::new() };
-        match forecast().as_str() {
-            "none" => Vec::new(),
-            "days" => w
-                .days
-                .iter()
-                .skip(1)
-                .take(4)
-                .map(|d| Column { key: d.date.clone(), label: weekday(&d.date), code: d.code, day: true, temp: format!("{}/{}", d.max.round(), d.min.round()) })
-                .collect(),
-            _ => w.hours.iter().take(4).map(|h| Column { key: h.time.clone(), label: h.time.clone(), code: h.code, day: h.day, temp: deg(h.temp) }).collect(),
-        }
-    };
+    let columns_memo = computed(move || -> Vec<Column> {
+        let mode = forecast.get();
+        state.with(|w| {
+            let Some(w) = w else { return Vec::new() };
+            match mode.as_str() {
+                "none" => Vec::new(),
+                "days" => w
+                    .days
+                    .iter()
+                    .skip(1)
+                    .take(4)
+                    .map(|d| Column { key: d.date.clone(), label: weekday(&d.date), code: d.code, day: true, temp: format!("{}/{}", d.max.round(), d.min.round()) })
+                    .collect(),
+                _ => w.hours.iter().take(4).map(|h| Column { key: h.time.clone(), label: h.time.clone(), code: h.code, day: h.day, temp: deg(h.temp) }).collect(),
+            }
+        })
+    });
+    let columns = move || columns_memo.get();
 
-    let collapsed = move || progress() >= 0.56;
+    let collapsed = computed(move || progress() >= 0.56);
+    let collapsed = move || collapsed.get();
     let detail = move || 1.0 - ramp(progress(), 0.0, 0.3);
     let height = move || {
-        let expanded = if ok() { 88.0 + if columns().is_empty() { 0.0 } else { 64.0 } } else { 48.0 };
+        let has_cols = columns_memo.with(|c| !c.is_empty());
+        let expanded = if ok() { 88.0 + if has_cols { 64.0 } else { 0.0 } } else { 48.0 };
         lerp(expanded, if ok() { 60.0 } else { 48.0 }, collapse_height(progress()))
     };
     let needs_place = move || matches!(status().as_str(), "" | "no-place" | "not-found");
@@ -204,7 +244,7 @@ pub fn weather_card(cx: SidebarCx) -> impl IntoElement {
                     label(move || {
                         SharedString::from(match status().as_str() {
                             "no-place" => "Set your place".to_string(),
-                            "not-found" => format!("No place \"{}\"", setting("place").unwrap_or_default()),
+                            "not-found" => format!("No place \"{}\"", place_setting()),
                             "error" => "Weather unavailable".to_string(),
                             _ => "Loading weather…".to_string(),
                         })

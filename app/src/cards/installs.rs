@@ -132,17 +132,20 @@ fn row(job: ReadSignal<Job>, index: ReadSignal<usize>, turn: Signal<u32>) -> Vie
 
 pub fn installs_card() -> impl IntoElement {
     let state = hub::subscribe::<InstallsState>("installs");
-    let jobs = move || state.get().map(|s| s.jobs).unwrap_or_default();
+    let jobs = move || state.with(|s| s.as_ref().map(|s| s.jobs.clone()).unwrap_or_default());
     // The arc of an install without progress turns in 45° steps, 8 a second, only
-    // while one runs: a smooth spin would redraw the sidebar every frame.
+    // while one runs: zero timers while idle.
+    let spinning = computed(move || state.with(|s| s.as_ref().is_some_and(|s| s.jobs.iter().any(|j| j.status == "installing" && j.progress < 0.0))));
     let turn = signal(0u32);
-    set_interval(std::time::Duration::from_millis(125), move || {
-        if untracked(|| jobs().iter().any(|j| j.status == "installing" && j.progress < 0.0)) {
-            turn.update(|t| *t = (*t + 1) % 8);
+    effect(move || {
+        if spinning.get() {
+            set_interval(std::time::Duration::from_millis(125), move || {
+                turn.update(|t| *t = (*t + 1) % 8);
+            });
         }
     });
     card()
-        .h(move || px(8.0 + jobs().len() as f32 * ROW))
-        .hide_if(move || jobs().is_empty())
+        .h(move || px(8.0 + state.with(|s| s.as_ref().map_or(0, |s| s.jobs.len())) as f32 * ROW))
+        .hide_if(move || state.with(|s| s.as_ref().is_none_or(|s| s.jobs.is_empty())))
         .child(each(jobs, |j: &Job| j.id.clone(), move |j, i| row(j, i, turn)))
 }

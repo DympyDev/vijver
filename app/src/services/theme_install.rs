@@ -208,7 +208,8 @@ fn record(id: &str, label: &str) {
 
 /// Themes installed from links that are still there, newest first.
 pub fn history() -> Vec<Installed> {
-    read_history().into_iter().filter(|i| crate::theme::available().iter().any(|(id, _)| *id == i.id)).collect()
+    let available = crate::theme::available();
+    read_history().into_iter().filter(|i| available.iter().any(|(id, _)| *id == i.id)).collect()
 }
 
 /// Remove an installed theme: from the themes folder (falling back to the theme it

@@ -21,6 +21,7 @@ const C_ROW: f32 = 34.0;
 
 #[derive(Clone, PartialEq, Default)]
 struct History {
+    latest: Option<SysMon>,
     cpu: VecDeque<f32>,
     mem: VecDeque<f32>,
     gpu: VecDeque<f32>,
@@ -138,6 +139,8 @@ fn color_of(key: &str, t: &crate::theme::Theme) -> Rgba {
 /// A bar graph: one 3.6 px bar per sample, 0..scale of the height, newest on the
 /// right. Thirty views are cheap natively, and the theme colours them.
 fn bars(row: ReadSignal<Row>) -> impl IntoElement {
+    // Row key is invariant for a keyed row: avoid re-evaluating 120 bar colours on every sample.
+    let key = row.get_untracked().key;
     view().absolute().left(px(12.0)).right(px(12.0)).bottom(px(6.0)).h(px(16.0)).flex_row().items_end().gap(px(1.0)).child(
         (0..SAMPLES)
             .map(|i| {
@@ -150,7 +153,7 @@ fn bars(row: ReadSignal<Row>) -> impl IntoElement {
                             px(if i < offset { 0.0 } else { ((r.series[i - offset] / r.scale).clamp(0.0, 1.0) * 16.0).max(1.0) })
                         })
                     })
-                    .bg(move || fade(color_of(row.with(|r| r.key), &theme()), 0.55))
+                    .bg(move || with_theme(|t| fade(color_of(key, t), 0.55)))
                     .into_element()
             })
             .collect::<Vec<_>>(),
@@ -168,7 +171,7 @@ fn hint(r: ReadSignal<Row>) -> AnyElement {
         .border_1()
         .border_color(tok(|t| t.panel_outline))
         .hide_if(move || r.with(|r| r.hint.is_empty()))
-        .child(label(move || SharedString::from(r.get().hint)).text_size(px(12.0)).line_height(px(17.0)).tabular_nums().text_color(tok(|t| t.panel_text)))
+        .child(label(move || r.with(|r| SharedString::from(r.hint.clone()))).text_size(px(12.0)).line_height(px(17.0)).tabular_nums().text_color(tok(|t| t.panel_text)))
         .into_element()
 }
 
@@ -184,16 +187,18 @@ pub fn system() -> impl IntoElement {
             push(&mut h.mem, if m.mem_total > 0 { m.mem_used as f32 / m.mem_total as f32 } else { 0.0 });
             push(&mut h.gpu, m.gpu.unwrap_or(0.0) as f32);
             push(&mut h.net, (m.down + m.up) as f32);
+            h.latest = Some(m);
         });
     });
-    let all = computed(move || state.get().map(|m| rows(&m, &history.get(), opts.get())).unwrap_or_default());
-    let compact_rows = all;
+    // Derived solely from `history` (which holds `latest`) + `opts`: computes once per sample.
+    let all = computed(move || history.with(|h| h.latest.as_ref().map(|m| rows(m, h, opts.get())).unwrap_or_default()));
     let hp = move || collapse_height(progress());
-    let collapsed = move || progress() >= 0.56;
+    let collapsed = computed(move || progress() >= 0.56);
 
     // The label and value over the row's bar graph (a row of text alone with `graphs` off).
     let row_h = move || if opts.get().graphs { ROW_GRAPH } else { ROW };
     let row = move |r: ReadSignal<Row>, i: ReadSignal<usize>| {
+        let lbl = r.get_untracked().label;
         view()
             .absolute()
             .left(px(0.0))
@@ -201,9 +206,9 @@ pub fn system() -> impl IntoElement {
             .top(move || px(4.0 + i.get() as f32 * row_h()))
             .h(move || px(row_h()))
             .opacity(move || 1.0 - ramp(progress(), 0.3, 0.56))
-            .child(label(move || SharedString::from(r.get().label)).absolute().left(px(12.0)).top(px(7.0)).text_size(px(11.0)).text_color(tok(|t| fade(t.card_text, 0.55))))
+            .child(label(lbl).absolute().left(px(12.0)).top(px(7.0)).text_size(px(11.0)).text_color(tok(|t| fade(t.card_text, 0.55))))
             .child(
-                label(move || SharedString::from(r.get().value))
+                label(move || r.with(|r| SharedString::from(r.value.clone())))
                     .absolute()
                     .right(px(12.0))
                     .top(px(6.0))
@@ -218,9 +223,11 @@ pub fn system() -> impl IntoElement {
     };
 
     let compact = move |r: ReadSignal<Row>, i: ReadSignal<usize>| {
+        let short = r.get_untracked().short;
         let number = move || {
-            let r = r.get();
-            if r.key == "net" { r.value.replace(' ', "").replace("/s", "") } else { pct(r.level as f64) }
+            r.with(|r| {
+                SharedString::from(if r.key == "net" { r.value.replace(' ', "").replace("/s", "") } else { pct(r.level as f64) })
+            })
         };
         view()
             .absolute()
@@ -230,26 +237,27 @@ pub fn system() -> impl IntoElement {
             .top(move || px(6.0 + i.get() as f32 * C_ROW))
             .items_center()
             .gap(px(2.0))
-            .child(label(move || SharedString::from(r.get().short)).text_size(px(8.0)).text_color(tok(|t| fade(t.card_text, 0.5))))
-            .child(label(move || SharedString::from(number())).text_size(px(10.0)).font_weight(FontWeight::MEDIUM).tabular_nums().number_of_lines(1).text_color(tok(|t| t.card_text)))
+            .child(label(short).text_size(px(8.0)).text_color(tok(|t| fade(t.card_text, 0.5))))
+            .child(label(number).text_size(px(10.0)).font_weight(FontWeight::MEDIUM).tabular_nums().number_of_lines(1).text_color(tok(|t| t.card_text)))
             .child(
                 view()
                     .w(px(28.0))
                     .h(px(3.0))
-                    .rounded(move || px(2.0 * theme().control_roundness))
+                    .rounded(move || px(2.0 * with_theme(|t| t.control_roundness)))
                     .overflow_hidden()
                     .bg(tok(|t| t.el.meter_track))
-                    .child(view().h_full().w(move || px(28.0 * r.get().level.clamp(0.0, 1.0))).bg(tok(|t| t.el.meter_fill))),
+                    .child(view().h_full().w(move || px(28.0 * r.with(|r| r.level.clamp(0.0, 1.0)))).bg(tok(|t| t.el.meter_fill))),
             )
             .tooltip(hint(r))
     };
 
     card()
         .h(move || {
-            if state.get().is_none() {
+            let n = all.with(|a| a.len());
+            if n == 0 {
                 return px(48.0);
             }
-            px(lerp(8.0 + all.get().len() as f32 * row_h(), 8.0 + compact_rows.get().len() as f32 * C_ROW, hp()))
+            px(lerp(8.0 + n as f32 * row_h(), 8.0 + n as f32 * C_ROW, hp()))
         })
         .child(
             label("Reading system load…")
@@ -259,15 +267,15 @@ pub fn system() -> impl IntoElement {
                 .text_size(px(12.0))
                 .number_of_lines(1)
                 .text_color(tok(|t| fade(t.card_text, 0.5)))
-                .hide_if(move || state.get().is_some()),
+                .hide_if(move || state.with(|s| s.is_some())),
         )
         .on_press(move || {
             if opts.get().task_manager {
                 open_task_manager();
             }
         })
-        .child(view().absolute().inset_0().hide_if(collapsed).child(each(move || all.get(), |r: &Row| r.key, row)))
-        .child(view().absolute().inset_0().hide_if(move || !collapsed()).child(each(move || compact_rows.get(), |r: &Row| r.key, compact)))
+        .child(view().absolute().inset_0().hide_if(move || collapsed.get()).child(each(move || all.get(), |r: &Row| r.key, row)))
+        .child(view().absolute().inset_0().hide_if(move || !collapsed.get()).child(each(move || all.get(), |r: &Row| r.key, compact)))
 }
 
 #[cfg(test)]

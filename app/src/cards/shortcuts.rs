@@ -49,11 +49,11 @@ fn launch(id: String) {
 
 pub fn shortcuts(cx: SidebarCx) -> impl IntoElement {
     let config = hub::subscribe::<Config>("config");
-    let opts = move || settings(config.get());
+    let opts = computed(move || config.with(|c| settings(c.clone())));
     let index = signal(Vec::<App>::new());
     // Read the index again when the pins change (a newly installed app may be pinned).
     effect(move || {
-        let _ = opts().apps.len();
+        let _ = opts.with(|o| o.apps.len());
         spawn(async move {
             if let Ok(list) = blocking(apps::launcher_apps).await {
                 index.set(list);
@@ -63,33 +63,40 @@ pub fn shortcuts(cx: SidebarCx) -> impl IntoElement {
 
     let wp = move || collapse_width(progress());
     let hp = move || collapse_height(progress());
-    let collapsed = move || progress() >= 0.56;
-    let cell = move || (INNER - (opts().cols as f32 - 1.0) * GAP) / opts().cols as f32;
+    let collapsed = computed(move || progress() >= 0.56);
+    let collapsed = move || collapsed.get();
+    let cell = move || opts.with(|o| (INNER - (o.cols as f32 - 1.0) * GAP) / o.cols as f32);
     let control = move || cell().min(40.0);
-    let empty = move || opts().apps.is_empty();
+    let empty = move || opts.with(|o| o.apps.is_empty());
     let height = move || {
-        let o = opts();
-        if o.apps.is_empty() {
-            return 48.0;
-        }
-        let shown = o.apps.len().min(o.rows * o.cols).max(1) as f32;
-        let expanded = PAD * 2.0 + o.rows as f32 * control() + (o.rows as f32 - 1.0) * ROW_GAP;
-        lerp(expanded, 8.0 + shown * 40.0, hp())
+        opts.with(|o| {
+            if o.apps.is_empty() {
+                return 48.0;
+            }
+            let c = ((INNER - (o.cols as f32 - 1.0) * GAP) / o.cols as f32).min(40.0);
+            let shown = o.apps.len().min(o.rows * o.cols).max(1) as f32;
+            let expanded = PAD * 2.0 + o.rows as f32 * c + (o.rows as f32 - 1.0) * ROW_GAP;
+            lerp(expanded, 8.0 + shown * 40.0, hp())
+        })
     };
     // Where slot `i` sits, expanded or collapsed: (x, y, size).
     let place = move |i: usize| {
-        let o = opts();
-        let (col, row) = ((i % o.cols) as f32, (i / o.cols) as f32);
-        let ex = PAD + col * (cell() + GAP) + (cell() - control()) / 2.0;
-        let ey = PAD + row * (control() + ROW_GAP);
-        (lerp(ex, 8.0, wp()), lerp(ey, 8.0 + i as f32 * 40.0, hp()), lerp(control(), 32.0, wp()))
+        opts.with(|o| {
+            let cell = (INNER - (o.cols as f32 - 1.0) * GAP) / o.cols as f32;
+            let ctrl = cell.min(40.0);
+            let (col, row) = ((i % o.cols) as f32, (i / o.cols) as f32);
+            let ex = PAD + col * (cell + GAP) + (cell - ctrl) / 2.0;
+            let ey = PAD + row * (ctrl + ROW_GAP);
+            (lerp(ex, 8.0, wp()), lerp(ey, 8.0 + i as f32 * 40.0, hp()), lerp(ctrl, 32.0, wp()))
+        })
     };
 
     let slot = move |i: usize| {
-        let pinned = move || opts().apps.get(i).filter(|_| i < opts().rows * opts().cols).cloned();
-        let app = move || pinned().and_then(|id| index.get().into_iter().find(|a| a.id == id));
-        let missing = move || !index.get().is_empty() && pinned().is_some() && app().is_none();
+        let pinned = move || opts.with(|o| o.apps.get(i).filter(|_| i < o.rows * o.cols).cloned());
+        let app = move || pinned().and_then(|id| index.with(|list| list.iter().find(|a| a.id == id).cloned()));
+        let missing = move || index.with(|list| !list.is_empty()) && pinned().is_some() && app().is_none();
         let icon_url = move || app().and_then(|a| app_icon(&a.icon_key));
+        let _ = control;
         view()
             .child(
                 // A pinned app.
@@ -144,7 +151,7 @@ pub fn shortcuts(cx: SidebarCx) -> impl IntoElement {
                     .rounded(move || px(2.0 * theme().control_roundness))
                     .bg(tok(|t| fade(t.card_text, 0.3)))
                     .opacity(move || 1.0 - ramp(progress(), 0.0, 0.3))
-                    .hide_if(move || empty() || pinned().is_some() || collapsed() || i >= opts().rows * opts().cols),
+                    .hide_if(move || empty() || pinned().is_some() || collapsed() || i >= opts.with(|o| o.rows * o.cols)),
             )
     };
 

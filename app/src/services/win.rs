@@ -3,6 +3,36 @@
 use std::mem::size_of;
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, TRUE};
+use windows::Win32::System::Com::{COINIT, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+
+/// RAII COM guard: calls `CoUninitialize` on drop only if `CoInitializeEx` succeeded
+/// (S_OK or S_FALSE), avoiding apartment leaks on shared blocking worker threads.
+pub struct ComGuard(bool);
+
+impl ComGuard {
+    pub fn sta() -> Self {
+        Self::init(COINIT_APARTMENTTHREADED)
+    }
+
+    pub fn mta() -> Self {
+        Self::init(COINIT_MULTITHREADED)
+    }
+
+    fn init(mode: COINIT) -> Self {
+        // SAFETY: paired with `CoUninitialize` in Drop iff this call succeeded.
+        let ok = unsafe { CoInitializeEx(None, mode) }.is_ok();
+        Self(ok)
+    }
+}
+
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: matched to the successful `CoInitializeEx` in `Self::init`.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Threading::{

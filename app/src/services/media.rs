@@ -76,8 +76,7 @@ fn pick(manager: &Manager) -> Option<Session> {
     sessions.into_iter().find(|s| playing(s)).or(current)
 }
 
-fn read_art(session: &Session, key: &str) -> Option<String> {
-    let props = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+fn read_art(props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties, key: &str) -> Option<String> {
     let stream = props.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?;
     let size = stream.Size().ok()? as u32;
     if size == 0 || size > 8 * 1024 * 1024 {
@@ -120,16 +119,22 @@ fn snapshot(manager: &Manager, last_playing: &mut Option<Instant>, hide: Option<
         (&app, &title, &artist, &album).hash(&mut h);
         format!("{:x}", h.finish())
     });
-    {
+    // Check whether art needs fetching without holding `SHARED` across WinRT stream I/O.
+    let need_art = art_key.as_ref().is_some_and(|key| {
+        shared().lock().unwrap().art.as_ref().map(|(k, _)| k != key).unwrap_or(true)
+    });
+    let fetched_art = match (&art_key, &props, need_art) {
+        (Some(key), Some(p), true) => read_art(p, key).map(|url| (key.clone(), url)),
+        _ => None,
+    };
+    let art_key = {
         let mut sh = shared().lock().unwrap();
-        if let Some(key) = &art_key {
-            if sh.art.as_ref().map(|(k, _)| k != key).unwrap_or(true) {
-                sh.art = read_art(&session, key).map(|url| (key.clone(), url));
-            }
+        if let Some(art) = fetched_art {
+            sh.art = Some(art);
         }
         sh.session = Some(session);
-    }
-    let art_key = art_key.filter(|k| shared().lock().unwrap().art.as_ref().map(|(a, _)| a == k).unwrap_or(false));
+        art_key.filter(|k| sh.art.as_ref().map(|(a, _)| a == k).unwrap_or(false))
+    };
 
     MediaState {
         visible: playing || last_playing.map(|t| hide.is_none_or(|d| t.elapsed() < d)).unwrap_or(false),
@@ -178,8 +183,10 @@ pub fn init() {
         let (stx, srx) = channel::<()>();
         {
             let stx2 = stx.clone();
+            let tx_sessions = tx.clone();
             let _ = manager.SessionsChanged(&TypedEventHandler::new(move |_: Ref<Manager>, _: Ref<_>| {
                 let _ = stx2.send(());
+                let _ = tx_sessions.send(());
                 Ok(())
             }));
             let tx2 = tx.clone();

@@ -57,7 +57,6 @@ enum Msg {
     Refresh,
     Discover(bool),
     NearbyAdded(String, String, String),
-    NearbyUpdated,
     NearbyRemoved(String),
     Busy(String, bool),
     Failed(String, String),
@@ -198,12 +197,9 @@ fn start_watchers() -> Vec<DeviceWatcher> {
             }
             Ok(())
         }));
-        let _ = w.Updated(&TypedEventHandler::new(|_: Ref<DeviceWatcher>, u: Ref<DeviceInformationUpdate>| {
-            if u.as_ref().is_some() {
-                send(Msg::NearbyUpdated);
-            }
-            Ok(())
-        }));
+        // DeviceWatcher requires an Updated handler for advertisements to stream,
+        // but we only act on Added/Removed; don't wake the worker loop on every packet.
+        let _ = w.Updated(&TypedEventHandler::new(|_: Ref<DeviceWatcher>, _: Ref<DeviceInformationUpdate>| Ok(())));
         let _ = w.Removed(&TypedEventHandler::new(|_: Ref<DeviceWatcher>, u: Ref<DeviceInformationUpdate>| {
             if let Some(u) = u.as_ref() {
                 send(Msg::NearbyRemoved(u.Id()?.to_string()));
@@ -221,9 +217,11 @@ pub fn init() {
     let (tx, rx) = channel::<Msg>();
     let _ = TX.set(Mutex::new(tx.clone()));
     std::thread::spawn(move || {
-        if let Some(radio) = radios::find(RadioKind::Bluetooth) {
+        // Keep the WinRT Radio alive so StateChanged stays subscribed and State() is cheap.
+        let mut radio = radios::find(RadioKind::Bluetooth);
+        if let Some(r) = &radio {
             let t = tx.clone();
-            let _ = radio.StateChanged(&TypedEventHandler::new(move |_, _| {
+            let _ = r.StateChanged(&TypedEventHandler::new(move |_, _| {
                 let _ = t.send(Msg::Refresh);
                 Ok(())
             }));
@@ -238,7 +236,14 @@ pub fn init() {
         let mut error_text = String::new();
         let mut last: Option<BluetoothState> = None;
         loop {
-            let enabled = radios::is_on(RadioKind::Bluetooth);
+            let enabled = radio
+                .as_ref()
+                .and_then(|r| r.State().ok())
+                .map(|s| s == windows::Devices::Radios::RadioState::On)
+                .or_else(|| {
+                    radio = radios::find(RadioKind::Bluetooth);
+                    radio.as_ref().and_then(|r| r.State().ok()).map(|s| s == windows::Devices::Radios::RadioState::On)
+                });
             let paired_list = paired_view(&paired);
             let s = BluetoothState {
                 available: enabled.is_some(),
@@ -255,14 +260,20 @@ pub fn init() {
                 state::publish("bluetooth", &s);
                 last = Some(s);
             }
-            let msg = rx.recv_timeout(Duration::from_secs(10));
+            let msg = rx.recv_timeout(Duration::from_secs(if !watchers.is_empty() { 10 } else { 30 }));
             if discover_until.map(|t| Instant::now() > t).unwrap_or(false) {
                 watchers.drain(..).for_each(|w| drop(w.Stop()));
                 discover_until = None;
             }
             match msg {
-                Err(_) | Ok(Msg::Refresh) => {
-                    // Pick up pairings made elsewhere (Windows Settings) now and then.
+                Err(_) => {
+                    // Only re-enumerate all WinRT paired devices while the Bluetooth panel is open.
+                    if crate::popup::open_name() == Some("bluetooth") && last_reload.elapsed() > Duration::from_secs(30) {
+                        paired = load_paired(&tx);
+                        last_reload = Instant::now();
+                    }
+                }
+                Ok(Msg::Refresh) => {
                     if last_reload.elapsed() > Duration::from_secs(30) {
                         paired = load_paired(&tx);
                         last_reload = Instant::now();
@@ -279,7 +290,6 @@ pub fn init() {
                 Ok(Msg::NearbyAdded(id, name, icon)) => {
                     nearby.insert(id.clone(), BtDevice { id, name, icon, connected: false });
                 }
-                Ok(Msg::NearbyUpdated) => {}
                 Ok(Msg::NearbyRemoved(id)) => {
                     nearby.remove(&id);
                 }

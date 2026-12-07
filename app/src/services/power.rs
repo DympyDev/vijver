@@ -14,24 +14,27 @@ use windows::Devices::Power::Battery;
 use windows::System::Power::BatteryStatus;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 
-// Exported by powrprof.dll but absent from the SDK import library: resolve at runtime.
+// Exported by powrprof.dll but absent from the SDK import library: resolve once at runtime.
 type GetOverlay = unsafe extern "system" fn(*mut GUID) -> u32;
 type SetOverlay = unsafe extern "system" fn(*const GUID) -> u32;
 
-fn powrprof<T: Copy>(name: &str) -> Option<T> {
-    use windows::core::{s, PCSTR};
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
-    unsafe {
-        let lib = LoadLibraryA(s!("powrprof.dll")).ok()?;
-        let cname = std::ffi::CString::new(name).ok()?;
-        let f = GetProcAddress(lib, PCSTR(cname.as_ptr() as *const u8))?;
-        Some(std::mem::transmute_copy::<_, T>(&f))
-    }
+fn powrprof_fns() -> &'static (Option<GetOverlay>, Option<SetOverlay>) {
+    static FNS: std::sync::OnceLock<(Option<GetOverlay>, Option<SetOverlay>)> = std::sync::OnceLock::new();
+    FNS.get_or_init(|| {
+        use windows::core::s;
+        use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
+        unsafe {
+            let Ok(lib) = LoadLibraryA(s!("powrprof.dll")) else { return (None, None) };
+            let get = GetProcAddress(lib, s!("PowerGetEffectiveOverlayScheme")).map(|f| std::mem::transmute_copy::<_, GetOverlay>(&f));
+            let set = GetProcAddress(lib, s!("PowerSetActiveOverlayScheme")).map(|f| std::mem::transmute_copy::<_, SetOverlay>(&f));
+            (get, set)
+        }
+    })
 }
 
 #[allow(non_snake_case)]
 unsafe fn PowerGetEffectiveOverlayScheme(scheme: *mut GUID) -> u32 {
-    match powrprof::<GetOverlay>("PowerGetEffectiveOverlayScheme") {
+    match powrprof_fns().0 {
         Some(f) => unsafe { f(scheme) },
         None => 1,
     }
@@ -39,7 +42,7 @@ unsafe fn PowerGetEffectiveOverlayScheme(scheme: *mut GUID) -> u32 {
 
 #[allow(non_snake_case)]
 unsafe fn PowerSetActiveOverlayScheme(scheme: *const GUID) -> u32 {
-    match powrprof::<SetOverlay>("PowerSetActiveOverlayScheme") {
+    match powrprof_fns().1 {
         Some(f) => unsafe { f(scheme) },
         None => 1,
     }

@@ -61,15 +61,19 @@ impl Ed {
     fn new(draft: Draft, saved: Option<Draft>, themes: Vec<Summary>) -> Self {
         let draft = signal(draft);
         let themes = signal(themes);
+        // Memoize `extends` so `base_memo` only recalculates when the base theme changes,
+        // not on every colour-picker or slider drag pixel.
+        let extends_memo = computed(move || draft.with(|d| d.extends.clone()));
         let base_memo = computed(move || {
-            let themes = themes.get();
-            let extends = draft.with(|d| d.extends.clone());
-            themes
-                .iter()
-                .find(|t| Some(&t.id) == extends.as_ref())
-                .or_else(|| themes.iter().find(|t| t.id == theme::FALLBACK))
-                .map(|t| t.tokens.clone())
-                .unwrap_or_default()
+            let extends = extends_memo.get();
+            themes.with(|themes| {
+                themes
+                    .iter()
+                    .find(|t| Some(&t.id) == extends.as_ref())
+                    .or_else(|| themes.iter().find(|t| t.id == theme::FALLBACK))
+                    .map(|t| t.tokens.clone())
+                    .unwrap_or_default()
+            })
         });
         let effective_memo = computed(move || {
             let mut t = base_memo.get();
@@ -340,16 +344,19 @@ fn line_input(value: impl Fn() -> String + 'static, placeholder: &'static str, o
 }
 
 fn aside(ed: Ed, on_close: impl Fn() + Copy + 'static) -> View {
-    let preview_theme = move || {
-        let d = ed.draft.get();
-        theme::from_draft("preview", &d.label, d.glass, &ed.effective())
-    };
+    let preview_memo = computed(move || {
+        let (label, glass) = ed.draft.with(|d| (d.label.clone(), d.glass));
+        ed.effective_memo.with(|eff| theme::from_draft("preview", &label, glass, eff))
+    });
     // The base: every other theme as a pill.
-    let bases = move || ed.themes.get().into_iter().filter(|t| Some(&t.id) != ed.draft.with(|d| d.id.clone()).as_ref()).collect::<Vec<_>>();
+    let bases = move || {
+        let own_id = ed.draft.with(|d| d.id.clone());
+        ed.themes.with(|ts| ts.iter().filter(|t| Some(&t.id) != own_id.as_ref()).cloned().collect::<Vec<_>>())
+    };
     let set_count = move || ed.draft.with(|d| d.tokens.len());
     let base_label = move || {
         let extends = ed.draft.with(|d| d.extends.clone());
-        ed.themes.get().into_iter().find(|t| Some(&t.id) == extends.as_ref()).map(|t| t.label).unwrap_or_else(|| "Unthemed".into())
+        ed.themes.with(|ts| ts.iter().find(|t| Some(&t.id) == extends.as_ref()).map(|t| t.label.clone()).unwrap_or_else(|| "Unthemed".into()))
     };
     let has_id = move || ed.draft.with(|d| d.id.is_some());
     let own_theme = move || ed.draft.with(|d| d.id.is_some() && d.user);
@@ -357,11 +364,7 @@ fn aside(ed: Ed, on_close: impl Fn() + Copy + 'static) -> View {
         .w(px(270.0))
         .flex_shrink(0.0)
         .gap(px(12.0))
-        .child(each(
-            move || vec![preview_theme()],
-            |t: &crate::theme::Theme| format!("{t:?}"),
-            |t, _| super::pages::preview(t.get_untracked(), false),
-        ))
+        .child(super::pages::preview_live(preview_memo))
         .child(label_field("Name", line_input(move || ed.draft.with(|d| d.label.clone()), "", move |s| ed.change("label", |d| d.label = s))))
         .child(label_field("Description", line_input(move || ed.draft.with(|d| d.description.clone()), "One line for the picker", move |s| ed.change("description", |d| d.description = s))))
         .child(label_field("Wallpaper", line_input(move || ed.draft.with(|d| d.wallpaper.clone()), "Image file or linear-gradient(…)", move |s| ed.change("wallpaper", |d| d.wallpaper = s))))
@@ -529,9 +532,9 @@ fn contrast_notes(ed: Ed) -> View {
         .child(ui(format!("Low contrast (aim for {}:1 or more)", super::palette::MIN_CONTRAST), 12.0).font_weight(FontWeight::MEDIUM).text_color(tok(|t| t.status_caution)))
         .child(each(
             move || low.get(),
-            |(label, _, _, r): &(&str, &str, &str, f64)| format!("{label}{r:.2}"),
+            |(label, _, _, _): &(&str, &str, &str, f64)| *label,
             move |item, _| {
-                let (label, token, section, r) = item.get_untracked();
+                let (label, token, section, _) = item.get_untracked();
                 view()
                     .h(px(26.0))
                     .px(px(8.0))
@@ -547,7 +550,7 @@ fn contrast_notes(ed: Ed) -> View {
                         ed.picking.set(Some(token.to_string()));
                     })
                     .child(ui(label, 12.0).flex_1().number_of_lines(1).opacity(0.85))
-                    .child(ui(format!("{r:.1}:1"), 12.0).font_family(MONO).text_color(tok(|t| t.status_caution)))
+                    .child(ui(move || SharedString::from(format!("{:.1}:1", item.with(|i| i.3))), 12.0).font_family(MONO).text_color(tok(|t| t.status_caution)))
             },
         ))
 }
@@ -577,7 +580,7 @@ fn sections(ed: Ed) -> View {
             .child(when(expanded, move || {
                 let mut rows = view().child(ui(note, 12.0).line_height(px(17.0)).opacity(0.55).mb(px(6.0)));
                 for m in metas.clone() {
-                    rows = rows.child(token_row(ed, m.token, m.label.to_string(), Some(m.kind), name));
+                    rows = rows.child(token_row(ed, Rc::from(m.token), m.label.to_string(), Some(m.kind), name));
                 }
                 rows
             }))
@@ -654,7 +657,7 @@ fn sections(ed: Ed) -> View {
                 );
                 for token in tokens {
                     let label = label_of(&token);
-                    body = body.child(token_row(ed, Box::leak(token.into_boxed_str()), label, None, group));
+                    body = body.child(token_row(ed, Rc::from(token), label, None, group));
                 }
             }
             body
@@ -852,8 +855,9 @@ fn rgba_of(v: &str) -> Rgba {
 }
 
 /// The swatch's picker: Pond-free, NSH's colour area with hue and opacity sliders.
-fn picker(ed: Ed, token: &'static str) -> View {
-    color_picker_for(move || ed.full_memo.with(|t| derive::text(t.get(token))), true, move |v| ed.set(token, Value::String(v)))
+fn picker(ed: Ed, token: Rc<str>) -> View {
+    let t1 = token.clone();
+    color_picker_for(move || ed.full_memo.with(|t| derive::text(t.get(t1.as_ref()))), true, move |v| ed.set(&token, Value::String(v)))
 }
 
 /// A colour picker for any value; `with_alpha` adds the opacity slider.
@@ -897,7 +901,7 @@ fn color_picker_for(value: impl Fn() -> String + 'static, with_alpha: bool, on_c
 }
 
 /// Under a text token's row: its contrast on its background, when that's too low.
-fn contrast_line(ed: Ed, token: &'static str) -> View {
+fn contrast_line(ed: Ed, token: &str) -> View {
     let Some(pair) = super::palette::PAIRS.iter().find(|p| p.text == token) else { return view() };
     let ratio = computed(move || ed.full_memo.with(|t| super::palette::contrast(t, pair)).filter(|r| *r < super::palette::MIN_CONTRAST));
     let see_through = move || ed.full_memo.with(|t| derive::parse(&derive::text(t.get(pair.background))).is_some_and(|c| c.a < 1.0));
@@ -1001,11 +1005,13 @@ fn seeds_section(ed: Ed) -> View {
 
 /// One token: its label (a dot when this theme sets it), a control for its kind, the
 /// value as text, and reset.
-fn token_row(ed: Ed, token: &'static str, label: String, kind: Option<Kind>, group: &'static str) -> View {
-    let value = move || ed.full_memo.with(|t| t.get(token).cloned());
-    let kind = kind.unwrap_or_else(|| derive::kind_of(ed.inherited(token).or_else(value).as_ref()));
-    let shown_text = move || derive::text(value().as_ref());
-    let label2 = label.clone();
+fn token_row(ed: Ed, token: Rc<str>, label: String, kind: Option<Kind>, group: &'static str) -> View {
+    let t_val = token.clone();
+    let value = Rc::new(move || ed.full_memo.with(|t| t.get(t_val.as_ref()).cloned()));
+    let kind = kind.unwrap_or_else(|| derive::kind_of(ed.inherited(&token).or_else(&*value).as_ref()));
+    let v_text = value.clone();
+    let shown_text = Rc::new(move || derive::text(v_text().as_ref()));
+    let t_own_dot = token.clone();
     let mut row = view()
         .h(px(36.0))
         .flex_row()
@@ -1018,17 +1024,20 @@ fn token_row(ed: Ed, token: &'static str, label: String, kind: Option<Kind>, gro
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
-                .child(view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(tok(|t| t.accent)).hide_if(move || !ed.own(token)))
+                .child(view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(tok(|t| t.accent)).hide_if(move || !ed.own(&t_own_dot)))
                 .child(ui(label.clone(), 13.0).number_of_lines(1).opacity(0.85)),
         );
     let unit = token.ends_with("-radius") || token.ends_with("-blur");
     let mut suggestions = None;
     match kind {
         Kind::Color => {
+            let st1 = shown_text.clone();
             let solid = move || {
-                let c = rgba_of(&shown_text());
+                let c = rgba_of(&st1());
                 Rgba { a: 1.0, ..c }
             };
+            let st2 = shown_text.clone();
+            let t_pick = token.clone();
             row = row.child(
                 view()
                     .w(px(26.0))
@@ -1040,27 +1049,35 @@ fn token_row(ed: Ed, token: &'static str, label: String, kind: Option<Kind>, gro
                     .border_1()
                     .border_color(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.25 })
                     .bg(Rgba { r: 0.45, g: 0.45, b: 0.45, a: 1.0 })
-                    .on_press(move || ed.picking.update(|p| *p = if p.as_deref() == Some(token) { None } else { Some(token.to_string()) }))
+                    .on_press(move || ed.picking.update(|p| *p = if p.as_deref() == Some(t_pick.as_ref()) { None } else { Some(t_pick.to_string()) }))
                     // Left half the colour itself, right half at its opacity.
                     .child(view().w(px(13.0)).h_full().bg(solid))
-                    .child(view().w(px(13.0)).h_full().bg(move || rgba_of(&shown_text()))),
+                    .child(view().w(px(13.0)).h_full().bg(move || rgba_of(&st2()))),
             );
         }
         Kind::Choice(options) => {
+            let st = shown_text.clone();
+            let t_set = token.clone();
             row = row.child(choice(
                 options.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect(),
-                move || shown_text(),
-                move |v| ed.set(token, Value::String(v)),
+                move || st(),
+                move |v| ed.set(&t_set, Value::String(v)),
             ));
         }
         Kind::Font => {
-            let (field, list) = font_field(shown_text, move |t| ed.set(token, Value::String(t)));
+            let st_sig = computed({
+                let st = shown_text.clone();
+                move || st()
+            });
+            let t_set = token.clone();
+            let (field, list) = font_field(move || st_sig.get(), move |t| ed.set(&t_set, Value::String(t)));
+            let st2 = shown_text.clone();
             row = row
                 .child(
                     text("Aa 12:00")
                         .w(px(76.0))
                         .number_of_lines(1)
-                        .font_family(move || SharedString::from(crate::theme::first_family_of(&shown_text())))
+                        .font_family(move || SharedString::from(crate::theme::first_family_of(&st2())))
                         .text_size(px(17.0))
                         .text_color(tok(|t| t.text))
                         .opacity(0.9),
@@ -1069,17 +1086,21 @@ fn token_row(ed: Ed, token: &'static str, label: String, kind: Option<Kind>, gro
             suggestions = Some(list);
         }
         Kind::Number { min, max, step } => {
-            let num = move || value().and_then(|v| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok())).unwrap_or(min);
+            let num_memo = computed({
+                let v = value.clone();
+                move || v().and_then(|v| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok())).unwrap_or(min)
+            });
+            let t_set = token.clone();
             row = row.child(mini_slider(
                 104.0,
-                move || (((num() - min) / (max - min)).clamp(0.0, 1.0)) as f32,
+                move || (((num_memo.get() - min) / (max - min)).clamp(0.0, 1.0)) as f32,
                 move |f| {
                     let raw = min + f as f64 * (max - min);
                     let v = ((raw / step).round() * step).clamp(min, max);
                     // Steps like 0.05 leave float noise; keep 4 decimals.
                     let v = (v * 10000.0).round() / 10000.0;
                     let n = if v.fract() == 0.0 { Value::from(v as i64) } else { Value::from(v) };
-                    ed.set(token, n);
+                    ed.set(&t_set, n);
                 },
             ));
         }
@@ -1087,22 +1108,26 @@ fn token_row(ed: Ed, token: &'static str, label: String, kind: Option<Kind>, gro
     }
     if !matches!(kind, Kind::Choice(_) | Kind::Font) {
         let width = if matches!(kind, Kind::Gradient) { 276.0 } else { 170.0 };
+        let is_on_accent = token.as_ref() == "on-accent";
         // A keyword ("windows", "auto") shows as itself; the swatch shows its colour.
-        let keyword = move |t: &str| t == theme::WINDOWS || (t == theme::AUTO && token == "on-accent");
+        let keyword = move |t: &str| t == theme::WINDOWS || (t == theme::AUTO && is_on_accent);
+        let t_eff = token.clone();
+        let st = shown_text.clone();
         let field_text = move || {
-            let raw = ed.effective_memo.with(|t| derive::text(t.get(token)));
-            if keyword(raw.as_str()) { raw } else { shown_text() }
+            let raw = ed.effective_memo.with(|t| derive::text(t.get(t_eff.as_ref())));
+            if keyword(raw.as_str()) { raw } else { st() }
         };
+        let t_set = token.clone();
         let field = value_field(field_text, width, move |t| match kind {
             Kind::Number { min, max, .. } => {
                 if let Ok(n) = t.parse::<f64>() {
                     let n = n.clamp(min, max);
-                    ed.set(token, if n.fract() == 0.0 { Value::from(n as i64) } else { Value::from(n) });
+                    ed.set(&t_set, if n.fract() == 0.0 { Value::from(n as i64) } else { Value::from(n) });
                 }
             }
             Kind::Color if derive::parse(&t).is_none() && !keyword(t.trim()) => {}
-            Kind::Color if keyword(t.trim()) => ed.set(token, Value::String(t.trim().to_string())),
-            _ => ed.set(token, Value::String(t)),
+            Kind::Color if keyword(t.trim()) => ed.set(&t_set, Value::String(t.trim().to_string())),
+            _ => ed.set(&t_set, Value::String(t)),
         });
         let field = if unit {
             field.child(ui("px", 12.0).font_family(MONO).absolute().right(px(8.0)).top(px(7.0)).opacity(0.45).pointer_events(PointerEvents::None))
@@ -1111,6 +1136,8 @@ fn token_row(ed: Ed, token: &'static str, label: String, kind: Option<Kind>, gro
         };
         row = row.child(field);
     }
+    let t_reset1 = token.clone();
+    let t_reset2 = token.clone();
     let row = row.child(
         view()
             .w(px(24.0))
@@ -1120,19 +1147,21 @@ fn token_row(ed: Ed, token: &'static str, label: String, kind: Option<Kind>, gro
             .items_center()
             .justify_center()
             .hover(|s| s.bg(tok(|t| t.panel_row_hover)))
-            .opacity(move || if ed.own(token) { 0.7f32 } else { 0.15 })
+            .opacity(move || if ed.own(&t_reset1) { 0.7f32 } else { 0.15 })
             .on_press(move || {
-                if ed.own(token) {
-                    ed.reset(token)
+                if ed.own(&t_reset2) {
+                    ed.reset(&t_reset2)
                 }
             })
             .child(ui("↺", 14.0)),
     );
-    let _ = label2;
+    let contrast = contrast_line(ed, &token);
+    let t_match = token.clone();
+    let t_pick_cond = token.clone();
     view()
-        .hide_if(move || !ed.matches(token, &label, group))
+        .hide_if(move || !ed.matches(&t_match, &label, group))
         .child(row)
         .child(suggestions.unwrap_or_else(view))
-        .child(contrast_line(ed, token))
-        .child(when(move || matches!(kind, Kind::Color) && ed.picking.get().as_deref() == Some(token), move || picker(ed, token)))
+        .child(contrast)
+        .child(when(move || matches!(kind, Kind::Color) && ed.picking.get().as_deref() == Some(t_pick_cond.as_ref()), move || picker(ed, token.clone())))
 }

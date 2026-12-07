@@ -80,27 +80,41 @@ fn control(glyph: impl Fn() -> &'static str + 'static, primary: bool, disabled: 
 pub fn stopwatch_card(cx: SidebarCx) -> impl IntoElement {
     let state = hub::subscribe::<StopwatchState>("stopwatch");
     let config = hub::subscribe::<Config>("config");
-    let setting = move |key: &str| config.get().and_then(|c| c.widgets.get("stopwatch").and_then(|w| w.get(key)).cloned());
-    let timer_mode = move || setting("mode").and_then(|v| v.as_str().map(str::to_string)).as_deref() == Some("timer");
-    let show_seconds = move || setting("seconds").and_then(|v| v.as_bool()).unwrap_or(true);
-    let show_today = move || setting("today").and_then(|v| v.as_bool()).unwrap_or(true);
-    let minutes = move || setting("minutes").and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64))).unwrap_or(25.0);
+    let timer_mode_memo = computed(move || {
+        config.with(|c| c.as_ref().and_then(|c| c.widgets.get("stopwatch").and_then(|w| w.get("mode")).and_then(|v| v.as_str())) == Some("timer"))
+    });
+    let show_seconds_memo = computed(move || {
+        config.with(|c| c.as_ref().and_then(|c| c.widgets.get("stopwatch").and_then(|w| w.get("seconds")).and_then(|v| v.as_bool())).unwrap_or(true))
+    });
+    let show_today_memo = computed(move || {
+        config.with(|c| c.as_ref().and_then(|c| c.widgets.get("stopwatch").and_then(|w| w.get("today")).and_then(|v| v.as_bool())).unwrap_or(true))
+    });
+    let minutes_memo = computed(move || {
+        config.with(|c| {
+            c.as_ref()
+                .and_then(|c| c.widgets.get("stopwatch").and_then(|w| w.get("minutes")).and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64))))
+                .unwrap_or(25.0)
+        })
+    });
+    let timer_mode = move || timer_mode_memo.get();
+    let show_seconds = move || show_seconds_memo.get();
+    let show_today = move || show_today_memo.get();
+    let minutes = move || minutes_memo.get();
 
     let s = move || state.get().unwrap_or_default();
-    let running = move || s().since.is_some();
-    let timer = move || s().timer;
+    let running_memo = computed(move || state.with(|s| s.as_ref().is_some_and(|s| s.since.is_some())));
+    let running = move || running_memo.get();
+    let timer = move || state.with(|s| s.as_ref().and_then(|s| s.timer.clone()));
+    let ticking = computed(move || state.with(|s| s.as_ref().is_some_and(|s| s.since.is_some() || s.timer.as_ref().is_some_and(|t| !t.done))));
 
-    // Tick once a second while something moves (the display rounds anyway).
+    // Tick once a second ONLY while something moves (zero timers while idle).
     let now = signal(now_ms());
-    set_interval(Duration::from_secs(1), move || {
-        if running() || timer().is_some_and(|t| !t.done) {
-            now.set(now_ms());
-        }
-    });
-    // Catch up at once when it starts or stops, not on the next tick.
     effect(move || {
-        let _ = (running(), timer().map(|t| t.done));
+        let active = ticking.get();
         now.set(now_ms());
+        if active {
+            set_interval(Duration::from_secs(1), move || now.set(now_ms()));
+        }
     });
 
     let elapsed = move || {
@@ -185,11 +199,14 @@ pub fn stopwatch_card(cx: SidebarCx) -> impl IntoElement {
         }
     });
 
-    // Done: the card pulses with the accent until dismissed.
+    // Done: the card pulses with the accent until dismissed (zero timers while not done).
     let pulse = signal(false);
-    set_interval(Duration::from_millis(600), move || {
-        if done() {
-            pulse.update(|p| *p = !*p);
+    let done_memo = computed(done);
+    effect(move || {
+        if done_memo.get() {
+            set_interval(Duration::from_millis(600), move || {
+                pulse.update(|p| *p = !*p);
+            });
         } else if pulse.get_untracked() {
             pulse.set(false);
         }

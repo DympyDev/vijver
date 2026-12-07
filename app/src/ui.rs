@@ -14,6 +14,15 @@ use nsh_core::{TouchEvent, TouchPhase};
 thread_local! {
     static THEME: Cell<Option<Signal<Theme>>> = const { Cell::new(None) };
     static PROGRESS: Cell<Option<Signal<f32>>> = const { Cell::new(None) };
+    /// One app-lifetime detached reactive owner on the UI thread, reused instead of
+    /// leaking a new `Owner::detached()` on every timer or icon load.
+    static DETACHED: RefCell<Option<Owner>> = const { RefCell::new(None) };
+}
+
+/// Run `f` under a shared app-lifetime detached owner (UI thread).
+pub fn detached_run<R>(f: impl FnOnce() -> R) -> R {
+    let owner = DETACHED.with(|d| d.borrow_mut().get_or_insert_with(Owner::detached).clone());
+    owner.run(f)
 }
 
 /// Install the theme signal (once, in the app root) and keep it following
@@ -22,6 +31,12 @@ pub fn install_theme(id: &str) -> Signal<Theme> {
     let t = signal(theme::load(id));
     THEME.with(|c| c.set(Some(t)));
     t
+}
+
+/// Read the current theme in place without cloning it; reading inside a binding
+/// subscribes the binding.
+pub fn with_theme<R>(f: impl FnOnce(&Theme) -> R) -> R {
+    THEME.with(|c| c.get()).expect("theme installed").with(f)
 }
 
 /// The current theme; reading it inside a binding subscribes the binding.
@@ -36,9 +51,9 @@ pub fn set_theme(t: Theme) {
     }
 }
 
-/// One token, as a reactive closure for a style setter.
+/// One token, as a reactive closure for a style setter (reads in place, no Theme clone).
 pub fn tok<T: 'static>(f: impl Fn(&Theme) -> T + 'static) -> impl Fn() -> T + 'static {
-    move || f(&theme())
+    move || with_theme(|t| f(t))
 }
 
 // ---------- collapse (Pond Motion.qml) ----------
@@ -84,6 +99,12 @@ fn running(p: Signal<f32>, run: u64) -> bool {
     ANIMATIONS.with(|a| a.borrow().iter().any(|(s, n)| *s == p && *n == run))
 }
 
+fn finish_run(p: Signal<f32>, run: u64) {
+    ANIMATIONS.with(|a| {
+        a.borrow_mut().retain(|(s, n)| !(*s == p && *n == run));
+    });
+}
+
 /// Animate `p` to `to` over Pond's 300 ms with bezier (0.2, 0, 0, 1), one step per
 /// display frame (NSH's `next_frame`). NSH's own layout animation has preset curves
 /// only, and the cards' two-stage corner and opacity ramps need the progress itself, so
@@ -105,6 +126,7 @@ pub fn animate_progress(p: Signal<f32>, to: f32) {
             let t = (start.elapsed().as_secs_f32() * 1000.0 / total).min(1.0);
             p.set(from + (to - from) * ease(t));
             if t >= 1.0 {
+                finish_run(p, run);
                 return;
             }
         }
@@ -197,18 +219,23 @@ pub fn card_unclipped() -> View {
                 });
             }
         };
-        let on = move || {
-            let t = theme();
-            t.glass && t.card_backdrop && strip.with(|s| s.is_some())
-        };
+        let on = move || with_theme(|t| t.glass && t.card_backdrop) && strip.with(|s| s.is_some());
         let measure2 = measure.clone();
         // A new strip (the sidebar moved, a screen changed): place it again.
         effect(move || {
-            if strip.with(|s| s.is_some()) {
+            if on() {
                 measure2();
             }
         });
-        card = card.on_layout(move |_: &Bounds<Points>| measure()).child(
+        card = card
+            .on_layout(move |_: &Bounds<Points>| {
+                // Skip layout measurements on solid / host-blur themes (avoids spawning
+                // per-card async measure tasks on every frame of collapse animations).
+                if untracked(on) {
+                    measure();
+                }
+            })
+            .child(
             view()
                 .absolute()
                 .inset_0()
@@ -221,7 +248,7 @@ pub fn card_unclipped() -> View {
                 .child(when(
                     move || strip.with(|s| s.is_some()),
                     move || {
-                        image(move || SharedString::from(strip.with(|s| s.as_ref().map(|s| s.url.clone()).unwrap_or_default())))
+                        image(move || strip.with(|s| s.as_ref().map(|s| s.url.clone()).unwrap_or_default()))
                             .absolute()
                             .left(move || px(-at.get().0))
                             .top(move || px(-at.get().1))
@@ -253,18 +280,29 @@ pub fn icon(name: &'static str, size: f32, color: impl IntoReactive<AdaptiveColo
 
 /// An icon as a `data:` URL, in the theme's icon weight (Phosphor's thin to duotone):
 /// compiled in, so a release build needs no files next to it and no `fs` grant. Read
-/// in a reactive closure, it follows a theme change.
-pub fn icon_path(name: &str) -> String {
-    use base64::Engine;
-    let weight = theme().icon_weight.min(crate::icons::WEIGHTS.len() - 1);
-    let svg = crate::icons::ICONS.iter().find(|(n, _)| *n == name).map(|(_, s)| s[weight]).unwrap_or("");
-    format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg))
+/// in a reactive closure, it follows a theme change. Cached per `(weight, name)`.
+pub fn icon_path(name: &str) -> SharedString {
+    thread_local! {
+        static SVG_CACHE: RefCell<HashMap<(usize, String), SharedString>> = RefCell::new(HashMap::new());
+    }
+    let weight = with_theme(|t| t.icon_weight.min(crate::icons::WEIGHTS.len() - 1));
+    SVG_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(url) = cache.get(&(weight, name.to_string())) {
+            return url.clone();
+        }
+        use base64::Engine;
+        let svg = crate::icons::ICONS.iter().find(|(n, _)| *n == name).map(|(_, s)| s[weight]).unwrap_or("");
+        let url = SharedString::from(format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg)));
+        cache.insert((weight, name.to_string()), url.clone());
+        url
+    })
 }
 
 /// Text in the theme's body font and card text colour.
 pub fn label(content: impl IntoReactive<SharedString>) -> Text {
     text(content)
-        .font_family(move || SharedString::from(theme().font))
+        .font_family(move || with_theme(|t| SharedString::from(t.font.clone())))
         .text_color(tok(|t| t.card_text))
 }
 
@@ -515,32 +553,53 @@ pub fn toggle(
 // ---------- app icons ----------
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, VecDeque};
+
+const MAX_THUMBS: usize = 16;
 
 thread_local! {
-    static ICONS: RefCell<Option<Signal<HashMap<String, String>>>> = const { RefCell::new(None) };
-    static ASKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    /// Fine-grained signal per icon key so loading one icon only notifies elements
+    /// showing that icon, and never clones a global HashMap of base64 PNGs.
+    static ICONS: RefCell<HashMap<String, Signal<Option<SharedString>>>> = RefCell::new(HashMap::new());
+    /// Bounded queue of ephemeral `thumb:` keys so screenshot previews don't accumulate forever.
+    static THUMB_KEYS: RefCell<VecDeque<String>> = RefCell::new(VecDeque::new());
 }
 
 /// The PNG data URL of an app icon, loaded once per key off the engine thread.
-pub fn app_icon(key: &str) -> Option<String> {
-    // App-wide: made under no owner, so no row or window that asks first takes it along when it goes.
-    let map = ICONS.with(|c| *c.borrow_mut().get_or_insert_with(|| Owner::detached().run(|| signal(HashMap::new()))));
-    if let Some(url) = map.get().get(key) {
-        return Some(url.clone());
-    }
-    if ASKED.with(|a| a.borrow_mut().insert(key.to_string())) {
+pub fn app_icon(key: &str) -> Option<SharedString> {
+    let (sig, fetch) = ICONS.with(|c| {
+        let mut map = c.borrow_mut();
+        if let Some(&sig) = map.get(key) {
+            return (sig, false);
+        }
+        let sig = detached_run(|| signal(None::<SharedString>));
+        map.insert(key.to_string(), sig);
+        if key.starts_with("thumb:") {
+            THUMB_KEYS.with(|q| {
+                let mut q = q.borrow_mut();
+                q.push_back(key.to_string());
+                while q.len() > MAX_THUMBS {
+                    if let Some(old) = q.pop_front() {
+                        if let Some(old_sig) = map.remove(&old) {
+                            old_sig.set(None);
+                        }
+                    }
+                }
+            });
+        }
+        (sig, true)
+    });
+    if fetch {
         let key = key.to_string();
-        Owner::detached().run(|| spawn(async move {
-            let k = key.clone();
-            if let Ok(Some(url)) = blocking(move || { crate::services::icons::app_icon(k) }).await {
-                map.update(|m| {
-                    m.insert(key, url);
-                });
-            }
-        }));
+        detached_run(|| {
+            spawn(async move {
+                if let Ok(Some(url)) = blocking(move || crate::services::icons::app_icon(key)).await {
+                    sig.set(Some(url));
+                }
+            });
+        });
     }
-    None
+    sig.get()
 }
 
 

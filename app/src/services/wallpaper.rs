@@ -33,8 +33,17 @@ fn path() -> String {
 }
 
 pub fn refresh() {
+    static LAST: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+    let current = path();
+    {
+        let mut last = LAST.lock().unwrap();
+        if last.as_ref().is_some_and(|(p, at)| *p == current && at.elapsed() < std::time::Duration::from_millis(500)) {
+            return;
+        }
+        *last = Some((current.clone(), std::time::Instant::now()));
+    }
     let revision = REVISION.fetch_add(1, Ordering::SeqCst) + 1;
-    state::publish("wallpaper", &WallpaperState { path: path(), revision });
+    state::publish("wallpaper", &WallpaperState { path: current, revision });
 }
 
 pub fn init() {
@@ -125,19 +134,29 @@ fn blur(px: &mut [f32], w: usize, h: usize, sigma: f32) {
 }
 
 fn box_pass(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: isize, horizontal: bool) {
-    let (len, lines) = if horizontal { (w, h) } else { (h, w) };
-    let at = |line: usize, i: isize| -> usize {
-        let i = i.clamp(0, len as isize - 1) as usize;
-        if horizontal { line * w + i } else { i * w + line }
-    };
-    let n = (2 * r + 1) as f32;
+    let (len, lines, step_line, step_i) = if horizontal { (w, h, w * 3, 3) } else { (h, w, 3, w * 3) };
+    let max_i = len as isize - 1;
+    let inv_n = 1.0 / (2 * r + 1) as f32;
     for line in 0..lines {
-        for c in 0..3 {
-            let mut sum: f32 = (-r..=r).map(|i| src[at(line, i) * 3 + c]).sum();
-            for i in 0..len as isize {
-                dst[at(line, i) * 3 + c] = sum / n;
-                sum += src[at(line, i + r + 1) * 3 + c] - src[at(line, i - r) * 3 + c];
-            }
+        let base = line * step_line;
+        let idx = |i: isize| base + (i.clamp(0, max_i) as usize) * step_i;
+        let (mut sr, mut sg, mut sb) = (0.0f32, 0.0f32, 0.0f32);
+        for i in -r..=r {
+            let p = idx(i);
+            sr += src[p];
+            sg += src[p + 1];
+            sb += src[p + 2];
+        }
+        for i in 0..len as isize {
+            let d = base + (i as usize) * step_i;
+            dst[d] = sr * inv_n;
+            dst[d + 1] = sg * inv_n;
+            dst[d + 2] = sb * inv_n;
+            let add = idx(i + r + 1);
+            let sub = idx(i - r);
+            sr += src[add] - src[sub];
+            sg += src[add + 1] - src[sub + 1];
+            sb += src[add + 2] - src[sub + 2];
         }
     }
 }
@@ -388,17 +407,28 @@ fn render_gradient(spec: &str, w: u32, h: u32) -> Option<Vec<u8>> {
 }
 
 /// A small picture of the suggestion for the Appearance page, as `ui::app_icon` takes
-/// it: a data URL for a gradient, the shell's thumbnail key for a file (a link's once
-/// it's downloaded; until you use it, nothing is fetched).
+/// it: a data URL for a gradient (cached), the shell's thumbnail key for a file (a link's
+/// once it's downloaded; until you use it, nothing is fetched).
 pub fn thumbnail_key(s: &Suggestion) -> Option<String> {
+    static GRADIENT_THUMBS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+        std::sync::LazyLock::new(Default::default);
     match s {
         Suggestion::File(p) => Some(format!("thumb:{}", p.display())),
         Suggestion::Url(u) => downloaded(u).map(|p| format!("thumb:{}", p.display())),
         Suggestion::Gradient(g) => {
+            if let Some(url) = GRADIENT_THUMBS.lock().unwrap().get(g).cloned() {
+                return Some(url);
+            }
             use base64::Engine;
             let (w, h) = (160, 100);
             let png = crate::services::icons::encode_png(w, h, &render_gradient(g, w, h)?).ok()?;
-            Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))
+            let url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png));
+            let mut cache = GRADIENT_THUMBS.lock().unwrap();
+            if cache.len() >= 32 {
+                cache.clear();
+            }
+            cache.insert(g.clone(), url.clone());
+            Some(url)
         }
     }
 }

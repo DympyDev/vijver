@@ -68,7 +68,9 @@ fn foreground_layout() -> (isize, HKL) {
 pub fn init() {
     std::thread::spawn(move || {
         let mut last: Option<(isize, HKL)> = None;
-        let mut published: Option<KeyboardState> = None;
+        let mut cached_list: Vec<HKL> = Vec::new();
+        let mut cached_names: Vec<String> = Vec::new();
+        let mut published_index: Option<usize> = None;
         loop {
             let list = layouts();
             if list.len() < 2 {
@@ -82,14 +84,19 @@ pub fn init() {
                 continue;
             }
             let index = list.iter().position(|h| *h == hkl).unwrap_or(0);
-            let s = KeyboardState { layouts: names(&list), index };
-            if published.as_ref() != Some(&s) {
-                state::publish("keyboard", &s);
-                published = Some(s.clone());
+            // Only call LCIDToLocaleName / GetLocaleInfoEx when the installed layout list changes.
+            let list_changed = list != cached_list;
+            if list_changed {
+                cached_names = names(&list);
+                cached_list = list;
+            }
+            if list_changed || published_index != Some(index) {
+                state::publish("keyboard", &KeyboardState { layouts: cached_names.clone(), index });
+                published_index = Some(index);
             }
             if let Some((last_fg, last_hkl)) = last {
                 if last_fg == fg && last_hkl != hkl {
-                    shell::osd::show("keyboard", s.layouts.len());
+                    shell::osd::show("keyboard", cached_names.len());
                 }
             }
             last = Some((fg, hkl));

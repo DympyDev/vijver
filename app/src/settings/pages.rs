@@ -21,9 +21,49 @@ fn set_config(key: &'static str, value: toml_edit::Item) {
 
 // ---------- Appearance ----------
 
-/// A small sidebar drawn with theme `t`'s own tokens: the panel behind, three cards and
-/// the accent (without the wallpaper behind it).
-pub(super) fn preview(t: Theme, selected: bool) -> View {
+/// A small sidebar drawn with a reactive theme signal/memo, so live edits in the
+/// theme editor update colours in place without tearing down the preview tree.
+pub(super) fn preview_live(t: Memo<Theme>) -> View {
+    let card = move |h: f32| {
+        view()
+            .w(px(52.0))
+            .h(px(h))
+            .rounded(move || px(t.with(|t| t.card_radius) / 3.0))
+            .bg(move || t.with(|t| t.card_fill))
+            .border_1()
+            .border_color(move || t.with(|t| t.card_outline))
+    };
+    view()
+        .w(px(160.0))
+        .h(px(100.0))
+        .rounded(px(10.0))
+        .overflow_hidden()
+        .bg(move || t.with(|t| if t.panel_gradient.is_empty() { t.panel_fill } else { t.panel_gradient[0] }))
+        .border_1()
+        .border_color(move || t.with(|t| t.panel_outline))
+        .flex_row()
+        .p(px(8.0))
+        .gap(px(10.0))
+        .child(
+            view()
+                .gap(px(4.0))
+                .child(card(24.0).child(view().m(px(5.0)).w(px(26.0)).h(px(6.0)).rounded(px(3.0)).bg(move || t.with(|t| t.card_text))))
+                .child(card(30.0))
+                .child(card(16.0)),
+        )
+        .child(
+            view()
+                .flex_1()
+                .gap(px(6.0))
+                .pt(px(4.0))
+                .child(view().w(px(60.0)).h(px(6.0)).rounded(px(3.0)).bg(move || t.with(|t| fade(t.panel_text, 0.7))))
+                .child(view().w(px(40.0)).h(px(6.0)).rounded(px(3.0)).bg(move || t.with(|t| fade(t.panel_text, 0.35))))
+                .child(view().mt(px(10.0)).w(px(34.0)).h(px(14.0)).rounded(px(7.0)).bg(move || t.with(|t| t.accent))),
+        )
+}
+
+/// A small sidebar drawn with theme `t`'s own tokens, with a reactive `selected` border.
+pub(super) fn preview_selectable(t: Theme, selected: impl Fn() -> bool + Copy + 'static) -> View {
     let card = |h: f32| {
         view()
             .w(px(52.0))
@@ -34,14 +74,16 @@ pub(super) fn preview(t: Theme, selected: bool) -> View {
             .border_color(t.card_outline)
     };
     let fill = if t.panel_gradient.is_empty() { t.panel_fill } else { t.panel_gradient[0] };
+    let accent = t.accent;
+    let outline = t.panel_outline;
     view()
         .w(px(160.0))
         .h(px(100.0))
         .rounded(px(10.0))
         .overflow_hidden()
         .bg(fill)
-        .border(px(if selected { 2.0 } else { 1.0 }))
-        .border_color(if selected { t.accent } else { t.panel_outline })
+        .border(move || px(if selected() { 2.0 } else { 1.0 }))
+        .border_color(move || if selected() { accent } else { outline })
         .flex_row()
         .p(px(8.0))
         .gap(px(10.0))
@@ -55,6 +97,12 @@ pub(super) fn preview(t: Theme, selected: bool) -> View {
                 .child(view().w(px(40.0)).h(px(6.0)).rounded(px(3.0)).bg(fade(t.panel_text, 0.35)))
                 .child(view().mt(px(10.0)).w(px(34.0)).h(px(14.0)).rounded(px(7.0)).bg(t.accent)),
         )
+}
+
+/// A small sidebar drawn with theme `t`'s own tokens: the panel behind, three cards and
+/// the accent (without the wallpaper behind it).
+pub(super) fn preview(t: Theme, selected: bool) -> View {
+    preview_selectable(t, move || selected)
 }
 
 /// A theme a link offers (services/theme_install.rs): its tile, its name and what it
@@ -180,11 +228,10 @@ fn theme_grid(config: ReadSignal<Option<Config>>, light_slot: Signal<bool>, edit
                             };
                             set_config(key, toml_edit::value(id.clone()));
                         })
-                        .child(when(current.clone(), {
-                            let t = t.clone();
-                            move || preview(t.clone(), true)
-                        }))
-                        .child(when(move || !current(), move || preview(t.clone(), false))),
+                        .child({
+                            let current = computed(current);
+                            preview_selectable(t, move || current.get())
+                        }),
                 )
                 .child(
                     view()
@@ -335,12 +382,13 @@ pub fn appearance(navigate: impl Fn(&'static str) + Copy + 'static, edit: impl F
 fn theme_history() -> View {
     use crate::services::theme_install::{self, Installed};
     let revision = hub::subscribe::<u64>("themes-revision");
-    let entries = move || {
+    let entries_memo = computed(move || {
         let _ = revision.get();
         theme_install::history()
-    };
+    });
+    let entries = move || entries_memo.get();
     let expanded = signal(false);
-    let summary = move || match entries().len() {
+    let summary = move || match entries_memo.with(|e| e.len()) {
         1 => "1 theme".to_string(),
         n => format!("{n} themes"),
     };
@@ -400,7 +448,7 @@ fn theme_history() -> View {
                 .into_element(),
         ),
     )
-    .hide_if(move || entries().is_empty())
+    .hide_if(move || entries_memo.with(|e| e.is_empty()))
 }
 
 /// The theme on screen's suggested wallpaper (its `"wallpaper"`): a thumbnail and Use,
@@ -418,7 +466,7 @@ fn suggested_wallpaper() -> View {
             let _ = current.get();
             wallpaper::thumbnail_key(&s).and_then(|k| app_icon(&k))
         }
-        Some(s) => wallpaper::thumbnail_key(&s),
+        Some(s) => wallpaper::thumbnail_key(&s).map(SharedString::from),
         None => None,
     };
     let control = view()

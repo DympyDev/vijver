@@ -214,8 +214,7 @@ fn field_for(widget: String, setting: Setting, config: ReadSignal<Option<Config>
             let w = widget.clone();
             let key = setting.key.clone();
             let (w2, s2) = (widget.clone(), setting.clone());
-            let cur = move || widgets::value(&config.get().unwrap_or_default(), &w2, &s2).as_str().unwrap_or("").to_string();
-            let placeholder: &'static str = Box::leak(placeholder.into_boxed_str());
+            let cur = move || config.with(|c| widgets::value(c.as_ref().unwrap_or(&Config::default()), &w2, &s2).as_str().unwrap_or("").to_string());
             view().w(px(220.0)).child(field(cur, placeholder, move |v| widgets::set(&w, &key, toml_edit::value(v.trim())))).into_element()
         }
         Kind::Apps { max } => {
@@ -723,28 +722,47 @@ pub fn sidebar_page(open_widget: impl Fn(String) + Copy + 'static, height: f32) 
     let c = move || config.get().unwrap_or_default();
     let query = signal(String::new());
     let widgets_revision = hub::subscribe::<u64>("widgets-revision");
-    // Installed or removed widgets show up at once.
-    let all = move || {
+    // Memoized so searching widgets doesn't re-scan the widgets directory & parse every
+    // widget.json on every keystroke.
+    let all_memo = computed(move || {
         let _ = widgets_revision.get();
-        widgets::all(&c())
-    };
+        config.with(|c| match c {
+            Some(c) => widgets::all(c),
+            None => widgets::all(&Config::default()),
+        })
+    });
+    let stacks_memo = computed(move || {
+        all_memo.with(|all| {
+            config.with(|c| match c {
+                Some(c) => stacks(c, all),
+                None => stacks(&Config::default(), all),
+            })
+        })
+    });
     let stack = move |bottom: bool| {
-        let all = all();
-        let (top, low) = stacks(&c(), &all);
-        let names = if bottom { low } else { top };
-        names.iter().filter_map(|n| all.iter().find(|w| &w.name == n).cloned()).collect::<Vec<_>>()
+        all_memo.with(|all| {
+            stacks_memo.with(|(top, low)| {
+                let names = if bottom { low } else { top };
+                names.iter().filter_map(|n| all.iter().find(|w| &w.name == n).cloned()).collect::<Vec<_>>()
+            })
+        })
     };
     let available = move || {
-        let all = all();
-        let (top, bottom) = stacks(&c(), &all);
         let q = query.get();
-        // Not-installed ones come from From Vijver, below.
-        all.into_iter().filter(|w| !w.missing && !top.contains(&w.name) && !bottom.contains(&w.name) && matches(w, &q)).collect::<Vec<_>>()
+        all_memo.with(|all| {
+            stacks_memo.with(|(top, bottom)| {
+                // Not-installed ones come from From Vijver, below.
+                all.iter()
+                    .filter(|w| !w.missing && !top.contains(&w.name) && !bottom.contains(&w.name) && matches(w, &q))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+        })
     };
     let hidden_count = move || {
-        let all = all();
-        let (top, bottom) = stacks(&c(), &all);
-        all.iter().filter(|w| !top.contains(&w.name) && !bottom.contains(&w.name)).count()
+        all_memo.with(|all| {
+            stacks_memo.with(|(top, bottom)| all.iter().filter(|w| !top.contains(&w.name) && !bottom.contains(&w.name)).count())
+        })
     };
 
     // A widget in the sidebar: its name (opens its page), order arrows, remove.

@@ -114,7 +114,7 @@ impl Kind {
     }
 
     /// The process that tells it's running (auto-detection).
-    fn process(self) -> Option<&'static str> {
+    const fn process(self) -> Option<&'static str> {
         match self {
             Kind::Leopard => Some("leopardwm.exe"),
             Kind::Glaze => Some("glazewm.exe"),
@@ -139,6 +139,7 @@ impl Kind {
 
 /// The adapter `window_manager` asks for: a named one, or with "auto" the first of the
 /// tiling WMs whose process runs, else Windows desktops.
+#[cfg(test)]
 fn wanted(setting: &str, running: &HashSet<String>) -> Kind {
     if let Some(k) = Kind::from_id(setting) {
         return k;
@@ -149,8 +150,23 @@ fn wanted(setting: &str, running: &HashSet<String>) -> Kind {
         .unwrap_or(Kind::Windows)
 }
 
-fn running_processes() -> HashSet<String> {
-    super::procs::table().into_values().map(|(_, exe)| exe.to_lowercase()).collect()
+/// Resolve the wanted adapter without snapshotting all processes unless `setting == "auto"`,
+/// and without allocating per-process Strings when auto-detecting.
+fn resolve_wanted(setting: &str) -> Kind {
+    if let Some(k) = Kind::from_id(setting) {
+        return k;
+    }
+    let mut kinds = [Kind::Windows; Kind::ALL.len()];
+    let mut procs = [""; Kind::ALL.len()];
+    let mut n = 0;
+    for k in Kind::ALL {
+        if let Some(p) = k.process() {
+            kinds[n] = k;
+            procs[n] = p;
+            n += 1;
+        }
+    }
+    super::procs::first_running(&procs[..n]).map(|i| kinds[i]).unwrap_or(Kind::Windows)
 }
 
 /// The folder of a running process's exe (a WM's CLI sits next to it).
@@ -270,6 +286,9 @@ pub fn unavailable(generation: u64) {
     }
     let view = {
         let mut s = shared().lock().unwrap();
+        if !s.available && s.snapshot.monitors.is_empty() && hub::with::<WorkspacesState, _>("workspaces", |w| w.is_some_and(|w| !w.available && w.manager == s.kind.unwrap_or(Kind::Windows).id())) {
+            return;
+        }
         s.available = false;
         s.snapshot = Snapshot::default();
         s.view()
@@ -340,8 +359,8 @@ pub fn init() {
     std::thread::spawn(move || {
         let mut active: Option<Kind> = None;
         loop {
-            let setting = hub::get::<crate::config::Config>("config").map(|c| c.window_manager).unwrap_or_else(|| "auto".into());
-            let want = wanted(&setting, &running_processes());
+            let setting = crate::config::with(|c| c.window_manager.clone());
+            let want = resolve_wanted(&setting);
             if active != Some(want) {
                 let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
                 {

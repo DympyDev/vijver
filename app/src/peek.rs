@@ -73,7 +73,7 @@ pub fn row_enter(cx: SidebarCx, device: String, index: usize, row_top: f32) {
         s.set(Some(peek));
         return;
     }
-    Owner::detached().run(|| {
+    detached_run(|| {
         set_timeout(DELAY, move || {
             if GENERATION.with(|g| g.get()) == generation && ON_ROW.with(|r| r.get()) {
                 state().set(Some(peek));
@@ -97,7 +97,7 @@ pub fn close() {
 
 fn close_later() {
     let generation = bump();
-    Owner::detached().run(|| {
+    detached_run(|| {
         set_timeout(GRACE, move || {
             if GENERATION.with(|g| g.get()) == generation && !ON_ROW.with(|r| r.get()) && !ON_PEEK.with(|p| p.get()) {
                 state().set(None);
@@ -153,7 +153,7 @@ fn window_row(w: ReadSignal<WindowView>, focused: impl Fn() -> Option<isize> + C
         .on_press(move || {
             focus(hwnd());
             // After this press is done: it closes the window it's in.
-            Owner::detached().run(|| {
+            detached_run(|| {
                 set_timeout(Duration::from_millis(30), close);
             });
         })

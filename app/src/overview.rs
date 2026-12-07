@@ -169,7 +169,7 @@ fn act(what: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'stat
         }
     });
     // After this press is done: it closes the window it's in.
-    Owner::detached().run(|| {
+    detached_run(|| {
         set_timeout(Duration::from_millis(30), hide);
     });
 }
@@ -570,11 +570,14 @@ fn thumb(v: ReadSignal<WindowView>, ws: usize, ctx: Ctx, last: impl Fn() -> Opti
                         return;
                     }
                     let dest = ctx.geo.with(|g| g.as_ref().and_then(|g| destination(g, hwnd, x, y)));
-                    ctx.drag.update(|d| {
-                        if let Some(d) = d {
-                            d.dest = dest;
-                        }
-                    });
+                    // Only mutate & notify `ctx.drag` when the drop target slot actually changes.
+                    if ctx.drag.with_untracked(|d| d.as_ref().is_some_and(|d| d.dest != dest)) {
+                        ctx.drag.update(|d| {
+                            if let Some(d) = d {
+                                d.dest = dest;
+                            }
+                        });
+                    }
                 }
                 TouchPhase::End | TouchPhase::Cancel => {
                     let pressed = ctx.press.get_untracked();

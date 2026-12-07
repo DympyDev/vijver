@@ -57,17 +57,30 @@ fn name_tip(name: String) -> AnyElement {
 
 pub fn profiles_card() -> impl IntoElement {
     let config = hub::subscribe::<Config>("config");
-    let sidebar = move || config.get().unwrap_or_default().sidebar;
-    let names = move || sidebar().profile_names();
-    let active = move || sidebar().profile;
-    let list = move || {
-        config.get().and_then(|c| c.widgets.get("profiles").and_then(|t| t.get("layout")).and_then(|v| v.as_str().map(str::to_string))).as_deref() == Some("list")
-    };
+    let names_memo = computed(move || {
+        config.with(|c| match c {
+            Some(c) => c.sidebar.profile_names(),
+            None => crate::config::SidebarConfig::default().profile_names(),
+        })
+    });
+    let active_memo = computed(move || {
+        config.with(|c| c.as_ref().map(|c| c.sidebar.profile.clone()).unwrap_or_else(|| "Default".into()))
+    });
+    let list_memo = computed(move || {
+        config.with(|c| {
+            c.as_ref()
+                .and_then(|c| c.widgets.get("profiles").and_then(|t| t.get("layout")).and_then(|v| v.as_str()))
+                == Some("list")
+        })
+    });
+    let names = move || names_memo.get();
+    let active = move || active_memo.get();
+    let list = move || list_memo.get();
     let wp = move || collapse_width(progress());
     let hp = move || collapse_height(progress());
     let folded = move || wp() > 0.6;
     let height = move || {
-        let n = names().len();
+        let n = names_memo.with(|v| v.len());
         let expanded = if list() { 8.0 + ROW * n as f32 + 8.0 } else { strip_height(n) };
         lerp(expanded, 8.0 + n as f32 * 40.0, hp())
     };

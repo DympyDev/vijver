@@ -61,13 +61,18 @@ fn worker(rx: Receiver<String>) {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
     let mut index: Option<index::Session> = None;
+    let mut last_published = FileResults::default();
     while let Ok(mut query) = rx.recv() {
         // Only the latest: what was typed meanwhile replaces it.
         while let Ok(newer) = rx.try_recv() {
             query = newer;
         }
         if query.chars().count() < 2 {
-            hub::publish("file-search", &FileResults { query, ..Default::default() });
+            let empty = FileResults { query, ..Default::default() };
+            if last_published != empty {
+                hub::publish("file-search", &empty);
+                last_published = empty;
+            }
             continue;
         }
         let started = Instant::now();
@@ -96,7 +101,11 @@ fn worker(rx: Receiver<String>) {
             }
         };
         log::debug!("file search ({source}): {} hits for {query:?} in {} ms", hits.len(), started.elapsed().as_millis());
-        hub::publish("file-search", &FileResults { query, hits, source: source.into() });
+        let next = FileResults { query, hits, source: source.into() };
+        if last_published != next {
+            hub::publish("file-search", &next);
+            last_published = next;
+        }
     }
 }
 
@@ -111,16 +120,16 @@ fn noise(path: &str) -> bool {
     lower.split('\\').any(|part| part == "appdata" || part == "node_modules" || part == "$recycle.bin" || (part.starts_with('.') && part.len() > 1))
 }
 
-/// How well `name` matches every word of `query`: 0 the whole name (without its
-/// extension), 1 its start, 2 a word's start, 3 anywhere; None if a word is missing.
-fn match_class(name: &str, query: &str) -> Option<u8> {
+/// How well `name` matches every pre-lowercased word of `words`: 0 the whole name
+/// (without its extension), 1 its start, 2 a word's start, 3 anywhere; None if a word
+/// is missing.
+fn match_class_words(name: &str, words: &[&str]) -> Option<u8> {
     let name = name.to_lowercase();
     let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
-    let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
     let mut worst = 0;
     for (i, w) in words.iter().enumerate() {
-        let at = name.find(w.as_str())?;
-        let class = if words.len() == 1 && (stem == w || name == *w) {
+        let at = name.find(*w)?;
+        let class = if words.len() == 1 && (stem == *w || name == *w) {
             0
         } else if at == 0 && i == 0 {
             1
@@ -134,8 +143,17 @@ fn match_class(name: &str, query: &str) -> Option<u8> {
     Some(worst)
 }
 
+#[cfg(test)]
+fn match_class(name: &str, query: &str) -> Option<u8> {
+    let q_lower = query.to_lowercase();
+    let words: Vec<&str> = q_lower.split_whitespace().collect();
+    match_class_words(name, &words)
+}
+
 fn rank(query: &str, hits: Vec<FileHit>) -> Vec<FileHit> {
-    let mut scored: Vec<(u8, FileHit)> = hits.into_iter().filter(|h| !noise(&h.path)).filter_map(|h| match_class(&h.name, query).map(|c| (c, h))).collect();
+    let q_lower = query.to_lowercase();
+    let words: Vec<&str> = q_lower.split_whitespace().collect();
+    let mut scored: Vec<(u8, FileHit)> = hits.into_iter().filter(|h| !noise(&h.path)).filter_map(|h| match_class_words(&h.name, &words).map(|c| (c, h))).collect();
     scored.sort_by(|(ca, a), (cb, b)| ca.cmp(cb).then(b.modified.cmp(&a.modified)).then(a.name.len().cmp(&b.name.len())));
     scored.into_iter().map(|(_, h)| h).take(LIMIT).collect()
 }

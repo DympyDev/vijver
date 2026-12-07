@@ -15,60 +15,69 @@ pub fn score(query: &str, text: &str) -> f32 {
     if q.is_empty() {
         return 0.0;
     }
+    score_lower(&q, text)
+}
+
+fn score_lower(q: &str, text: &str) -> f32 {
     let t = text.to_lowercase();
     let len = t.chars().count() as f32;
     if t == q {
         return 1000.0;
     }
-    if t.starts_with(&q) {
+    if t.starts_with(q) {
         return 900.0 - len * 0.5;
     }
-    let words: Vec<&str> = text.split(is_word_sep).filter(|w| !w.is_empty()).collect();
-    if words.iter().any(|w| w.to_lowercase().starts_with(&q)) {
+    if t.split(is_word_sep).any(|w| !w.is_empty() && w.starts_with(q)) {
         return 800.0 - len * 0.5;
     }
     // Camel humps count as word starts too ("GitKraken" → "gk").
-    let initials: String = words
-        .iter()
-        .map(|w| {
-            let mut c = w.chars();
-            let first = c.next().map(String::from).unwrap_or_default();
-            first + &c.filter(|ch| ch.is_uppercase()).collect::<String>()
-        })
-        .collect::<String>()
-        .to_lowercase();
-    if initials.starts_with(&q) {
+    let mut initials = String::new();
+    for w in text.split(is_word_sep).filter(|w| !w.is_empty()) {
+        let mut chars = w.chars();
+        if let Some(first) = chars.next() {
+            for lc in first.to_lowercase() {
+                initials.push(lc);
+            }
+            for ch in chars {
+                if ch.is_uppercase() {
+                    for lc in ch.to_lowercase() {
+                        initials.push(lc);
+                    }
+                }
+            }
+        }
+    }
+    if initials.starts_with(q) {
         return 700.0 - len * 0.5;
     }
-    if let Some(at) = t.find(&q) {
+    if let Some(at) = t.find(q) {
         return 600.0 - t[..at].chars().count() as f32 - len * 0.1;
     }
-    let tc: Vec<char> = t.chars().collect();
-    let (mut from, mut gaps, mut last) = (0usize, 0usize, None::<usize>);
+    let mut t_chars = t.chars().enumerate();
+    let (mut gaps, mut last) = (0usize, None::<usize>);
     for ch in q.chars().filter(|c| *c != ' ') {
-        let Some(found) = tc[from..].iter().position(|c| *c == ch).map(|p| p + from) else { return -1.0 };
+        let Some((found, _)) = t_chars.find(|(_, c)| *c == ch) else { return -1.0 };
         if let Some(l) = last {
             gaps += found - l - 1;
         }
         last = Some(found);
-        from = found + 1;
     }
     (400.0 - gaps as f32 * 6.0 - len * 0.1).max(1.0)
 }
 
 /// Every space-separated term must match; the item scores its weakest term.
 pub fn score_all(query: &str, fields: &[&str]) -> f32 {
-    let terms: Vec<&str> = query.split_whitespace().collect();
-    if terms.is_empty() {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
         return 0.0;
     }
-    let best = |q: &str| fields.iter().filter(|f| !f.is_empty()).map(|f| score(q, f)).fold(-1.0f32, f32::max);
-    let whole = best(query);
+    let best = |term: &str| fields.iter().filter(|f| !f.is_empty()).map(|f| score_lower(term, f)).fold(-1.0f32, f32::max);
+    let whole = best(&q);
     if whole >= 0.0 {
         return whole + 50.0;
     }
     let mut worst = f32::INFINITY;
-    for term in terms {
+    for term in q.split_whitespace() {
         let b = best(term);
         if b < 0.0 {
             return -1.0;
@@ -78,13 +87,22 @@ pub fn score_all(query: &str, fields: &[&str]) -> f32 {
     worst
 }
 
-/// Frecency bonus from the launch history.
-pub fn boost(usage: Option<&Use>) -> f32 {
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Frecency bonus from the launch history, given a pre-fetched Unix timestamp `now`.
+pub fn boost_at(usage: Option<&Use>, now: u64) -> f32 {
     let Some(u) = usage else { return 0.0 };
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let age_days = now.saturating_sub(u.last) as f32 / 86_400.0;
     let recency = if age_days < 1.0 { 40.0 } else if age_days < 7.0 { 20.0 } else if age_days < 30.0 { 8.0 } else { 0.0 };
     ((u.count as f32) + 1.0).log2() * 30.0 + recency
+}
+
+/// Frecency bonus from the launch history.
+#[allow(dead_code)]
+pub fn boost(usage: Option<&Use>) -> f32 {
+    boost_at(usage, now_secs())
 }
 
 // ---------- calculator ----------

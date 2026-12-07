@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -67,6 +67,7 @@ pub struct InstallsState {
 }
 
 static STATE: Mutex<Option<InstallsState>> = Mutex::new(None);
+static TTL_WAKE: Condvar = Condvar::new();
 
 fn update(f: impl FnOnce(&mut InstallsState)) {
     let next = {
@@ -77,6 +78,7 @@ fn update(f: impl FnOnce(&mut InstallsState)) {
         if *s == before {
             return;
         }
+        TTL_WAKE.notify_one();
         s.clone()
     };
     state::publish("installs", &next);
@@ -364,12 +366,25 @@ pub fn init() {
             std::thread::sleep(CHECK_EVERY);
         }
     });
-    // Finished jobs expire (Pond: 30 s after finishing).
+    // Finished jobs expire (Pond: 30 s after finishing); blocks on Condvar when none exist.
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(1));
+        let wait = {
+            let mut g = STATE.lock().unwrap();
+            loop {
+                let earliest = g.as_ref().and_then(|s| s.jobs.iter().filter_map(|j| j.finished).min());
+                match earliest {
+                    Some(t) => break t,
+                    None => g = TTL_WAKE.wait(g).unwrap(),
+                }
+            }
+        };
         let ttl = finished_ttl();
-        if snapshot().jobs.iter().any(|j| j.finished.is_some_and(|t| t.elapsed() >= ttl)) {
+        let elapsed = wait.elapsed();
+        if elapsed >= ttl {
             update(|s| s.jobs.retain(|j| !j.finished.is_some_and(|t| t.elapsed() >= ttl)));
+        } else {
+            let g = STATE.lock().unwrap();
+            let _ = TTL_WAKE.wait_timeout(g, ttl - elapsed).unwrap();
         }
     });
 }
@@ -434,25 +449,36 @@ pub fn updates_start(ids: Vec<String>) -> Result<(), String> {
     std::thread::spawn(move || {
         let process = HANDLE(process as *mut _);
         let name = |id: &str| packages.iter().find(|p| p.id == id).map(|p| p.name.clone()).unwrap_or_else(|| id.to_string());
-        let mut read = 0usize;
+        use std::io::{Seek, SeekFrom};
+        let mut read = 0u64;
+        let mut partial = String::new();
         let mut installed: Vec<String> = vec![];
         loop {
             let done = unsafe { WaitForSingleObject(process, 300) } == WAIT_OBJECT_0;
-            // Apply whole new lines (the worker may be mid-write).
-            if let Ok(text) = std::fs::read_to_string(&events) {
-                if let Some(end) = text.get(read..).and_then(|t| t.rfind('\n')).map(|i| read + i + 1) {
-                    for line in text[read..end].lines() {
-                        let Ok(ev) = serde_json::from_str::<WorkerEvent>(line) else { continue };
-                        let message = if ev.status == "failed" { format!("winget exit code {:#x}", ev.code as u32) } else { String::new() };
-                        let _ = set_job(&format!("winget:{}", ev.id), &name(&ev.id), &ev.status, ev.percent, &message);
-                        if ev.status == "installed" {
-                            installed.push(ev.id.clone());
-                        }
-                        if ev.status != "installing" {
-                            log::info!("installs: {} {}{}", ev.id, ev.status, if message.is_empty() { String::new() } else { format!(" ({message})") });
+            // Read only newly appended bytes from the events file instead of re-reading from 0.
+            if let Ok(mut f) = std::fs::File::open(&events) {
+                if f.seek(SeekFrom::Start(read)).is_ok() {
+                    let mut chunk = String::new();
+                    if let Ok(n) = f.read_to_string(&mut chunk)
+                        && n > 0
+                    {
+                        read += n as u64;
+                        partial.push_str(&chunk);
+                        if let Some(end) = partial.rfind('\n').map(|i| i + 1) {
+                            for line in partial[..end].lines() {
+                                let Ok(ev) = serde_json::from_str::<WorkerEvent>(line) else { continue };
+                                let message = if ev.status == "failed" { format!("winget exit code {:#x}", ev.code as u32) } else { String::new() };
+                                let _ = set_job(&format!("winget:{}", ev.id), &name(&ev.id), &ev.status, ev.percent, &message);
+                                if ev.status == "installed" {
+                                    installed.push(ev.id.clone());
+                                }
+                                if ev.status != "installing" {
+                                    log::info!("installs: {} {}{}", ev.id, ev.status, if message.is_empty() { String::new() } else { format!(" ({message})") });
+                                }
+                            }
+                            partial.drain(..end);
                         }
                     }
-                    read = end;
                 }
             }
             if done {
