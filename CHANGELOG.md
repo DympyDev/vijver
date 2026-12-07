@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-07
+
 ### Changed
 - Much less work while idle: background services (weather, system monitor, widget backends, file watcher, stopwatch, installs and hover network rates) now sleep until a setting, event or timer wakes them instead of polling. Wi-Fi scans and Bluetooth paired-device refreshes run only while their popups are open, and the clock shares one minute-aligned timer across screens.
 - Faster launcher and smoother Settings: launcher search, app enumeration, and widget catalog search cache their data and avoid redundant disk reads and allocations on arrow-key navigation or typing. The theme editor updates its live preview in place without remounting as sliders move, and built-in sidebar cards keep their state when a third-party widget reloads.
