@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-08
+
 ### Added
 - Flyout panels for third-party widgets: declare `"panel": { "entry": "panel.tsx", "width": 360, "height": 420 }` in `widget.json`, open or close it beside the card with `host.post("panel", "toggle")` (or by clicking the collapsed card), and share live state between the card and panel with `host.post("sync", …)`. Panels use the theme's `panel-*` tokens, size themselves dynamically, and are checked and compiled by `vijver widget check` and `pack`.
 
