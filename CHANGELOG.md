@@ -5,6 +5,7 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 ## [Unreleased]
 
 ### Added
+- Claude Code 1.1.0: the card counts the sessions working and waiting for you, the sub-agents running and today's tokens (from Claude Code's transcripts on this PC: output and total), and a click opens a panel with every recent session, its state, project and branch, when it last did something, its model, its tokens today and its running sub-agents. Click a session there to open it, as before. On a Vijver without panels the card lists the sessions as it did.
 - Widgets can tell whether their card shows: `host.params.visible` and `host.on("visible", …)`, so they can pause costly work while the sidebar is collapsed.
 
 ### Fixed

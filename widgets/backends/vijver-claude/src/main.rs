@@ -7,8 +7,9 @@
 //!   (https://vijver-shell.app/build/widget-api/#programs-and-backends):
 //!   - in: `settings` (`recent` hours, `max` sessions, `hooks` on or off) and the
 //!     request `open` (`{ id }`);
-//!   - out: `state` every few seconds when it changed: `{ available, sessions, hooks:
-//!     { installed, current } }`, and the reply to `open` (what it did, or why not).
+//!   - out: `state` every few seconds when it changed: `{ available, sessions, counts,
+//!     usage, hooks: { installed, current } }`, and the reply to `open` (what it did,
+//!     or why not). `usage` is today's tokens (usage.rs), counted every 30 s.
 //!
 //! The `hooks` setting installs or removes the hooks when it changes. The value last
 //! applied is kept in `data\hooks.txt`, so an unchanged setting leaves Claude Code's
@@ -17,6 +18,7 @@
 mod hooks;
 mod procs;
 mod sessions;
+mod usage;
 
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -26,6 +28,8 @@ use serde_json::{Value, json};
 
 /// How often the transcripts are looked at.
 const TICK: Duration = Duration::from_secs(3);
+/// How often today's tokens are counted again (a walk over every transcript of today).
+const USAGE_EVERY: Duration = Duration::from_secs(30);
 
 fn send(message: Value) {
     let mut out = std::io::stdout().lock();
@@ -116,6 +120,9 @@ fn main() {
 
     let mut settings = Settings::from(&json!({}));
     let mut cache = sessions::Cache::new();
+    let mut usage = usage::Usage::new();
+    let (mut today, mut by_session) = (usage::Tokens::default(), std::collections::HashMap::new());
+    let mut counted: Option<std::time::Instant> = None;
     let mut last: Option<Value> = None;
     loop {
         match rx.recv_timeout(TICK) {
@@ -137,7 +144,14 @@ fn main() {
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        let mut state = sessions::scan(&mut cache, Duration::from_secs_f64(settings.recent * 3600.0), settings.max);
+        if counted.is_none_or(|t| t.elapsed() >= USAGE_EVERY)
+            && let Some(root) = sessions::projects_dir().filter(|d| d.is_dir())
+        {
+            (today, by_session) = usage.scan(&root);
+            counted = Some(std::time::Instant::now());
+        }
+        let mut state = sessions::scan(&mut cache, &by_session, Duration::from_secs_f64(settings.recent * 3600.0), settings.max);
+        state["usage"] = today.json();
         let (installed, current) = hooks::status().unwrap_or((false, false));
         state["hooks"] = json!({ "installed": installed, "current": current });
         if last.as_ref() != Some(&state) {

@@ -1,16 +1,17 @@
 {
   "id": "claude",
   "name": "Claude Code",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Vijver",
-  "description": "Recent Claude Code sessions and what they're doing, read from Claude Code's own session files on this PC. Nothing is sent anywhere.",
+  "description": "How many Claude Code sessions work or wait for you, the sub-agents running and today's tokens; a click opens every recent session with its sub-agents, model and tokens. Read from Claude Code's own session files on this PC: nothing is sent anywhere.",
   "api": "native-1",
   "entry": "index.tsx",
+  "panel": { "entry": "panel.tsx", "width": 380, "height": 420 },
   "icon": "icon.svg",
-  "height": 84,
+  "height": 112,
   "settings": [
-    { "key": "recent", "label": "Sessions from the last (hours)", "kind": "number", "default": 3, "min": 1, "max": 48, "step": 1 },
-    { "key": "max", "label": "At most (sessions)", "kind": "number", "default": 4, "min": 1, "max": 10, "step": 1 },
+    { "key": "recent", "label": "Sessions from the last (hours)", "note": "Which sessions the panel lists and the card counts.", "kind": "number", "default": 3, "min": 1, "max": 48, "step": 1 },
+    { "key": "max", "label": "At most (sessions)", "note": "In the panel's list.", "kind": "number", "default": 6, "min": 1, "max": 10, "step": 1 },
     { "key": "idle", "label": "Idle sessions", "note": "Quiet for 15 minutes without finishing.", "kind": "toggle", "default": true },
     { "key": "hooks", "label": "Exact states", "note": "Adds hooks to Claude Code's settings (~/.claude/settings.json, backed up first) that tell this widget exactly what each session does, approvals included. Off removes them.", "kind": "toggle", "default": false }
   ],

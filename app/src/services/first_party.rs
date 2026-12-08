@@ -23,7 +23,7 @@ pub const WIDGETS: [FirstParty; 2] = [
     FirstParty {
         id: "claude",
         name: "Claude Code",
-        description: "Recent Claude Code sessions and what they're doing, with exact states through Claude Code's hooks.",
+        description: "Your Claude Code sessions at a glance: working, waiting, sub-agents and today's tokens, with a panel of every recent session.",
     },
     FirstParty {
         id: "docker",

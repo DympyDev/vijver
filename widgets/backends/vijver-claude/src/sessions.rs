@@ -11,6 +11,10 @@
 //! With the hooks installed (hooks.rs) the state comes from them instead, exactly,
 //! including permission prompts ("approval"). A hook state counts while it's at least
 //! as new as the transcript; sessions that ended are left out.
+//!
+//! Each session also says the model it last used, its tokens today (usage.rs), and its
+//! sub-agents that run: those in `<session>/subagents` whose `.meta.json` isn't
+//! `finished` and whose transcript moved in the last 15 minutes.
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -19,6 +23,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+use crate::usage::Tokens;
 use crate::{hooks, procs};
 
 /// How much of a transcript's end is read; the newest records are always in there.
@@ -39,9 +44,14 @@ pub struct Parsed {
     last: String,
     /// Where the session runs: "cli", "claude-desktop", an editor…
     entrypoint: String,
+    /// The model of Claude's newest reply.
+    model: String,
 }
 
-fn projects_dir() -> Option<PathBuf> {
+/// How many sessions `scan` looks at for its counts (the newest), whatever `max` lists.
+const COUNTED: usize = 40;
+
+pub fn projects_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".claude").join("projects"))
 }
 
@@ -88,10 +98,13 @@ fn parse(text: &str) -> Parsed {
                     p.branch = s("gitBranch");
                     p.entrypoint = s("entrypoint");
                 }
+                if p.model.is_empty() && kind == "assistant" {
+                    p.model = j["message"]["model"].as_str().filter(|m| !m.starts_with('<')).unwrap_or("").to_string();
+                }
             }
             _ => {}
         }
-        if !p.title.is_empty() && !p.prompt.is_empty() && !p.last.is_empty() && !p.cwd.is_empty() {
+        if !p.title.is_empty() && !p.prompt.is_empty() && !p.last.is_empty() && !p.cwd.is_empty() && !p.model.is_empty() {
             break;
         }
     }
@@ -106,9 +119,42 @@ fn one_line(s: &str, max: usize) -> String {
 /// Transcripts seen, by file: when they were last read, how long, what they said.
 pub type Cache = HashMap<PathBuf, (SystemTime, u64, Parsed)>;
 
-/// `{ available, sessions }`: sessions written to within `recent`, newest first, at most `max`.
-pub fn scan(cache: &mut Cache, recent: Duration, max: usize) -> Value {
-    let Some(root) = projects_dir().filter(|d| d.is_dir()) else { return json!({ "available": false, "sessions": [] }) };
+/// The sub-agents of the session in `transcript` that run now: `{ type, description }`.
+fn running_agents(transcript: &Path, now: SystemTime) -> Vec<Value> {
+    let dir = transcript.with_extension("").join("subagents");
+    let mut agents: Vec<(SystemTime, Value)> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            if path.extension().is_none_or(|x| x != "jsonl") {
+                return None;
+            }
+            // Its transcript moved lately (cheap), then its meta says it isn't done.
+            let modified = e.metadata().ok()?.modified().ok()?;
+            if now.duration_since(modified).unwrap_or_default() > IDLE {
+                return None;
+            }
+            let meta: Value = serde_json::from_str(&std::fs::read_to_string(path.with_extension("meta.json")).ok()?).ok()?;
+            if meta["finished"].as_bool() == Some(true) {
+                return None;
+            }
+            let kind = meta["agentType"].as_str().filter(|t| !t.is_empty()).unwrap_or("agent");
+            Some((modified, json!({ "type": kind, "description": one_line(meta["description"].as_str().unwrap_or(""), 80) })))
+        })
+        .collect();
+    agents.sort_by_key(|a| std::cmp::Reverse(a.0));
+    agents.into_iter().map(|a| a.1).collect()
+}
+
+/// `{ available, sessions, counts }`: sessions written to within `recent`, newest first,
+/// at most `max`; `counts` (`working`, `waiting`, `agents` running) over all of them.
+/// `tokens` is each session's today (usage.rs).
+pub fn scan(cache: &mut Cache, tokens: &HashMap<String, Tokens>, recent: Duration, max: usize) -> Value {
+    let Some(root) = projects_dir().filter(|d| d.is_dir()) else {
+        return json!({ "available": false, "sessions": [], "counts": { "working": 0, "waiting": 0, "agents": 0 } });
+    };
     let now = SystemTime::now();
     let mut files: Vec<(PathBuf, SystemTime, u64)> = std::fs::read_dir(&root)
         .into_iter()
@@ -124,7 +170,7 @@ pub fn scan(cache: &mut Cache, recent: Duration, max: usize) -> Value {
         })
         .collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.1));
-    files.truncate(max);
+    files.truncate(COUNTED);
     cache.retain(|p, _| files.iter().any(|f| &f.0 == p));
 
     let sessions: Vec<Value> = files
@@ -171,6 +217,7 @@ pub fn scan(cache: &mut Cache, recent: Duration, max: usize) -> Value {
             };
             let project = Path::new(&p.cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let title = [p.title.as_str(), p.prompt.as_str(), project.as_str()].into_iter().find(|t| !t.trim().is_empty()).unwrap_or("Session");
+            let agents = if state == "idle" { Vec::new() } else { running_agents(&path, now) };
             Some(json!({
                 "id": id,
                 "title": one_line(title, 80),
@@ -179,10 +226,22 @@ pub fn scan(cache: &mut Cache, recent: Duration, max: usize) -> Value {
                 "state": state,
                 "updated": ms(modified),
                 "exact": exact,
+                "model": p.model,
+                "tokens": tokens.get(&id).copied().unwrap_or_default().json(),
+                "agents": agents,
             }))
         })
         .collect();
-    json!({ "available": true, "sessions": sessions })
+    let count = |states: &[&str]| sessions.iter().filter(|s| s["state"].as_str().is_some_and(|st| states.contains(&st))).count();
+    let counts = json!({
+        "working": count(&["working"]),
+        // As the card's badge always counted them: your turn, an approval, or a tool that
+        // may be waiting for one.
+        "waiting": count(&["done", "tool", "approval"]),
+        "agents": sessions.iter().map(|s| s["agents"].as_array().map_or(0, Vec::len)).sum::<usize>(),
+    });
+    let listed: Vec<Value> = sessions.into_iter().take(max).collect();
+    json!({ "available": true, "sessions": listed, "counts": counts })
 }
 
 // ---------- opening a session ----------
