@@ -4,6 +4,20 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Added
+- Widgets can tell whether their card shows: `host.params.visible` and `host.on("visible", …)`, so they can pause costly work while the sidebar is collapsed.
+
+### Fixed
+- Bluetooth: a device paired or removed in Windows Settings shows as soon as the Bluetooth panel opens (since 0.10 it took 30 s with the panel open).
+- The Stopwatch's timer goes off within seconds of the PC waking when it was due during sleep, instead of its remaining time after waking; a weather refresh due overnight no longer waits hours either (Windows doesn't count sleep in a wait's timeout).
+- A widget backend that stops is noticed and restarted again even when its output stays open (a script whose own child keeps it), as before 0.10.
+- Glass cards' wallpaper backdrop follows a dock, undock or resolution change: it refreshes once the screens settle, instead of keeping the first of a burst of notices.
+- Reloading or removing a widget while typing in it hands the keyboard back to the window you came from.
+- A possible crash when many screenshots came in while an older screenshot's thumbnail showed.
+- Widgets open their panel only right after you click them: a panel takes the keyboard, so a widget can no longer open one (and take the focus) from a timer.
+- A widget's `entry` and `panel` must be paths inside its folder: a root-relative or drive-relative path (`\Windows\…`, `D:x.tsx`) is refused.
+- Docker 1.1.1: works on Vijver 0.10 and older again (1.1.0's panel calls made every check fail there); CPU is a share of the whole machine instead of adding up per-core percentages; `docker stats` runs only while the card shows or its panel is open; the panel follows *Stopped containers* when it opens; an action's result no longer flickers back to the old state; and only TCP ports open in the browser.
+
 ## [0.11.0] - 2026-12-08
 
 ### Added

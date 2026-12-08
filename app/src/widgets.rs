@@ -56,12 +56,24 @@ pub fn entry_name(manifest: &Value) -> &str {
     manifest.get("entry").and_then(Value::as_str).unwrap_or("index.tsx")
 }
 
+/// A path in a widget's manifest that stays in its folder: only folder and file names
+/// (`panel.tsx`, `src/panel.tsx`), no `..`, and none of Windows' other ways out that
+/// aren't "absolute" to Rust: `\Windows\x.tsx` (the drive's root) or `D:x.tsx` (another
+/// drive's current folder).
+pub fn inside_folder(path: &str) -> bool {
+    !path.is_empty() && std::path::Path::new(path).components().all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+/// A `.tsx` or `.jsx` module at `path` inside `dir`.
+fn module_in(dir: &std::path::Path, path: &str) -> bool {
+    (path.ends_with(".tsx") || path.ends_with(".jsx")) && inside_folder(path) && dir.join(path).is_file()
+}
+
 /// The TSX module a widget folder runs, if it's there: [`entry_name`], a `.tsx` or
 /// `.jsx` file in the folder.
 pub fn entry_of(dir: &std::path::Path, manifest: &Value) -> Option<String> {
     let entry = entry_name(manifest);
-    let ok = (entry.ends_with(".tsx") || entry.ends_with(".jsx")) && !entry.contains("..") && dir.join(entry).is_file();
-    ok.then(|| entry.to_string())
+    module_in(dir, entry).then(|| entry.to_string())
 }
 
 /// Optional flyout panel declared by `"panel"` in `widget.json`:
@@ -93,11 +105,7 @@ pub fn panel_of(dir: &std::path::Path, manifest: &Value) -> Result<Option<PanelS
         }
         _ => return Err("\"panel\" should be a .tsx file name or { entry, width, height }".into()),
     };
-    let ok = (entry.ends_with(".tsx") || entry.ends_with(".jsx"))
-        && !entry.contains("..")
-        && !std::path::Path::new(entry).is_absolute()
-        && dir.join(entry).is_file();
-    if !ok {
+    if !module_in(dir, entry) {
         return Err(format!("panel \"{entry}\" isn't a .tsx or .jsx file in the widget's folder"));
     }
     Ok(Some(PanelSpec {
@@ -438,6 +446,8 @@ pub struct Start {
     settings: Value,
     state: Option<Value>,
     theme: String,
+    /// It shows (`host.params.visible`): a card in a collapsed sidebar doesn't.
+    visible: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -505,6 +515,7 @@ pub fn start(s: Start, container: HWND) -> Result<(), String> {
     let mut params = serde_json::Map::new();
     params.insert("settings".into(), s.settings);
     params.insert("surface".into(), Value::String(if s.is_panel { "panel" } else { "card" }.into()));
+    params.insert("visible".into(), Value::Bool(s.visible));
     if let Some(st) = s.state {
         params.insert("state".into(), st);
     }
@@ -534,6 +545,11 @@ pub fn start(s: Start, container: HWND) -> Result<(), String> {
     let (inst, name) = (s.instance.clone(), s.name.clone());
     host.handle("panel", move |call| {
         let (action, state) = parse_panel_request(call.data());
+        // Opening only right after your click on it (a panel takes the focus); closing any time.
+        if !matches!(action, PanelAction::Close) && !crate::win::user_just_acted_here() {
+            log::info!("widget {name}: panel request ignored (not right after a click on it)");
+            return;
+        }
         if let Some(st) = state {
             WIDGET_STATE.lock().unwrap().insert(name.clone(), st);
         }
@@ -856,12 +872,16 @@ pub fn stop(key: String) {
     }
     if let Some(view) = VIEWS.with(|v| v.borrow_mut().remove(&key)) {
         let own = view.hwnd().0 as isize;
-        KEYBOARD.with(|k| {
+        let had = KEYBOARD.with(|k| {
             let (want, have) = k.get();
-            let want = want.filter(|w| w.1 != own);
-            let have = have.filter(|h| h.1 != own);
-            k.set((want, have));
+            k.set((want.filter(|w| w.1 != own), have.filter(|h| h.1 != own)));
+            have.filter(|h| h.1 == own)
         });
+        // Its field had the keyboard (a reload or removal while typing): the sidebar stops
+        // taking it and hands the focus back, as when the field loses it.
+        if let Some((sidebar, _)) = had {
+            crate::shell::sidebar_keyboard(sidebar, false);
+        }
         view.stop();
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(view.hwnd());
@@ -1026,6 +1046,23 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
     };
     // The widget's own view shows until the card starts narrowing (Pond fades it there).
     let view_shown = move || custom || progress() < 0.25;
+    // It hears when that changes (`host.on("visible", …)`), so it can pause what costs
+    // something while nobody sees it (the sidebar collapsed).
+    {
+        let name = name.clone();
+        let shown = computed(view_shown);
+        let first = std::cell::Cell::new(true);
+        effect(move || {
+            let on = shown.get();
+            // The view starts with it in `host.params.visible`.
+            if first.replace(false) {
+                return;
+            }
+            if let Some(parent) = sidebar.get_untracked() {
+                send_to_instance(&format!("{name}@{parent}"), "visible", json!(on));
+            }
+        });
+    }
 
     // The view runs in the `vijver.widget` component (widget_host.rs), which NSH
     // places, clips and hides with the card's view. What it starts with is left under
@@ -1072,6 +1109,7 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
                 settings: settings.get(),
                 state: None,
                 theme: theme_json(&theme()),
+                visible: view_shown(),
             });
             crate::widget_host::prepare(key.clone(), start);
             if let Some(prev) = last_key.borrow_mut().replace(key.clone()) {
@@ -1327,6 +1365,7 @@ pub fn widget_panel(name: String, width: f32, default_height: f32) -> AnyElement
         settings: untracked(|| settings.get()),
         state: cached_state,
         theme: theme_json(&theme()),
+        visible: true,
     };
     crate::widget_host::prepare(host_key.clone(), start);
     {
@@ -1403,6 +1442,21 @@ mod tests {
         // Sorted lists and the backend's command line, as plugins.rs writes it.
         assert_eq!(asks.signature(), "fetch:api.github.com,b.example.com|exec:docker|backend:powershell -File backend.ps1");
         assert!(Asks::of(&json!({ "permissions": { "open": true } })).is_empty());
+    }
+
+    #[test]
+    fn keeps_module_paths_in_the_folder() {
+        assert!(inside_folder("index.tsx"));
+        assert!(inside_folder("src/panel.tsx"));
+        assert!(inside_folder(r"src\panel.tsx"));
+        assert!(!inside_folder("../other/index.tsx"));
+        assert!(!inside_folder("src/../../x.tsx"));
+        assert!(!inside_folder(r"\Windows\x.tsx"));
+        assert!(!inside_folder("/Users/other/w/index.tsx"));
+        assert!(!inside_folder("D:foo.tsx"));
+        assert!(!inside_folder(r"C:\x.tsx"));
+        assert!(!inside_folder("./index.tsx"));
+        assert!(!inside_folder(""));
     }
 
     #[test]

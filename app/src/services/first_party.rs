@@ -28,7 +28,7 @@ pub const WIDGETS: [FirstParty; 2] = [
     FirstParty {
         id: "docker",
         name: "Docker",
-        description: "Your containers through the docker CLI, with start and stop on hover.",
+        description: "Docker's containers in the sidebar (running count, CPU, RAM), with a panel to start, stop and restart them.",
     },
 ];
 

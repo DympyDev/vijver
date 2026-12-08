@@ -20,6 +20,7 @@ type Container = {
 type ContainerStat = { cpu: number; memBytes: number; memLimit: number; rxBytes: number; txBytes: number };
 type Totals = { cpuPct: number; memBytes: number; memLimit: number; hasStats: boolean };
 type Snapshot = {
+  at?: number;
   status?: string;
   containers?: Container[];
   stats?: Record<string, ContainerStat>;
@@ -188,15 +189,19 @@ export default function DockerPanel() {
   const stats = signal<Record<string, ContainerStat>>(initial.stats ?? {});
   const totals = signal<Totals>(initial.totals ?? { cpuPct: 0, memBytes: 0, memLimit: 0, hasStats: false });
   const hasRunning = (initial.containers ?? []).some((c) => c.state === "running");
-  const filter = signal<"Running" | "All">(hasRunning || settings().all === false ? "Running" : "All");
+  // "Stopped containers" (on by default) opens it on All; off, on Running.
+  const filter = signal<"Running" | "All">(settings().all === false && hasRunning ? "Running" : "All");
   const collapsed = signal<Record<string, boolean>>({});
   const busy = signal<string[]>([]);
   const refreshing = signal(false);
   const error = signal("");
 
+  // When this panel's own `docker ps` last ran: a snapshot from a card check that
+  // started before it (an action's result not in it yet) is older news.
+  let freshAt = 0;
   host.on("sync", (data) => {
     const snap = data as Snapshot | null;
-    if (!snap) return;
+    if (!snap || (snap.at ?? 0) < freshAt) return;
     if (Array.isArray(snap.containers)) containers.set(snap.containers);
     if (snap.stats) stats.set(snap.stats);
     if (snap.totals) totals.set(snap.totals);
@@ -211,6 +216,7 @@ export default function DockerPanel() {
     if (refreshing()) return;
     refreshing.set(true);
     try {
+      freshAt = Date.now();
       const r = await docker("ps", "-a", "--no-trunc", "--format", "{{json .}}");
       if (r.code === 0) containers.set(parseContainers(r.stdout));
       host.post("sync", { refresh: true });
@@ -223,6 +229,10 @@ export default function DockerPanel() {
 
   // If the panel opened before the card finished its first poll, fetch right away.
   if (!initial.containers) refreshNow();
+
+  // Open: the card keeps its live stats coming (it skips them when nobody sees them).
+  host.post("sync", { open: true });
+  setInterval(() => host.post("sync", { open: true }), 5000);
 
   const runAction = async (cmd: "start" | "stop" | "restart", ids: string[], label: string) => {
     if (ids.length === 0 || ids.some((id) => busy().includes(id))) return;
@@ -242,6 +252,8 @@ export default function DockerPanel() {
   };
 
   const openPort = async (p: Port) => {
+    // A browser speaks TCP; a UDP port has nothing to open.
+    if (p.proto !== "tcp") return;
     const firstPort = p.host.split("-")[0];
     const scheme = firstPort === "443" || firstPort === "8443" ? "https" : "http";
     try {

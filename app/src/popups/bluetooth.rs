@@ -121,6 +121,9 @@ pub fn bluetooth() -> impl IntoElement {
         }
     });
 
+    // The paired devices as they are now: one paired or removed in Windows Settings
+    // since the last look shows at once.
+    bt::bt_reload();
     // Discovery runs only while the Nearby page shows (and stops when the panel closes).
     effect(move || {
         let on = page.get() == Page::Nearby;

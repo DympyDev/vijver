@@ -33,23 +33,29 @@ fn path() -> String {
 }
 
 pub fn refresh() {
-    static LAST: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
-    let current = path();
-    {
-        let mut last = LAST.lock().unwrap();
-        if last.as_ref().is_some_and(|(p, at)| *p == current && at.elapsed() < std::time::Duration::from_millis(500)) {
-            return;
-        }
-        *last = Some((current.clone(), std::time::Instant::now()));
-    }
     let revision = REVISION.fetch_add(1, Ordering::SeqCst) + 1;
-    state::publish("wallpaper", &WallpaperState { path: current, revision });
+    state::publish("wallpaper", &WallpaperState { path: path(), revision });
+}
+
+/// Refresh once things settle: a dock, undock or resolution change sends several notices
+/// (each sidebar's, and Windows' own) in quick succession, and the strips should be built
+/// for the screens as they end up, so each notice restarts a short wait and the last one
+/// refreshes.
+fn refresh_soon() {
+    static LATEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mine = LATEST.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        if LATEST.load(Ordering::SeqCst) == mine {
+            refresh();
+        }
+    });
 }
 
 pub fn init() {
     refresh();
     crate::appbar::set_notifier(move |notice| match notice {
-        crate::appbar::Notice::WallpaperChanged | crate::appbar::Notice::DisplayChanged => refresh(),
+        crate::appbar::Notice::WallpaperChanged | crate::appbar::Notice::DisplayChanged => refresh_soon(),
     });
 }
 

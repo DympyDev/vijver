@@ -114,7 +114,7 @@ pub fn check(dir: &Path) -> Result<(String, Value), String> {
     if m.get("name").and_then(Value::as_str).is_none_or(str::is_empty) {
         return Err("widget.json has no name".into());
     }
-    if Path::new(crate::widgets::entry_name(&m)).is_absolute() || crate::widgets::entry_of(dir, &m).is_none() {
+    if crate::widgets::entry_of(dir, &m).is_none() {
         return Err(format!("entry \"{}\" isn't a .tsx or .jsx file in the widget's folder", crate::widgets::entry_name(&m)));
     }
     crate::widgets::panel_of(dir, &m)?;

@@ -54,7 +54,11 @@ pub struct BluetoothState {
 }
 
 enum Msg {
+    /// Something changed (a device's connection, the radio): read the paired devices
+    /// again, at most every 30 s.
     Refresh,
+    /// The panel opened: read them now (a device paired in Windows Settings shows).
+    Reload,
     Discover(bool),
     NearbyAdded(String, String, String),
     NearbyRemoved(String),
@@ -279,6 +283,10 @@ pub fn init() {
                         last_reload = Instant::now();
                     }
                 }
+                Ok(Msg::Reload) => {
+                    paired = load_paired(&tx);
+                    last_reload = Instant::now();
+                }
                 Ok(Msg::Discover(on)) => {
                     watchers.drain(..).for_each(|w| drop(w.Stop()));
                     if on {
@@ -327,6 +335,11 @@ pub fn bt_set_enabled(enabled: bool) -> Result<(), String> {
 
 pub fn bt_discover(on: bool) {
     send(Msg::Discover(on));
+}
+
+/// Read the paired devices again now (the panel opening).
+pub fn bt_reload() {
+    send(Msg::Reload);
 }
 
 pub fn bt_pair(id: String, name: String) -> Result<(), String> {

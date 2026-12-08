@@ -48,6 +48,31 @@ pub fn monitor_rect(hwnd: HWND) -> RECT {
     }
 }
 
+/// You just acted on Vijver: your last mouse or keyboard input came within the last
+/// second, with the pointer over one of Vijver's own windows. A widget may open its panel
+/// only then (a click on its card or in its panel), not from a timer while you work
+/// elsewhere: a panel takes the focus.
+pub fn user_just_acted_here() -> bool {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetCursorPos, GA_ROOT, WindowFromPoint};
+    let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: plain queries into values on the stack.
+    unsafe {
+        if !GetLastInputInfo(&mut info).as_bool() || GetTickCount().wrapping_sub(info.dwTime) > 1000 {
+            return false;
+        }
+        let mut at = windows::Win32::Foundation::POINT::default();
+        if GetCursorPos(&mut at).is_err() {
+            return false;
+        }
+        let under = GetAncestor(WindowFromPoint(at), GA_ROOT);
+        let mut pid = 0;
+        GetWindowThreadProcessId(under, Some(&mut pid));
+        pid == std::process::id()
+    }
+}
+
 /// Stretch `hwnd` over its whole monitor. NSH keeps an opening window inside the
 /// work area, beside the sidebar's reserved strip; an overlay meant to cover the
 /// sidebar too (Settings) moves itself out once it's open.

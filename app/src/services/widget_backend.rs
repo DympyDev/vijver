@@ -449,7 +449,12 @@ pub fn init() {
                 state::publish("widget-backends", &status);
                 last = Some(status);
             }
-            match next_retry {
+            // A backend's exit is noticed when its output closes; one whose own child keeps
+            // that open, or that is slow to exit after closing it, is caught by a look every
+            // 5 s while any backend runs.
+            let running = SUP.lock().unwrap().as_ref().is_some_and(|s| !s.running.is_empty());
+            let fallback = running.then(|| Instant::now() + Duration::from_secs(5));
+            match next_retry.into_iter().chain(fallback).min() {
                 Some(at) => {
                     waiter.wait_until(seen, at);
                 }

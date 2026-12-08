@@ -567,6 +567,9 @@ thread_local! {
 
 /// The PNG data URL of an app icon, loaded once per key off the engine thread.
 pub fn app_icon(key: &str) -> Option<SharedString> {
+    // Thumbnails pushed out of the cache, emptied once ICONS and THUMB_KEYS are released:
+    // setting a signal runs what reads it at once, and that may call this again.
+    let mut evicted = Vec::new();
     let (sig, fetch) = ICONS.with(|c| {
         let mut map = c.borrow_mut();
         if let Some(&sig) = map.get(key) {
@@ -579,16 +582,17 @@ pub fn app_icon(key: &str) -> Option<SharedString> {
                 let mut q = q.borrow_mut();
                 q.push_back(key.to_string());
                 while q.len() > MAX_THUMBS {
-                    if let Some(old) = q.pop_front() {
-                        if let Some(old_sig) = map.remove(&old) {
-                            old_sig.set(None);
-                        }
+                    if let Some(old_sig) = q.pop_front().and_then(|old| map.remove(&old)) {
+                        evicted.push(old_sig);
                     }
                 }
             });
         }
         (sig, true)
     });
+    for old in evicted {
+        old.set(None);
+    }
     if fetch {
         let key = key.to_string();
         detached_run(|| {

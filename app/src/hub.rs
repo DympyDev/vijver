@@ -51,17 +51,19 @@ impl Waiter {
     }
 
     /// Block until notified after `seen` or until `deadline`; returns `true` if notified.
+    ///
+    /// Waits in slices of at most a minute, checking the deadline against the clock after
+    /// each: Windows doesn't count time asleep in a wait's timeout, so one long wait would
+    /// end that much late after the PC slept (a weather refresh due overnight came hours
+    /// after waking).
     pub fn wait_until(&self, seen: u64, deadline: Instant) -> bool {
+        const SLICE: Duration = Duration::from_secs(60);
         let mut seq = self.inner.0.lock().unwrap();
         while *seq == seen {
-            let Some(remain) = deadline.checked_duration_since(Instant::now()) else {
+            let Some(remain) = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else {
                 return false;
             };
-            let (guard, res) = self.inner.1.wait_timeout(seq, remain).unwrap();
-            seq = guard;
-            if res.timed_out() {
-                return *seq != seen;
-            }
+            seq = self.inner.1.wait_timeout(seq, remain.min(SLICE)).unwrap().0;
         }
         true
     }

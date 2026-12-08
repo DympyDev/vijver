@@ -1,8 +1,9 @@
 // Docker: live container stats (running count, CPU, RAM and network) on the sidebar card.
 // Click the card to open the Containers panel beside the sidebar (grouped by Compose
 // project, with Start/Stop/Restart actions and clickable exposed ports). When the engine
-// isn't running, a click starts Docker Desktop. Checked only while shown, every `interval`
-// seconds; `docker stats` runs only while at least one container is running.
+// isn't running, a click starts Docker Desktop. `docker ps` runs every `interval` seconds
+// (it keeps the collapsed card's badge right); `docker stats` only while the card shows
+// or its panel is open, and a container runs. CPU is a share of the whole machine.
 //
 // It runs `docker` (permissions.exec), so Vijver asks you first.
 
@@ -33,6 +34,8 @@ type Totals = {
   hasStats: boolean;
 };
 type Snapshot = {
+  /** When the card's `docker ps` for it ran. */
+  at: number;
   status: Status;
   containers: Container[];
   stats: Record<string, ContainerStat>;
@@ -202,23 +205,57 @@ export default function Docker() {
   const totalCount = () => containers().length;
   const showNet = () => settings().network !== false;
 
+  // When this check's `docker ps` ran: the panel ignores a snapshot older than its own.
+  let checkedAt = 0;
   const snapshot = (): Snapshot => ({
+    at: checkedAt,
     status: status(),
     containers: containers(),
     stats: stats(),
     totals: totals(),
   });
 
+  // Panels and sync are Vijver 0.11's: an older one refuses them, and that mustn't
+  // break the checks.
+  const post = (name: string, data?: unknown) => {
+    try {
+      host.post(name, data);
+    } catch {
+      // Not in this Vijver.
+    }
+  };
+
+  // Stats cost a `docker stats` run (a second or two of CPU): only while someone sees
+  // them, on the card (not with the sidebar collapsed) or in the panel (which says it's
+  // open every few seconds).
+  let visible = host.params.visible !== false;
+  let panelUntil = 0;
+  host.on("visible", (v) => {
+    visible = v === true;
+    if (visible) check();
+  });
+  const wantStats = () => visible || Date.now() < panelUntil;
+
+  // The machine's CPU count, once: `docker stats` gives each container's CPU per core.
+  let cpus = 0;
+
   // Previous network sample for rate computation.
   let prevNet: { at: number; rx: number; tx: number; key: string } | null = null;
   let timer = 0;
   let checking = false;
+  // A refresh asked for during a check (the panel's action): run again after it.
+  let again = false;
 
   const check = async () => {
-    if (checking) return;
+    if (checking) {
+      again = true;
+      return;
+    }
     checking = true;
+    again = false;
     clearTimeout(timer);
     try {
+      checkedAt = Date.now();
       const r = await docker("ps", "-a", "--no-trunc", "--format", "{{json .}}");
       if (r.code === 0) {
         const list = parseContainers(r.stdout);
@@ -226,7 +263,14 @@ export default function Docker() {
         status.set("ok");
         starting.set(false);
         const runningIds = list.filter((c) => c.state === "running").map((c) => c.id);
-        if (runningIds.length > 0) {
+        if (runningIds.length > 0 && !wantStats()) {
+          // Out of sight: the last stats stay, and the network rate starts over.
+          prevNet = null;
+        } else if (runningIds.length > 0) {
+          if (!cpus) {
+            const info = await docker("info", "--format", "{{.NCPU}}");
+            cpus = Math.max(1, Number(info.stdout.trim()) || 1);
+          }
           const sr = await docker("stats", "--no-stream", "--format", "{{json .}}");
           if (sr.code === 0) {
             const byId = parseStats(sr.stdout);
@@ -253,18 +297,18 @@ export default function Docker() {
               txRate = Math.max(0, txBytes - prevNet.tx) / dt;
             }
             prevNet = { at: now, rx: rxBytes, tx: txBytes, key };
-            totals.set({ cpuPct, memBytes, memLimit, rxBytes, txBytes, rxRate, txRate, hasStats: true });
+            totals.set({ cpuPct: cpuPct / cpus, memBytes, memLimit, rxBytes, txBytes, rxRate, txRate, hasStats: true });
           }
         } else {
           prevNet = null;
           stats.set({});
           totals.set(EMPTY_TOTALS);
         }
-        host.post("sync", snapshot());
+        post("sync", snapshot());
       } else {
         prevNet = null;
         status.set("stopped");
-        host.post("sync", snapshot());
+        post("sync", snapshot());
       }
     } catch (e) {
       const why = String(e);
@@ -272,14 +316,20 @@ export default function Docker() {
     } finally {
       checking = false;
       const every = Math.min(60, Math.max(2, Number(settings().interval ?? 5) || 5));
-      timer = setTimeout(check, (status() === "ok" ? every : Math.max(every, 5)) * 1000);
+      timer = setTimeout(check, again ? 0 : (status() === "ok" ? every : Math.max(every, 5)) * 1000);
     }
   };
   check();
 
   // Refresh promptly when the flyout panel performs an action or asks for a refresh.
   host.on("sync", (data) => {
-    const msg = data as { refresh?: boolean } | null;
+    const msg = data as { refresh?: boolean; open?: boolean } | null;
+    if (msg?.open) {
+      // The panel is open: stats keep coming while it says so.
+      const fresh = Date.now() >= panelUntil;
+      panelUntil = Date.now() + 15_000;
+      if (fresh) check();
+    }
     if (msg?.refresh) check();
   });
 
@@ -303,7 +353,7 @@ export default function Docker() {
 
   const openPanel = () => {
     if (status() === "ok") {
-      host.post("panel", { action: "toggle", state: snapshot() });
+      post("panel", { action: "toggle", state: snapshot() });
     } else if (status() === "stopped") {
       startDocker();
     }

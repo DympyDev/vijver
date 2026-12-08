@@ -1,9 +1,9 @@
 {
   "id": "docker",
   "name": "Docker",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "Vijver",
-  "description": "Docker stats (running containers, CPU, RAM and network) in the sidebar, with a flyout panel of containers grouped by project, actions and exposed ports. Checked only while shown.",
+  "description": "Docker stats (running containers, CPU, RAM and network) in the sidebar, with a flyout panel of containers grouped by project, actions and exposed ports. Live stats only while it shows.",
   "api": "native-1",
   "entry": "index.tsx",
   "panel": { "entry": "panel.tsx", "width": 360, "height": 420 },

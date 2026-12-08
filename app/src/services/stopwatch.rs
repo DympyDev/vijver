@@ -198,7 +198,9 @@ pub fn init() {
         guard.get_or_insert_with(load).clone()
     };
     state::publish("stopwatch", &initial);
-    // Sleep until the active countdown expires (zero wakeups when no timer runs).
+    // Sleep until the active countdown expires (zero wakeups when no timer runs), at most
+    // 5 s at a time: Windows doesn't count time asleep in a wait's timeout, so a timer due
+    // while the PC slept would otherwise go off its remaining time after waking.
     std::thread::spawn(move || loop {
         let remaining_ms = {
             let mut guard = STATE.lock().unwrap();
@@ -222,7 +224,7 @@ pub fn init() {
             }
         } else {
             let guard = STATE.lock().unwrap();
-            let _ = WAKE.wait_timeout(guard, Duration::from_millis(remaining_ms as u64)).unwrap();
+            let _ = WAKE.wait_timeout(guard, Duration::from_millis(remaining_ms.min(5_000) as u64)).unwrap();
         }
     });
 }
