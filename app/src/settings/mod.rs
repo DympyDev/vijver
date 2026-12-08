@@ -10,7 +10,7 @@
 //! manager, and a page per widget), System and
 //! Information, and the theme editor (from the theme grid).
 
-mod controls;
+pub(crate) mod controls;
 mod derive;
 mod editor;
 mod pages;

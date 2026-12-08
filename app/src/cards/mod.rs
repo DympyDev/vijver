@@ -44,7 +44,7 @@ pub fn card_for(name: &str, cx: SidebarCx) -> AnyElement {
         "media" => media::media().into_element(),
         "system" => system::system().into_element(),
         "shortcuts" => shortcuts::shortcuts(cx).into_element(),
-        "installs" => installs::installs_card().into_element(),
+        "installs" => installs::installs_card(cx).into_element(),
         "stopwatch" => stopwatch::stopwatch_card(cx).into_element(),
         "weather" => weather::weather_card(cx).into_element(),
         "notifications" => notifications::notifications_card(cx).into_element(),

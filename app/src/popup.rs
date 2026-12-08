@@ -280,6 +280,7 @@ fn panel(name: &'static str, widget: Option<WidgetPanel>, anchor: Anchor) -> imp
             "audio" => crate::popups::audio::audio().into_element(),
             "wifi" => crate::popups::wifi::wifi().into_element(),
             "bluetooth" => crate::popups::bluetooth::bluetooth().into_element(),
+            "installs" => crate::popups::installs::installs().into_element(),
             "notifications" => crate::popups::notifications::center().into_element(),
             other => label(format!("No panel \"{other}\"")).p(px(16.0)).into_element(),
         },

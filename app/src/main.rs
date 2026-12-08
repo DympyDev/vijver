@@ -85,8 +85,11 @@ fn main() -> impl std::process::Termination {
     // `vijver update-worker <plan> <events>`: the elevated winget helper started by
     // "Update" (services/installs.rs). It never starts the shell.
     let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some("update-worker") && args.len() == 4 {
-        std::process::exit(services::installs::worker_main(std::path::Path::new(&args[2]), std::path::Path::new(&args[3])));
+    if let Some(kind @ ("update-worker" | "update-worker-dry")) = args.get(1).map(String::as_str)
+        && args.len() == 4
+    {
+        let dry = kind == "update-worker-dry";
+        std::process::exit(services::installs::worker_main(std::path::Path::new(&args[2]), std::path::Path::new(&args[3]), dry));
     }
     // `vijver hook`: Claude Code's hooks as Vijver 0.5 and earlier installed them. The
     // Claude Code widget (widgets/claude-code) has its own hook command now and takes

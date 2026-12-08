@@ -58,7 +58,7 @@ A setting you never changed isn't written; the widget uses its default. A value 
 | | `min_rows` | rows of room the card keeps, 1–6 | `3` |
 | `media` | `hide_after` | minutes the card stays after playback stops; `0` keeps it while a player is open | `10` |
 | `notifications` | `app_icons` | icons of the apps with recent notifications | `true` |
-| `installs` | `keep_finished` | seconds a finished install stays on the card, 5–300 | `30` |
+| `installs` | `keep_finished` | seconds the card stays once the last install finished, 5–300 | `30` |
 | `shortcuts` | `apps` | pinned apps, Start-menu app ids (pick them in Settings), up to 16 | `[]` |
 | | `rows`, `columns` | grid size, 1–4 rows and 2–4 columns | `2`, `3` |
 | `stopwatch` | `mode` | `"stopwatch"` or `"timer"` | `"stopwatch"` |

@@ -7,7 +7,7 @@ A second `vijver.exe` hands its arguments to the running one and exits, so these
 
 ```text
 vijver ipc sidebar toggle|expand|collapse
-vijver ipc panel calendar|battery|audio|wifi|bluetooth|notifications
+vijver ipc panel calendar|battery|audio|wifi|bluetooth|notifications|installs
 vijver ipc settings toggle|close|open [appearance|sidebar|system|information|updates|theme-editor]
 vijver ipc launcher toggle|show|hide
 vijver ipc overview toggle|show|hide
@@ -16,7 +16,7 @@ vijver ipc media playPause|next|previous
 vijver ipc feedback volume|brightness|keyboard
 vijver ipc widget <id> <command> [args]
 vijver ipc notifications clear
-vijver ipc installs update <id> <name> installing|installed|failed <percent -1..100> [message]
+vijver ipc installs update <id> <name> queued|installing|installed|failed <percent -1..100> [message]
 vijver ipc updates check|start [id …]
 vijver ipc theme set <id>
 vijver ipc profile set <name>|next|previous
@@ -35,7 +35,7 @@ vijver ipc app quit
 | `feedback` | show an indicator without changing anything |
 | `widget` | a widget's command (below); `vijver ipc widget <id>` lists the widget's commands |
 | `notifications clear` | dismiss every notification |
-| `installs update` | report an install's progress on the Installs widget, for your own install scripts |
+| `installs update` | report an install on the Installs widget, for your own install scripts: `queued` puts it on the list, `installing` with a percent (or -1) shows its progress, and a `failed` one's message shows in the Installs popup |
 | `updates` | look for app updates through winget, or install them (all, or the winget ids given) |
 | `theme set` | use a theme (while following Windows light and dark: for the current mode) |
 | `profile` | switch the sidebar profile |

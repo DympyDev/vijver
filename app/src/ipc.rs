@@ -1,7 +1,7 @@
 //! External control:
 //!
 //!   vijver ipc sidebar toggle|expand|collapse
-//!   vijver ipc panel calendar|battery|audio|wifi|bluetooth|notifications   (toggle, on the focused screen)
+//!   vijver ipc panel calendar|battery|audio|wifi|bluetooth|notifications|installs   (toggle, on the focused screen)
 //!   vijver ipc volume increase|decrease|muteOutput|muteInput
 //!   vijver ipc media playPause|next|previous
 //!   vijver ipc launcher toggle|show|hide
@@ -131,7 +131,7 @@ fn dispatch(args: &[String]) {
         ["sidebar", "toggle"] => crate::app::set_collapsed(None),
         ["sidebar", "expand"] => crate::app::set_collapsed(Some(false)),
         ["sidebar", "collapse"] => crate::app::set_collapsed(Some(true)),
-        ["panel", name @ ("calendar" | "battery" | "audio" | "wifi" | "bluetooth" | "notifications")] => match focused_sidebar() {
+        ["panel", name @ ("calendar" | "battery" | "audio" | "wifi" | "bluetooth" | "notifications" | "installs")] => match focused_sidebar() {
             Some(cx) => {
                 let name: &'static str = match *name {
                     "calendar" => "calendar",
@@ -139,6 +139,7 @@ fn dispatch(args: &[String]) {
                     "audio" => "audio",
                     "wifi" => "wifi",
                     "bluetooth" => "bluetooth",
+                    "installs" => "installs",
                     _ => "notifications",
                 };
                 crate::popup::toggle(name, cx);

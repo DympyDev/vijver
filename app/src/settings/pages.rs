@@ -809,8 +809,15 @@ pub fn app_updates(close: impl Fn() + Copy + 'static) -> View {
         let icon_key = crate::services::apps::icon_key_for_package(&package.name);
         let icon_key = signal(icon_key);
         let icon_url = move || icon_key.get().and_then(|k| app_icon(&k));
+        // Its last try failed: why (the Installs popup has the installer's own lines).
+        let failure = {
+            let id = id.clone();
+            move || installs.with(|s| s.as_ref().and_then(|s| s.updates.failures.get(&id).map(|f| f.message.clone())))
+        };
+        let failure2 = failure.clone();
         view()
-            .h(px(56.0))
+            .min_h(px(56.0))
+            .py(px(8.0))
             .px(px(14.0))
             .flex_row()
             .items_center()
@@ -850,7 +857,13 @@ pub fn app_updates(close: impl Fn() + Copy + 'static) -> View {
                     .flex_1()
                     .gap(px(2.0))
                     .child(ui(package.name.clone(), 14.0).font_weight(FontWeight::MEDIUM).number_of_lines(1))
-                    .child(ui(format!("{} → {}", package.version, package.available), 12.0).opacity(0.6).tabular_nums().number_of_lines(1)),
+                    .child(ui(format!("{} → {}", package.version, package.available), 12.0).opacity(0.6).tabular_nums().number_of_lines(1))
+                    .child(
+                        ui(move || SharedString::from(format!("Last try failed: {}", failure().unwrap_or_default())), 12.0)
+                            .number_of_lines(2)
+                            .text_color(tok(|t| t.status_danger))
+                            .hide_if(move || failure2().is_none()),
+                    ),
             )
     };
     view()

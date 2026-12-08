@@ -1,9 +1,14 @@
 //! Installs and updates (Pond's installs/State.qml + updates/State.qml).
 //!
-//! - Jobs: rows in the sidebar's Installs card, each { id, name, status, progress }.
-//!   Fed by Vijver's own winget upgrades and, like Pond's `installs update` IPC, by
-//!   anything that calls `vijver ipc installs update <id> <name> <status> <percent>`.
-//!   Finished jobs leave on their own after 30 s (Pond).
+//! - Jobs: what the Installs card and its popup show, each { id, name, status,
+//!   progress }. Fed by Vijver's own winget upgrades (every package of a batch, queued
+//!   from the start) and, like Pond's `installs update` IPC, by anything that calls
+//!   `vijver ipc installs update <id> <name> <status> <percent>`. Once nothing is queued
+//!   or installing, the finished ones leave together `keep_finished` seconds (30) after
+//!   the last one finished, and the card hides with them.
+//! - A failed upgrade says why: winget's error code in words, and the last lines of its
+//!   output. The failure also stays with the package in `updates.failures` (Settings →
+//!   Updates shows it) until it upgrades or leaves the list.
 //! - Updates: `winget upgrade` lists app upgrades (checked a minute after start, then
 //!   every 12 h); Windows Update's pending restart shows as "restart". Starting the
 //!   update upgrades each package in turn (`winget upgrade --id … --silent`), one job
@@ -27,20 +32,24 @@ fn finished_ttl() -> Duration {
 }
 const CHECK_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
 
-#[derive(Serialize, Clone, PartialEq)]
+#[derive(Serialize, Clone, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
     pub id: String,
     pub name: String,
-    /// "installing" | "installed" | "failed"
+    /// "queued" | "installing" | "installed" | "failed"
     pub status: String,
     /// 0–1, or -1 when unknown.
     pub progress: f32,
     pub message: String,
+    /// From → to ("24.15.0 → 24.22.3"), for winget upgrades.
+    pub version: String,
+    /// What went wrong, as the installer said it (winget's last lines of output).
+    pub detail: Vec<String>,
     /// `app_icon` key of the matching Start-menu app, when there is one.
     pub icon_key: Option<String>,
     #[serde(skip)]
-    finished: Option<Instant>,
+    pub(crate) finished: Option<Instant>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -58,6 +67,14 @@ pub struct Updates {
     /// "" | "available" | "updating" | "complete" | "restart"
     pub status: String,
     pub packages: Vec<Package>,
+    /// The last failed upgrade of a package still listed, by its winget id.
+    pub failures: std::collections::BTreeMap<String, Failure>,
+}
+
+#[derive(Serialize, Clone, PartialEq, Default)]
+pub struct Failure {
+    pub message: String,
+    pub detail: Vec<String>,
 }
 
 #[derive(Serialize, Clone, PartialEq, Default)]
@@ -90,9 +107,14 @@ fn snapshot() -> InstallsState {
 
 /// Add or replace a job (Pond's State.update).
 pub fn set_job(id: &str, name: &str, status: &str, percent: i32, message: &str) -> Result<(), String> {
-    if id.is_empty() || name.is_empty() || !matches!(status, "installing" | "installed" | "failed") || !(-1..=100).contains(&percent) {
-        return Err("installs update <id> <name> installing|installed|failed <percent -1..100> [message]".into());
+    if id.is_empty() || name.is_empty() || !matches!(status, "queued" | "installing" | "installed" | "failed") || !(-1..=100).contains(&percent) {
+        return Err("installs update <id> <name> queued|installing|installed|failed <percent -1..100> [message]".into());
     }
+    put_job(id, name, status, percent, message, String::new(), Vec::new());
+    Ok(())
+}
+
+fn put_job(id: &str, name: &str, status: &str, percent: i32, message: &str, version: String, detail: Vec<String>) {
     let icon_key = super::apps::icon_key_for_package(name);
     let job = Job {
         id: id.into(),
@@ -100,14 +122,55 @@ pub fn set_job(id: &str, name: &str, status: &str, percent: i32, message: &str) 
         status: status.into(),
         progress: if percent < 0 { -1.0 } else { percent as f32 / 100.0 },
         message: message.into(),
+        version,
+        detail,
         icon_key,
-        finished: (status != "installing").then(Instant::now),
+        finished: matches!(status, "installed" | "failed").then(Instant::now),
     };
     update(|s| match s.jobs.iter_mut().find(|j| j.id == id) {
-        Some(existing) => *existing = job,
+        // A later report keeps what an earlier one knew (the version of a queued upgrade).
+        Some(existing) => {
+            let version = if job.version.is_empty() { std::mem::take(&mut existing.version) } else { job.version.clone() };
+            *existing = Job { version, ..job };
+        }
         None => s.jobs.push(job),
     });
-    Ok(())
+}
+
+/// winget's error codes in words (its documented `APPINSTALLER_CLI_ERROR_*` and install
+/// result codes); None for others, which its output explains instead.
+fn winget_error(code: i32) -> Option<&'static str> {
+    Some(match code as u32 {
+        0x8A15_0006 => "The installer failed",
+        0x8A15_0010 => "No installer fits this PC",
+        0x8A15_0011 => "The download didn't match the expected installer (hash mismatch)",
+        0x8A15_002B => "No applicable upgrade found",
+        0x8A15_0101 => "The app is running: close it and try again",
+        0x8A15_0102 => "Another installation is already in progress",
+        0x8A15_0103 => "One of its files is in use",
+        0x8A15_0104 => "A dependency is missing from this PC",
+        0x8A15_0105 => "There's no more space on this PC",
+        0x8A15_0106 => "There's not enough memory to install it",
+        0x8A15_0107 => "It needs an internet connection",
+        0x8A15_0108 => "The installer hit an error (its publisher's support may know more)",
+        0x8A15_0109 => "Restart the PC to finish installing",
+        0x8A15_010A => "It failed: restart the PC and try again",
+        0x8A15_010B => "The PC will restart to finish installing",
+        0x8A15_010C => "The installation was cancelled",
+        0x8A15_010D => "Another version of it is already installed",
+        0x8A15_010E => "A newer version of it is already installed",
+        0x8A15_010F => "Your organisation's policies block installing it",
+        0xFFFF_FFFF => "winget couldn't be started",
+        _ => return None,
+    })
+}
+
+/// A failed upgrade's message: winget's code in words, or the code itself.
+fn failure_message(code: i32) -> String {
+    match winget_error(code) {
+        Some(words) => format!("{words} ({:#x})", code as u32),
+        None => format!("winget exit code {:#x}", code as u32),
+    }
 }
 
 // ---------- winget ----------
@@ -220,9 +283,17 @@ fn parse_progress(line: &str) -> Option<f32> {
     Some((pct / 100.0).clamp(0.0, 1.0))
 }
 
+/// A line of winget's output worth keeping for a failure: not blank, not a progress bar
+/// or spinner frame.
+fn worth_keeping(line: &str) -> bool {
+    let t = line.trim();
+    t.chars().count() > 2 && !t.contains(['█', '▒', '▓', '░']) && parse_progress(t).is_none()
+}
+
 /// Run `winget upgrade` for one package, calling `report(percent)` as its progress bar
-/// redraws. Returns winget's exit code (0 = upgraded).
-fn run_upgrade(id: &str, mut report: impl FnMut(i32)) -> i32 {
+/// redraws. Returns winget's exit code (0 = upgraded) and its last lines of output (what
+/// a failure says about itself).
+fn run_upgrade(id: &str, mut report: impl FnMut(i32)) -> (i32, Vec<String>) {
     let child = winget()
         .args([
             "upgrade",
@@ -236,8 +307,9 @@ fn run_upgrade(id: &str, mut report: impl FnMut(i32)) -> i32 {
         ])
         .stdout(Stdio::piped())
         .spawn();
-    let Ok(mut child) = child else { return -1 };
-    // Follow the progress bar as it redraws.
+    let Ok(mut child) = child else { return (-1, vec!["winget wasn't found or couldn't start".into()]) };
+    // Follow the progress bar as it redraws, and keep the last lines that say something.
+    let mut kept: std::collections::VecDeque<String> = std::collections::VecDeque::new();
     if let Some(mut out) = child.stdout.take() {
         let mut buf = [0u8; 4096];
         let mut line = Vec::new();
@@ -248,11 +320,17 @@ fn run_upgrade(id: &str, mut report: impl FnMut(i32)) -> i32 {
             }
             for &b in &buf[..n] {
                 if b == b'\r' || b == b'\n' {
-                    if let Some(f) = parse_progress(&String::from_utf8_lossy(&line)) {
+                    let text = String::from_utf8_lossy(&line).into_owned();
+                    if let Some(f) = parse_progress(&text) {
                         let pct = (f * 100.0).round() as i32;
                         if pct != last {
                             last = pct;
                             report(pct);
+                        }
+                    } else if b == b'\n' && worth_keeping(&text) && kept.back().map(String::as_str) != Some(text.trim()) {
+                        kept.push_back(text.trim().chars().take(200).collect());
+                        if kept.len() > 12 {
+                            kept.pop_front();
                         }
                     }
                     line.clear();
@@ -262,7 +340,7 @@ fn run_upgrade(id: &str, mut report: impl FnMut(i32)) -> i32 {
             }
         }
     }
-    child.wait().ok().and_then(|s| s.code()).unwrap_or(-1)
+    (child.wait().ok().and_then(|s| s.code()).unwrap_or(-1), kept.into())
 }
 
 // ---------- the elevated update worker ----------
@@ -280,27 +358,51 @@ struct WorkerEvent {
     status: String,
     percent: i32,
     code: i32,
+    /// winget's last lines of output, for a failure.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    output: Vec<String>,
 }
 
 /// Entry point for `vijver.exe update-worker …` (see main.rs): no window, no UI.
-pub fn worker_main(plan: &std::path::Path, events: &std::path::Path) -> i32 {
+/// `dry` (`VIJVER_DRY_UPDATES=1`, for testing): pretend, without winget or changing
+/// anything: each package counts up its progress, and the second one fails as a
+/// running app makes winget fail, with output to match.
+pub fn worker_main(plan: &std::path::Path, events: &std::path::Path, dry: bool) -> i32 {
     use std::io::Write;
     let packages: Vec<Package> = match std::fs::read_to_string(plan).ok().and_then(|s| serde_json::from_str(&s).ok()) {
         Some(p) => p,
         None => return 2,
     };
     let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(events) else { return 3 };
-    let mut emit = |id: &str, status: &str, percent: i32, code: i32| {
-        let ev = WorkerEvent { id: id.into(), status: status.into(), percent, code };
+    let mut emit = |id: &str, status: &str, percent: i32, code: i32, output: Vec<String>| {
+        let ev = WorkerEvent { id: id.into(), status: status.into(), percent, code, output };
         if let Ok(line) = serde_json::to_string(&ev) {
             let _ = writeln!(file, "{line}");
             let _ = file.flush();
         }
     };
-    for p in &packages {
-        emit(&p.id, "installing", -1, 0);
-        let code = run_upgrade(&p.id, |pct| emit(&p.id, "installing", pct, 0));
-        emit(&p.id, if code == 0 { "installed" } else { "failed" }, -1, code);
+    for (i, p) in packages.iter().enumerate() {
+        emit(&p.id, "installing", -1, 0, Vec::new());
+        let (code, output) = if dry {
+            std::thread::sleep(Duration::from_millis(1500));
+            for pct in [10, 35, 60, 85, 100] {
+                emit(&p.id, "installing", pct, 0, Vec::new());
+                std::thread::sleep(Duration::from_millis(900));
+            }
+            if i == 1 {
+                let lines = [format!("Found {} [{}] Version {}", p.name, p.id, p.available), "Starting package install...".into(), "Installer failed with exit code: 1618".into(), "Installation abandoned".into()];
+                (0x8A15_0101u32 as i32, lines.into())
+            } else {
+                (0, Vec::new())
+            }
+        } else {
+            run_upgrade(&p.id, |pct| emit(&p.id, "installing", pct, 0, Vec::new()))
+        };
+        if code == 0 {
+            emit(&p.id, "installed", -1, 0, Vec::new());
+        } else {
+            emit(&p.id, "failed", -1, code, output);
+        }
     }
     0
 }
@@ -329,6 +431,14 @@ fn spawn_elevated(plan: &std::path::Path, events: &std::path::Path) -> Result<wi
     Ok(info.hProcess)
 }
 
+/// The pretend worker (`update-worker-dry`), as an ordinary child process.
+fn spawn_dry(plan: &std::path::Path, events: &std::path::Path) -> Result<windows::Win32::Foundation::HANDLE, String> {
+    use std::os::windows::io::IntoRawHandle;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let child = Command::new(exe).arg("update-worker-dry").arg(plan).arg(events).creation_flags(NO_WINDOW).spawn().map_err(|e| e.to_string())?;
+    Ok(windows::Win32::Foundation::HANDLE(child.into_raw_handle()))
+}
+
 fn check() {
     if snapshot().updates.status == "updating" {
         return;
@@ -341,6 +451,8 @@ fn check() {
         }
         if let Some(p) = packages {
             s.updates.packages = p;
+            let listed: Vec<String> = s.updates.packages.iter().map(|p| p.id.clone()).collect();
+            s.updates.failures.retain(|id, _| listed.contains(id));
         }
         s.updates.status = if restart {
             "restart".into()
@@ -366,22 +478,29 @@ pub fn init() {
             std::thread::sleep(CHECK_EVERY);
         }
     });
-    // Finished jobs expire (Pond: 30 s after finishing); blocks on Condvar when none exist.
+    // Finished jobs leave together once nothing is queued or installing, `keep_finished`
+    // after the last one finished (the card hides with them); blocks on the Condvar while
+    // there's nothing to expire.
     std::thread::spawn(move || loop {
-        let wait = {
+        let last = {
             let mut g = STATE.lock().unwrap();
             loop {
-                let earliest = g.as_ref().and_then(|s| s.jobs.iter().filter_map(|j| j.finished).min());
-                match earliest {
-                    Some(t) => break t,
-                    None => g = TTL_WAKE.wait(g).unwrap(),
+                let jobs = g.as_ref().map(|s| s.jobs.as_slice()).unwrap_or_default();
+                let active = jobs.iter().any(|j| j.finished.is_none());
+                match jobs.iter().filter_map(|j| j.finished).max() {
+                    Some(t) if !active => break t,
+                    _ => g = TTL_WAKE.wait(g).unwrap(),
                 }
             }
         };
         let ttl = finished_ttl();
-        let elapsed = wait.elapsed();
+        let elapsed = last.elapsed();
         if elapsed >= ttl {
-            update(|s| s.jobs.retain(|j| !j.finished.is_some_and(|t| t.elapsed() >= ttl)));
+            update(|s| {
+                if s.jobs.iter().all(|j| j.finished.is_some()) {
+                    s.jobs.clear();
+                }
+            });
         } else {
             let g = STATE.lock().unwrap();
             let _ = TTL_WAKE.wait_timeout(g, ttl - elapsed).unwrap();
@@ -436,11 +555,23 @@ pub fn updates_start(ids: Vec<String>) -> Result<(), String> {
     std::fs::write(&plan, serde_json::to_string(&packages).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     std::fs::write(&events, "").map_err(|e| e.to_string())?;
     update(|s| s.updates.status = "updating".into());
-    let process = match spawn_elevated(&plan, &events) {
+    // The whole batch on the list from the start, each up next until its turn.
+    let job_id = |id: &str| format!("winget:{id}");
+    let version = |p: &Package| if p.version.is_empty() { p.available.clone() } else { format!("{} → {}", p.version, p.available) };
+    for p in &packages {
+        put_job(&job_id(&p.id), &p.name, "queued", -1, "", version(p), Vec::new());
+    }
+    // `VIJVER_DRY_UPDATES=1`: a pretend worker, not elevated and without winget (testing).
+    let started = if std::env::var_os("VIJVER_DRY_UPDATES").is_some() { spawn_dry(&plan, &events) } else { spawn_elevated(&plan, &events) };
+    let process = match started {
         Ok(h) => h.0 as isize,
         Err(e) => {
             log::info!("installs: update not started: {e}");
-            update(|s| s.updates.status = "available".into());
+            let ids: Vec<String> = packages.iter().map(|p| job_id(&p.id)).collect();
+            update(|s| {
+                s.jobs.retain(|j| !(ids.contains(&j.id) && j.status == "queued"));
+                s.updates.status = "available".into();
+            });
             let _ = std::fs::remove_file(&plan);
             let _ = std::fs::remove_file(&events);
             return Err(e);
@@ -467,10 +598,22 @@ pub fn updates_start(ids: Vec<String>) -> Result<(), String> {
                         if let Some(end) = partial.rfind('\n').map(|i| i + 1) {
                             for line in partial[..end].lines() {
                                 let Ok(ev) = serde_json::from_str::<WorkerEvent>(line) else { continue };
-                                let message = if ev.status == "failed" { format!("winget exit code {:#x}", ev.code as u32) } else { String::new() };
-                                let _ = set_job(&format!("winget:{}", ev.id), &name(&ev.id), &ev.status, ev.percent, &message);
-                                if ev.status == "installed" {
-                                    installed.push(ev.id.clone());
+                                let message = if ev.status == "failed" { failure_message(ev.code) } else { String::new() };
+                                put_job(&format!("winget:{}", ev.id), &name(&ev.id), &ev.status, ev.percent, &message, String::new(), ev.output.clone());
+                                match ev.status.as_str() {
+                                    "installed" => {
+                                        installed.push(ev.id.clone());
+                                        update(|s| {
+                                            s.updates.failures.remove(&ev.id);
+                                        });
+                                    }
+                                    "failed" => {
+                                        let failure = Failure { message: message.clone(), detail: ev.output.clone() };
+                                        update(|s| {
+                                            s.updates.failures.insert(ev.id.clone(), failure);
+                                        });
+                                    }
+                                    _ => {}
                                 }
                                 if ev.status != "installing" {
                                     log::info!("installs: {} {}{}", ev.id, ev.status, if message.is_empty() { String::new() } else { format!(" ({message})") });
@@ -490,11 +633,22 @@ pub fn updates_start(ids: Vec<String>) -> Result<(), String> {
         }
         let _ = std::fs::remove_file(&plan);
         let _ = std::fs::remove_file(&events);
+        // The worker ended before reaching some (closed, crashed): they didn't happen.
+        let ids: Vec<String> = packages.iter().map(|p| job_id(&p.id)).collect();
+        update(|s| {
+            for j in s.jobs.iter_mut().filter(|j| ids.contains(&j.id) && matches!(j.status.as_str(), "queued" | "installing")) {
+                j.status = "failed".into();
+                j.progress = -1.0;
+                j.message = "The update stopped before it finished this one".into();
+                j.finished = Some(Instant::now());
+            }
+        });
         // Still to do: what failed, and what wasn't chosen this time.
         let left: Vec<Package> = snapshot().updates.packages.into_iter().filter(|p| !installed.contains(&p.id)).collect();
         let restart = restart_pending();
         update(|s| {
             s.updates.packages = left.clone();
+            s.updates.failures.retain(|id, _| left.iter().any(|p| &p.id == id));
             s.updates.status = if restart {
                 "restart".into()
             } else if left.is_empty() {
@@ -537,6 +691,21 @@ mod tests {
         let p = parse_upgrades(raw);
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].id, "Microsoft.AppIn");
+    }
+
+    #[test]
+    fn says_why_an_upgrade_failed() {
+        assert_eq!(failure_message(0x8A15_0101u32 as i32), "The app is running: close it and try again (0x8a150101)");
+        assert_eq!(failure_message(1603), "winget exit code 0x643");
+        assert_eq!(failure_message(-1), "winget couldn't be started (0xffffffff)");
+    }
+
+    #[test]
+    fn keeps_lines_that_say_something() {
+        assert!(worth_keeping("Installer failed with exit code: 1603"));
+        assert!(!worth_keeping("  ██████▒▒▒  12.0 MB / 48.0 MB"));
+        assert!(!worth_keeping("   - "));
+        assert!(!worth_keeping(""));
     }
 
     #[test]
