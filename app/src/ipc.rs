@@ -63,7 +63,7 @@ pub fn focused() -> Option<SidebarCx> {
     focused_sidebar()
 }
 
-fn focused_sidebar() -> Option<SidebarCx> {
+pub(crate) fn focused_sidebar() -> Option<SidebarCx> {
     let fg = crate::win::foreground();
     let device = (fg != 0).then(|| crate::win::monitor_device(windows::Win32::Foundation::HWND(fg as *mut _)));
     SIDEBARS.with(|s| {

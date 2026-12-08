@@ -34,11 +34,6 @@ impl WidgetFiles {
     }
 }
 
-/// The current generation of a widget's files.
-pub fn generation(name: &str) -> u64 {
-    hub::get::<WidgetFiles>("widget-files").map_or(0, |f| f.of(name))
-}
-
 /// A path inside a widget's folder (its parts below the folder): whether a change
 /// there counts.
 pub fn counts(inside: &[&str]) -> bool {

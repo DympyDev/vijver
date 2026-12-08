@@ -349,6 +349,7 @@ struct Report {
     entry: String,
     compiled: Result<(), String>,
     compile_time: Duration,
+    panel: Option<(String, Result<(), String>, Duration)>,
     notes: Vec<String>,
 }
 
@@ -370,6 +371,14 @@ fn inspect(dir: &Path) -> Result<Report, String> {
     let started = Instant::now();
     let compiled = widgets::compile(dir, &entry).map(|_| ());
     let compile_time = started.elapsed();
+    let panel = match widgets::panel_of(dir, &manifest)? {
+        Some(spec) => {
+            let p_started = Instant::now();
+            let p_compiled = widgets::compile_panel(dir, &spec.entry).map(|_| ());
+            Some((spec.entry, p_compiled, p_started.elapsed()))
+        }
+        None => None,
+    };
     let mut notes = Vec::new();
     if manifest.get("version").and_then(Value::as_str).is_none() {
         notes.push("no \"version\": updates and Settings show it as unknown".into());
@@ -379,7 +388,7 @@ fn inspect(dir: &Path) -> Result<Report, String> {
         Some(icon) if !dir.join(icon).is_file() => notes.push(format!("the icon \"{icon}\" isn't in the folder")),
         _ => {}
     }
-    Ok(Report { id, manifest, entry, compiled, compile_time, notes })
+    Ok(Report { id, manifest, entry, compiled, compile_time, panel, notes })
 }
 
 /// What a widget asks for that needs the user's OK, as lines.
@@ -403,6 +412,12 @@ fn print_report(r: &Report) {
     match &r.compiled {
         Ok(()) => println!("✓ {} compiles ({} ms)", r.entry, r.compile_time.as_millis()),
         Err(e) => println!("✗ {} doesn't compile:\n{}", r.entry, indent(e)),
+    }
+    if let Some((entry, compiled, time)) = &r.panel {
+        match compiled {
+            Ok(()) => println!("✓ {entry} (panel) compiles ({} ms)", time.as_millis()),
+            Err(e) => println!("✗ {entry} (panel) doesn't compile:\n{}", indent(e)),
+        }
     }
     for note in &r.notes {
         println!("! {note}");
@@ -431,7 +446,11 @@ fn check(rest: &[&str]) -> Result<(), String> {
     let report = inspect(&dir)?;
     let _ = write_types(&dir);
     print_report(&report);
-    report.compiled.map_err(|_| format!("{} doesn't compile", report.entry))
+    report.compiled.map_err(|_| format!("{} doesn't compile", report.entry))?;
+    if let Some((entry, Err(_), _)) = report.panel {
+        return Err(format!("{entry} doesn't compile"));
+    }
+    Ok(())
 }
 
 // ---------- pack ----------
@@ -472,6 +491,9 @@ fn pack(rest: &[&str]) -> Result<(), String> {
     let report = inspect(&dir)?;
     print_report(&report);
     report.compiled.as_ref().map_err(|_| format!("{} doesn't compile: fix it before packing", report.entry))?;
+    if let Some((entry, Err(_), _)) = &report.panel {
+        return Err(format!("{entry} doesn't compile: fix it before packing"));
+    }
     let files = files_to_pack(&dir)?;
     if files.len() > widget_install::MAX_FILES {
         return Err(format!("{} files: Vijver installs at most {}", files.len(), widget_install::MAX_FILES));

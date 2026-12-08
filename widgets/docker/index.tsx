@@ -1,87 +1,189 @@
-// Docker: your containers through the docker CLI (Docker Desktop, or any engine the
-// CLI is set up for), running first, with start and stop on hover. When the engine
-// isn't running, a click starts Docker Desktop. Checked only while it's in the
-// sidebar (the widget runs only then), every `interval` seconds and right after an
-// action. Collapsed, the badge is the number running.
+// Docker: live container stats (running count, CPU, RAM and network) on the sidebar card.
+// Click the card to open the Containers panel beside the sidebar (grouped by Compose
+// project, with Start/Stop/Restart actions and clickable exposed ports). When the engine
+// isn't running, a click starts Docker Desktop. Checked only while shown, every `interval`
+// seconds; `docker stats` runs only while at least one container is running.
 //
 // It runs `docker` (permissions.exec), so Vijver asks you first.
 
 import { effect, host, signal, Text, token, View } from "nsh";
-import { Label } from "vijver/ui";
+import { Label, Meter } from "vijver/ui";
 
-type Settings = { all?: boolean; rows?: number; interval?: number };
-type Container = { id: string; name: string; state: string; status: string; project: string };
+type Settings = { all?: boolean; network?: boolean; interval?: number };
+type Port = { host: string; target: string; proto: string; label: string };
+type Container = {
+  id: string;
+  name: string;
+  service: string;
+  image: string;
+  state: string;
+  status: string;
+  project: string;
+  ports: Port[];
+};
+type ContainerStat = { cpu: number; memBytes: number; memLimit: number; rxBytes: number; txBytes: number };
+type Totals = {
+  cpuPct: number;
+  memBytes: number;
+  memLimit: number;
+  rxBytes: number;
+  txBytes: number;
+  rxRate: number;
+  txRate: number;
+  hasStats: boolean;
+};
+type Snapshot = {
+  status: Status;
+  containers: Container[];
+  stats: Record<string, ContainerStat>;
+  totals: Totals;
+};
 type Status = "checking" | "ok" | "stopped" | "missing" | "permission";
 type Exec = { code: number; stdout: string; stderr: string; timedOut: boolean };
 
 const PAD = 10;
 const HEADER = 16;
-const ROW = 28;
-const GAP = 2;
+const STAT_ROW = 26;
+const NET_ROW = 16;
+
+const EMPTY_TOTALS: Totals = {
+  cpuPct: 0,
+  memBytes: 0,
+  memLimit: 0,
+  rxBytes: 0,
+  txBytes: 0,
+  rxRate: 0,
+  txRate: 0,
+  hasStats: false,
+};
 
 const docker = (...args: string[]) => host.call("exec", { program: "docker", args }) as Promise<Exec>;
 
-/** Docker's durations, compact: "30 seconds" → "30s", "About an hour" → "1h". */
-function compact(text: string): string {
-  const t = text.trim().toLowerCase();
-  if (t.startsWith("less than a second")) return "<1s";
-  const units: Record<string, string> = { second: "s", minute: "m", hour: "h", day: "d", week: "w", month: "mo", year: "y" };
-  const words = t.split(/\s+/);
-  let n: string, u: string;
-  if (words[0] === "about" && (words[1] === "a" || words[1] === "an")) [n, u] = ["1", words[2] ?? ""];
-  else if (/^\d+$/.test(words[0] ?? "")) [n, u] = [words[0], words[1] ?? ""];
-  else return text;
-  const unit = units[u.replace(/s$/, "")];
-  return unit ? `${n}${unit}` : text;
-}
-
-/** "Up 30 seconds" → "30s", "Up 2 hours (Paused)" → "2h", "Exited (0) 3 days ago" → "Exited". */
-const short = (status: string) => (status.startsWith("Up ") ? compact(status.slice(3).split(" (")[0]) : status.split(" (")[0]);
-
-/** Compose containers without their project prefix ("shop-api-1" → "api-1"). */
-function display(c: Container): string {
-  for (const sep of ["-", "_"]) {
-    const prefix = c.project + sep;
-    if (c.project && c.name.length > prefix.length && c.name.startsWith(prefix)) return c.name.slice(prefix.length);
+function parseLabel(labels: string, key: string): string {
+  for (const part of labels.split(",")) {
+    const eq = part.indexOf("=");
+    if (eq > 0 && part.slice(0, eq) === key) return part.slice(eq + 1);
   }
-  return c.name;
+  return "";
 }
 
-const label = (labels: string, key: string) =>
-  labels.split(",").map((kv) => kv.split("=")).find(([k]) => k === key)?.[1] ?? "";
+/** Extract unique published host ports from Docker's `Ports` string. */
+function parsePorts(raw: string): Port[] {
+  if (!raw.trim()) return [];
+  const seen = new Set<string>();
+  const out: Port[] = [];
+  for (const seg of raw.split(",")) {
+    const s = seg.trim();
+    const m = s.match(/(?:^|[\s:])(\d+(?:-\d+)?)->(\d+(?:-\d+)?)(?:\/(\w+))?$/);
+    if (!m) continue;
+    const [, hostPort, targetPort, proto = "tcp"] = m;
+    const key = `${hostPort}->${targetPort}/${proto}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const suffix = proto !== "tcp" ? `/${proto}` : "";
+    const label = hostPort === targetPort ? `:${hostPort}${suffix}` : `${hostPort}→${targetPort}${suffix}`;
+    out.push({ host: hostPort, target: targetPort, proto, label });
+  }
+  return out.sort((a, b) => Number(a.host.split("-")[0]) - Number(b.host.split("-")[0]));
+}
 
-function parse(stdout: string): Container[] {
+function parseContainers(stdout: string): Container[] {
   const out: Container[] = [];
   for (const line of stdout.split("\n")) {
     if (!line.trim()) continue;
     try {
       const j = JSON.parse(line);
+      const labels = String(j.Labels ?? "");
       out.push({
         id: String(j.ID ?? "").slice(0, 12),
         name: String(j.Names ?? ""),
+        service: parseLabel(labels, "com.docker.compose.service"),
+        image: String(j.Image ?? ""),
         state: String(j.State ?? ""),
         status: String(j.Status ?? ""),
-        project: label(String(j.Labels ?? ""), "com.docker.compose.project"),
+        project: parseLabel(labels, "com.docker.compose.project"),
+        ports: parsePorts(String(j.Ports ?? "")),
       });
     } catch {
       // Not a container line.
     }
   }
-  // Running first, then by name.
   return out.sort((a, b) => Number(a.state !== "running") - Number(b.state !== "running") || a.name.localeCompare(b.name));
 }
 
-const dotColor = (state: string) =>
-  state === "running"
-    ? token("status-good")
-    : state === "paused" || state === "restarting"
-      ? token("status-warning")
-      : state === "dead"
-        ? token("status-danger")
-        : token("card-control-hover");
+function parseBytes(raw: string): number {
+  const m = raw.trim().match(/^([\d.]+)\s*([A-Za-z]+)$/);
+  if (!m) return 0;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n)) return 0;
+  const u = m[2].toLowerCase();
+  const mult: Record<string, number> = {
+    b: 1,
+    kb: 1e3,
+    kib: 1024,
+    mb: 1e6,
+    mib: 1024 ** 2,
+    gb: 1e9,
+    gib: 1024 ** 3,
+    tb: 1e12,
+    tib: 1024 ** 4,
+  };
+  return n * (mult[u] ?? 1);
+}
 
-function Dot(props: { color: string }) {
-  return <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: props.color }} />;
+function parseStats(stdout: string): Record<string, ContainerStat> {
+  const out: Record<string, ContainerStat> = {};
+  for (const line of stdout.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const j = JSON.parse(line);
+      const id = String(j.ID ?? "").slice(0, 12);
+      if (!id) continue;
+      const cpu = parseFloat(String(j.CPUPerc ?? "0").replace("%", "")) || 0;
+      const [memUsed = "", memLim = ""] = String(j.MemUsage ?? "").split("/");
+      const [netRx = "", netTx = ""] = String(j.NetIO ?? "").split("/");
+      out[id] = {
+        cpu,
+        memBytes: parseBytes(memUsed),
+        memLimit: parseBytes(memLim),
+        rxBytes: parseBytes(netRx),
+        txBytes: parseBytes(netTx),
+      };
+    } catch {
+      // Ignore malformed line.
+    }
+  }
+  return out;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  let v = bytes;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return v >= 100 || i === 0 ? `${Math.round(v)} ${units[i]}` : `${v.toFixed(1)} ${units[i]}`;
+}
+
+function formatRate(bytesPerSec: number): string {
+  if (bytesPerSec < 1024) return `${Math.round(bytesPerSec)} B/s`;
+  if (bytesPerSec < 1024 ** 2) return `${Math.round(bytesPerSec / 1024)} KB/s`;
+  return `${(bytesPerSec / 1024 ** 2).toFixed(1)} MB/s`;
+}
+
+function formatCpu(pct: number): string {
+  if (pct < 0.05) return "0%";
+  if (pct < 10) return `${pct.toFixed(1)}%`;
+  return `${Math.round(pct)}%`;
+}
+
+function loadStatus(ratio: number): string {
+  if (ratio >= 0.85) return "danger";
+  if (ratio >= 0.65) return "warning";
+  return "";
 }
 
 export default function Docker() {
@@ -90,62 +192,106 @@ export default function Docker() {
 
   const status = signal<Status>("checking");
   const containers = signal<Container[]>([]);
-  const busy = signal<string[]>([]);
+  const stats = signal<Record<string, ContainerStat>>({});
+  const totals = signal<Totals>(EMPTY_TOTALS);
   const error = signal("");
   const starting = signal(false);
+  const hovered = signal(false);
 
-  const rows = () => Math.max(1, Math.round(Number(settings().rows ?? 6) || 6));
-  const listed = () => containers().filter((c) => settings().all !== false || c.state === "running").slice(0, rows());
   const running = () => containers().filter((c) => c.state === "running").length;
+  const totalCount = () => containers().length;
+  const showNet = () => settings().network !== false;
 
-  // ---------- checking ----------
+  const snapshot = (): Snapshot => ({
+    status: status(),
+    containers: containers(),
+    stats: stats(),
+    totals: totals(),
+  });
 
+  // Previous network sample for rate computation.
+  let prevNet: { at: number; rx: number; tx: number; key: string } | null = null;
   let timer = 0;
+  let checking = false;
+
   const check = async () => {
+    if (checking) return;
+    checking = true;
     clearTimeout(timer);
     try {
       const r = await docker("ps", "-a", "--no-trunc", "--format", "{{json .}}");
       if (r.code === 0) {
-        containers.set(parse(r.stdout));
+        const list = parseContainers(r.stdout);
+        containers.set(list);
         status.set("ok");
         starting.set(false);
+        const runningIds = list.filter((c) => c.state === "running").map((c) => c.id);
+        if (runningIds.length > 0) {
+          const sr = await docker("stats", "--no-stream", "--format", "{{json .}}");
+          if (sr.code === 0) {
+            const byId = parseStats(sr.stdout);
+            stats.set(byId);
+            let cpuPct = 0;
+            let memBytes = 0;
+            let memLimit = 0;
+            let rxBytes = 0;
+            let txBytes = 0;
+            for (const s of Object.values(byId)) {
+              cpuPct += s.cpu;
+              memBytes += s.memBytes;
+              if (s.memLimit > memLimit) memLimit = s.memLimit;
+              rxBytes += s.rxBytes;
+              txBytes += s.txBytes;
+            }
+            const now = Date.now();
+            const key = runningIds.join(",");
+            let rxRate = 0;
+            let txRate = 0;
+            if (prevNet && prevNet.key === key && now > prevNet.at) {
+              const dt = (now - prevNet.at) / 1000;
+              rxRate = Math.max(0, rxBytes - prevNet.rx) / dt;
+              txRate = Math.max(0, txBytes - prevNet.tx) / dt;
+            }
+            prevNet = { at: now, rx: rxBytes, tx: txBytes, key };
+            totals.set({ cpuPct, memBytes, memLimit, rxBytes, txBytes, rxRate, txRate, hasStats: true });
+          }
+        } else {
+          prevNet = null;
+          stats.set({});
+          totals.set(EMPTY_TOTALS);
+        }
+        host.post("sync", snapshot());
       } else {
-        // The CLI is there but can't reach an engine (Docker Desktop not started).
+        prevNet = null;
         status.set("stopped");
+        host.post("sync", snapshot());
       }
     } catch (e) {
       const why = String(e);
       status.set(/not found on PATH|isn't installed/.test(why) ? "missing" : /allow|consent|permission/i.test(why) ? "permission" : "stopped");
+    } finally {
+      checking = false;
+      const every = Math.min(60, Math.max(2, Number(settings().interval ?? 5) || 5));
+      timer = setTimeout(check, (status() === "ok" ? every : Math.max(every, 5)) * 1000);
     }
-    const every = Math.min(60, Math.max(2, Number(settings().interval ?? 5) || 5));
-    timer = setTimeout(check, (status() === "ok" ? every : Math.max(every, 5)) * 1000);
   };
   check();
+
+  // Refresh promptly when the flyout panel performs an action or asks for a refresh.
+  host.on("sync", (data) => {
+    const msg = data as { refresh?: boolean } | null;
+    if (msg?.refresh) check();
+  });
 
   const flash = (message: string) => {
     error.set(message);
     setTimeout(() => error() === message && error.set(""), 4000);
   };
 
-  const act = async (c: Container) => {
-    if (busy().includes(c.id)) return;
-    busy.set([...busy(), c.id]);
-    error.set("");
-    try {
-      const r = await docker(c.state === "running" ? "stop" : "start", c.id);
-      if (r.code !== 0) flash(r.stderr.trim().split("\n")[0] || `Couldn't ${c.state === "running" ? "stop" : "start"} ${display(c)}`);
-    } catch (e) {
-      flash(String(e));
-    }
-    busy.set(busy().filter((id) => id !== c.id));
-    check();
-  };
-
   const startDocker = async () => {
     if (status() !== "stopped" || starting()) return;
     starting.set(true);
     try {
-      // Docker Desktop 4.37 and later.
       const r = await docker("desktop", "start", "--detach");
       if (r.code !== 0) throw new Error(r.stderr.trim().split("\n")[0] || "docker desktop start failed");
     } catch (e) {
@@ -155,13 +301,29 @@ export default function Docker() {
     setTimeout(check, 2000);
   };
 
+  const openPanel = () => {
+    if (status() === "ok") {
+      host.post("panel", { action: "toggle", state: snapshot() });
+    } else if (status() === "stopped") {
+      startDocker();
+    }
+  };
+
   // ---------- size and badge ----------
 
   effect(() => {
     host.post("badge", status() === "ok" && running() ? String(running()) : null);
-    const n = Math.max(listed().length, 1);
     const err = error() ? 18 : 0;
-    host.post("height", status() === "ok" ? 2 + PAD + HEADER + 6 + n * ROW + (n - 1) * GAP + PAD + err : 48 + err);
+    if (status() !== "ok") {
+      host.post("height", 48 + err);
+    } else if (running() === 0) {
+      // 2 border + 10 pad + 16 header + 6 gap + 20 body + 10 pad = 64
+      host.post("height", 64 + err);
+    } else {
+      const net = showNet() ? 6 + NET_ROW : 0;
+      // 2 border + 10 pad + 16 header + 8 gap + 26 cpu + 6 gap + 26 ram + net + 10 pad
+      host.post("height", 2 + PAD + HEADER + 8 + STAT_ROW + 6 + STAT_ROW + net + PAD + err);
+    }
   });
 
   // ---------- drawing ----------
@@ -171,78 +333,110 @@ export default function Docker() {
       ? "Starting Docker…"
       : ({ stopped: "Start Docker", missing: "No Docker found", permission: "Waiting for your OK", checking: "Checking Docker…", ok: "" } as const)[status()];
 
+  const cpuRatio = () => Math.min(1, Math.max(0, totals().cpuPct / 100));
+  const memRatio = () => (totals().memLimit > 0 ? Math.min(1, Math.max(0, totals().memBytes / totals().memLimit)) : 0);
+
+  const netText = () => {
+    const t = totals();
+    if (!t.hasStats) return "—";
+    if (t.rxRate + t.txRate >= 100) return `↓${formatRate(t.rxRate)} ↑${formatRate(t.txRate)}`;
+    return `${formatBytes(t.rxBytes + t.txBytes)} I/O`;
+  };
+
+  const countLabel = () => {
+    const r = running();
+    const all = totalCount();
+    return all > r ? `${r} / ${all} ›` : `${r} running ›`;
+  };
+
   return (
-    <View style={{ flex: 1, padding: PAD, gap: 6 }}>
+    <View
+      onPress={openPanel}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      style={{
+        flex: 1,
+        padding: PAD,
+        gap: 6,
+        backgroundColor: hovered() && (status() === "ok" || status() === "stopped") ? token("card-control") : token("card-fill"),
+      }}
+    >
       <If
         when={status() === "ok"}
         else={
-          <View
-            onPress={startDocker}
-            style={{ height: ROW, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 4 }}
-          >
-            <Dot color={status() === "stopped" ? token("status-warning") : token("card-control-hover")} />
+          <View style={{ height: 26, flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 4,
+                backgroundColor: status() === "stopped" ? token("status-warning") : token("card-control-hover"),
+              }}
+            />
             <Label text={message()} variant="title" />
           </View>
         }
       >
-        <View style={{ height: HEADER, flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 4 }}>
-          <Label text="Containers" variant="caption" />
-          <Label text={`${running()} running`} variant="caption" />
+        <View style={{ height: HEADER, flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: running() > 0 ? token("status-good") : token("card-control-hover"),
+              }}
+            />
+            <Label text="Docker" variant="caption" />
+          </View>
+          <Text style={{ fontSize: 11, fontFamily: token("font"), color: token("card-text"), opacity: 0.7 }}>{countLabel()}</Text>
         </View>
-        <If when={listed().length === 0}>
-          <View style={{ height: ROW, justifyContent: "center", paddingHorizontal: 4 }}>
-            <Label text={containers().length ? "None running" : "No containers"} />
+
+        <If
+          when={running() > 0}
+          else={
+            <View style={{ height: 20, justifyContent: "center" }}>
+              <Text style={{ numberOfLines: 1, fontSize: 12, fontFamily: token("font"), color: token("card-text"), opacity: 0.65 }}>
+                {totalCount() > 0 ? `${totalCount()} stopped · Click to open` : "No containers"}
+              </Text>
+            </View>
+          }
+        >
+          <View style={{ marginTop: 2, gap: 6 }}>
+            <View style={{ height: STAT_ROW, justifyContent: "space-between" }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                <Label text="CPU" variant="caption" />
+                <Text style={{ fontSize: 11.5, fontWeight: "500", fontFamily: token("font"), color: token("card-text") }}>
+                  {totals().hasStats ? formatCpu(totals().cpuPct) : "…"}
+                </Text>
+              </View>
+              <Meter value={cpuRatio()} status={loadStatus(cpuRatio())} />
+            </View>
+
+            <View style={{ height: STAT_ROW, justifyContent: "space-between" }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                <Label text="RAM" variant="caption" />
+                <Text style={{ fontSize: 11.5, fontWeight: "500", fontFamily: token("font"), color: token("card-text") }}>
+                  {totals().hasStats ? formatBytes(totals().memBytes) : "…"}
+                </Text>
+              </View>
+              <Meter value={memRatio()} status={loadStatus(memRatio())} />
+            </View>
+
+            <If when={showNet()}>
+              <View style={{ height: NET_ROW, flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                <Label text="Net" variant="caption" />
+                <Text style={{ numberOfLines: 1, fontSize: 11, fontFamily: token("font"), color: token("card-text"), opacity: 0.75 }}>
+                  {netText()}
+                </Text>
+              </View>
+            </If>
           </View>
         </If>
-        <View style={{ gap: GAP }}>
-          <Each of={listed()} key={(c) => c.id}>
-            {(c) => <ContainerRow container={c()} busy={busy().includes(c().id)} onAct={() => act(c())} />}
-          </Each>
-        </View>
       </If>
+
       <If when={error()}>
         <Label text={error()} status="danger" />
-      </If>
-    </View>
-  );
-}
-
-function ContainerRow(props: { container: Container; busy: boolean; onAct: () => void }) {
-  const hovered = signal(false);
-  const action = () => (props.busy ? "…" : props.container.state === "running" ? "Stop" : "Start");
-  return (
-    <View
-      onMouseEnter={() => hovered.set(true)}
-      onMouseLeave={() => hovered.set(false)}
-      style={{
-        height: ROW,
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 8,
-        paddingLeft: 8,
-        paddingRight: 6,
-        borderRadius: 8,
-        backgroundColor: hovered() ? token("card-control-hover") : token("card-control"),
-      }}
-    >
-      <Dot color={dotColor(props.container.state)} />
-      <Text style={{ numberOfLines: 1, flex: 1, fontSize: 13, fontFamily: token("font"), color: token("card-text") }}>
-        {display(props.container)}
-      </Text>
-      <If
-        when={hovered() || props.busy}
-        else={
-          <Text style={{ numberOfLines: 1, maxWidth: 64, fontSize: 11, fontFamily: token("font"), color: token("card-text"), opacity: 0.55 }}>
-            {short(props.container.status)}
-          </Text>
-        }
-      >
-        <View
-          onPress={props.onAct}
-          style={{ height: 20, paddingHorizontal: 8, justifyContent: "center", borderRadius: 10, backgroundColor: token("card-control-selected") }}
-        >
-          <Text style={{ fontSize: 11, fontWeight: "500", fontFamily: token("font"), color: token("card-text") }}>{action()}</Text>
-        </View>
       </If>
     </View>
   );

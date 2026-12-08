@@ -4,6 +4,16 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Added
+- Flyout panels for third-party widgets: declare `"panel": { "entry": "panel.tsx", "width": 360, "height": 420 }` in `widget.json`, open or close it beside the card with `host.post("panel", "toggle")` (or by clicking the collapsed card), and share live state between the card and panel with `host.post("sync", …)`. Panels use the theme's `panel-*` tokens, size themselves dynamically, and are checked and compiled by `vijver widget check` and `pack`.
+
+### Changed
+- Docker widget (1.1.0): the sidebar card now shows live Docker stats (running container count, CPU %, RAM usage with meters, and optional network I/O). Clicking the card opens a flyout Containers panel grouped by Compose project (like Docker Desktop), with collapsible groups, per-container and per-project Start / Restart / Stop actions, live CPU/RAM, and clickable exposed port pills that open in your browser.
+
+### Fixed
+- Weather card spacing: fixed the expanded card's height and padding so the forecast columns have proper 10 px bottom padding and symmetric divider spacing matching the widget guidelines.
+- Installing a widget update from a `.zip` now recompiles and swaps the widget live immediately without needing a restart (compile cache keys on file size/mtime instead of watcher generation, and per-mount host keys prevent an outgoing card's cleanup from colliding with the new one).
+
 ## [0.10.0] - 2026-12-07
 
 ### Changed

@@ -64,6 +64,49 @@ pub fn entry_of(dir: &std::path::Path, manifest: &Value) -> Option<String> {
     ok.then(|| entry.to_string())
 }
 
+/// Optional flyout panel declared by `"panel"` in `widget.json`:
+/// `"panel": "panel.tsx"` or `"panel": { "entry": "panel.tsx", "width": 360, "height": 420 }`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelSpec {
+    pub entry: String,
+    pub width: f32,
+    pub height: f32,
+}
+
+pub const MIN_PANEL_WIDTH: f32 = 200.0;
+pub const MAX_PANEL_WIDTH: f32 = 640.0;
+pub const MIN_PANEL_HEIGHT: f32 = 120.0;
+pub const MAX_PANEL_HEIGHT: f32 = 680.0;
+
+pub fn panel_of(dir: &std::path::Path, manifest: &Value) -> Result<Option<PanelSpec>, String> {
+    let Some(v) = manifest.get("panel") else { return Ok(None) };
+    if v.is_null() {
+        return Ok(None);
+    }
+    let (entry, width, height) = match v {
+        Value::String(s) => (s.as_str(), 340.0f32, 380.0f32),
+        Value::Object(map) => {
+            let entry = map.get("entry").and_then(Value::as_str).unwrap_or("panel.tsx");
+            let width = map.get("width").and_then(Value::as_f64).unwrap_or(340.0) as f32;
+            let height = map.get("height").and_then(Value::as_f64).unwrap_or(380.0) as f32;
+            (entry, width, height)
+        }
+        _ => return Err("\"panel\" should be a .tsx file name or { entry, width, height }".into()),
+    };
+    let ok = (entry.ends_with(".tsx") || entry.ends_with(".jsx"))
+        && !entry.contains("..")
+        && !std::path::Path::new(entry).is_absolute()
+        && dir.join(entry).is_file();
+    if !ok {
+        return Err(format!("panel \"{entry}\" isn't a .tsx or .jsx file in the widget's folder"));
+    }
+    Ok(Some(PanelSpec {
+        entry: entry.to_string(),
+        width: width.clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH).round(),
+        height: height.clamp(MIN_PANEL_HEIGHT, MAX_PANEL_HEIGHT).round(),
+    }))
+}
+
 /// The NSH capabilities a widget gets: the `capabilities` it declares, and from its
 /// `permissions`: `open` (needs no consent) and, once you've allowed them, the
 /// `fetch` hosts.
@@ -203,26 +246,36 @@ pub fn locate(name: &str) -> Option<(PathBuf, Value)> {
     })
 }
 
+fn file_stamp(path: &std::path::Path) -> Option<(u64, u128)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some((meta.len(), mtime))
+}
+
+fn compile_cached(name: &str, dir: &std::path::Path, entry: &str, is_panel: bool) -> Result<String, String> {
+    static COMPILED: std::sync::LazyLock<std::sync::Mutex<HashMap<(PathBuf, String, bool, u64, u128), Result<String, String>>>> =
+        std::sync::LazyLock::new(Default::default);
+    let stamp = file_stamp(&dir.join(entry));
+    if let Some((len, mtime)) = stamp {
+        let cache_key = (dir.to_path_buf(), entry.to_string(), is_panel, len, mtime);
+        if let Some(cached) = COMPILED.lock().unwrap().get(&cache_key).cloned() {
+            return cached;
+        }
+        let started = std::time::Instant::now();
+        let code = if is_panel { compile_panel(dir, entry) } else { compile(dir, entry) };
+        log::info!("widget {name}: compiled {} in {:?}", dir.join(entry).display(), started.elapsed());
+        let mut map = COMPILED.lock().unwrap();
+        map.retain(|(d, e, p, _, _), _| !(d == dir && e == entry && *p == is_panel));
+        map.insert(cache_key, code.clone());
+        return code;
+    }
+    if is_panel { compile_panel(dir, entry) } else { compile(dir, entry) }
+}
+
 pub fn find(name: &str) -> Option<Widget> {
     let (dir, manifest) = locate(name)?;
     let code = match entry_of(&dir, &manifest) {
-        Some(entry) => {
-            static COMPILED: std::sync::LazyLock<std::sync::Mutex<HashMap<(PathBuf, String, u64), Result<String, String>>>> =
-                std::sync::LazyLock::new(Default::default);
-            let generation = crate::services::widget_watch::generation(name);
-            let cache_key = (dir.clone(), entry.clone(), generation);
-            if let Some(cached) = COMPILED.lock().unwrap().get(&cache_key).cloned() {
-                cached
-            } else {
-                let started = std::time::Instant::now();
-                let code = compile(&dir, &entry);
-                log::info!("widget {name}: compiled {} in {:?}", dir.join(&entry).display(), started.elapsed());
-                let mut map = COMPILED.lock().unwrap();
-                map.retain(|(d, _, _), _| d != &dir);
-                map.insert(cache_key, code.clone());
-                code
-            }
-        }
+        Some(entry) => compile_cached(name, &dir, &entry, false),
         None => Err(format!("{} isn't a .tsx or .jsx file in {}", entry_name(&manifest), dir.display())),
     };
     Some(Widget { dir, manifest, code })
@@ -237,7 +290,14 @@ fn ui_set_descriptions() -> &'static [SetDescription] {
 /// the error as text with a code frame otherwise. `vijver widget check` uses it too.
 pub fn compile(dir: &std::path::Path, entry: &str) -> Result<String, String> {
     let src = std::fs::read_to_string(dir.join(entry)).map_err(|e| format!("{entry}: {e}"))?;
-    let src = with_frame(&src)?;
+    let src = with_frame_bg(&src, "card-fill")?;
+    nsh_bundler::compile_module(entry, &src, ui_set_descriptions())
+}
+
+/// Compile a widget's panel module (mounted over `panel-fill`).
+pub fn compile_panel(dir: &std::path::Path, entry: &str) -> Result<String, String> {
+    let src = std::fs::read_to_string(dir.join(entry)).map_err(|e| format!("{entry}: {e}"))?;
+    let src = with_frame_bg(&src, "panel-fill")?;
     nsh_bundler::compile_module(entry, &src, ui_set_descriptions())
 }
 
@@ -249,7 +309,12 @@ pub fn compile(dir: &std::path::Path, entry: &str) -> Result<String, String> {
 /// function (`export default function Counter() {…}`) stays a declaration and is
 /// mounted by its name; anything else (`export default Counter;`, an arrow or an
 /// anonymous function) becomes a constant Vijver mounts.
+#[cfg(test)]
 fn with_frame(src: &str) -> Result<String, String> {
+    with_frame_bg(src, "card-fill")
+}
+
+fn with_frame_bg(src: &str, bg_token: &str) -> Result<String, String> {
     const MARK: &str = "export default ";
     let mut at = None;
     let mut offset = 0;
@@ -279,7 +344,7 @@ fn with_frame(src: &str) -> Result<String, String> {
     Ok(format!(
         "{body}\n\n// Added by Vijver: the widget's frame.\n\
          import {{ mount as __mount, View as __View, token as __token }} from \"nsh\";\n\
-         __mount(() => <__View style={{{{ flex: 1, backgroundColor: __token(\"card-fill\") }}}}><{name} /></__View>);\n"
+         __mount(() => <__View style={{{{ flex: 1, backgroundColor: __token(\"{bg_token}\") }}}}><{name} /></__View>);\n"
     ))
 }
 
@@ -298,6 +363,14 @@ pub fn theme_json(t: &Theme) -> String {
     let base = if light_card { Rgba { r: 0.953, g: 0.953, b: 0.953, a: 1.0 } } else { Rgba { r: 0.07, g: 0.07, b: 0.08, a: 1.0 } };
     let over = |c: Rgba| Rgba { r: base.r + (c.r - base.r) * c.a, g: base.g + (c.g - base.g) * c.a, b: base.b + (c.b - base.b) * c.a, a: 1.0 };
     let card = over(t.card_fill);
+    let light_panel = crate::theme::luminance(Rgba { a: 1.0, ..t.panel_fill }) > 0.4;
+    let panel_base = if light_panel { Rgba { r: 0.953, g: 0.953, b: 0.953, a: 1.0 } } else { Rgba { r: 0.07, g: 0.07, b: 0.08, a: 1.0 } };
+    let panel = Rgba {
+        r: panel_base.r + (t.panel_fill.r - panel_base.r) * t.panel_fill.a,
+        g: panel_base.g + (t.panel_fill.g - panel_base.g) * t.panel_fill.a,
+        b: panel_base.b + (t.panel_fill.b - panel_base.b) * t.panel_fill.a,
+        a: 1.0,
+    };
     let vars = json!({
         "background": hex(card),
         "foreground": hex(t.card_text),
@@ -322,6 +395,10 @@ pub fn theme_json(t: &Theme) -> String {
         "card-control-hover": hex(t.card_control_hover),
         "card-control-selected": hex(t.card_control_selected),
         "card-radius": t.card_radius,
+        "panel-fill": hex(panel),
+        "panel-text": hex(t.panel_text),
+        "panel-outline": hex(t.panel_outline),
+        "panel-radius": t.panel_radius,
         "control-roundness": t.control_roundness,
         "status-good": hex(t.status_good),
         "status-warning": hex(t.status_warning),
@@ -344,18 +421,66 @@ thread_local! {
     static VIEWS: RefCell<HashMap<String, Rc<AppView>>> = RefCell::new(HashMap::new());
 }
 
-/// What a widget's view starts with: left by its card for the component that hosts
-/// it (widget_host.rs).
+/// What a widget's view starts with: left by its card or panel for the component that
+/// hosts it (widget_host.rs).
 pub struct Start {
-    /// The instance (`name@sidebar`): its badge, height and live view go by it.
+    /// Unique per-mount view key (`name@sidebar#seq.rev` or `name@panel#seq`), used in
+    /// `VIEWS` and `HOSTS` so an outgoing card's `stop()` never touches a newly mounted one.
     pub key: String,
-    /// The sidebar's window, which takes the keyboard for the view's fields.
+    /// Stable slot identity (`name@sidebar` or `name@panel`) for badges, heights and anchors.
+    pub instance: String,
+    /// The sidebar's window, which takes the keyboard for the view's fields (0 for a panel).
     pub sidebar: isize,
     pub name: String,
+    pub is_panel: bool,
     code: String,
     capabilities: Option<String>,
     settings: Value,
+    state: Option<Value>,
     theme: String,
+}
+
+#[derive(Clone, Copy)]
+enum PanelAction {
+    Toggle,
+    Open,
+    Close,
+}
+
+struct PanelReq {
+    instance: String,
+    name: String,
+    action: PanelAction,
+}
+
+static PANEL_REQ: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<PanelReq>> = std::sync::OnceLock::new();
+/// Latest state synced by a widget's card (`host.post("sync", data)`), passed to its
+/// panel as `host.params.state` when the panel opens.
+static WIDGET_STATE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Value>>> = std::sync::LazyLock::new(Default::default);
+
+thread_local! {
+    /// Live card anchors (`name@sidebar` → mount seq + sidebar context + card ElementRef) on the UI thread,
+    /// so `host.post("panel", …)` opens the panel right beside the card that asked for it.
+    static CARD_ANCHORS: RefCell<HashMap<String, (u64, crate::cards::SidebarCx, ElementRef)>> = RefCell::new(HashMap::new());
+}
+
+fn parse_panel_request(data: &Value) -> (PanelAction, Option<Value>) {
+    match data {
+        Value::Bool(true) => (PanelAction::Open, None),
+        Value::Bool(false) => (PanelAction::Close, None),
+        Value::String(s) if s.eq_ignore_ascii_case("open") => (PanelAction::Open, None),
+        Value::String(s) if s.eq_ignore_ascii_case("close") => (PanelAction::Close, None),
+        Value::Object(map) => {
+            let action = match map.get("action").and_then(Value::as_str).unwrap_or("toggle") {
+                "open" => PanelAction::Open,
+                "close" => PanelAction::Close,
+                _ => PanelAction::Toggle,
+            };
+            let state = map.get("state").filter(|v| !v.is_null()).cloned();
+            (action, state)
+        }
+        _ => (PanelAction::Toggle, None),
+    }
 }
 
 /// Start the widget's view in `container` (the component's window), filling it.
@@ -379,21 +504,52 @@ pub fn start(s: Start, container: HWND) -> Result<(), String> {
     let host = view.host();
     let mut params = serde_json::Map::new();
     params.insert("settings".into(), s.settings);
+    params.insert("surface".into(), Value::String(if s.is_panel { "panel" } else { "card" }.into()));
+    if let Some(st) = s.state {
+        params.insert("state".into(), st);
+    }
     host.set_params(params);
     // The widget's badge (a count, a short status): shown on its collapsed card.
-    let key = s.key.clone();
-    host.handle("badge", move |call| {
-        let text = match call.data() {
-            Value::String(s) if !s.is_empty() => Some(s.chars().take(4).collect()),
-            Value::Number(n) => Some(n.to_string().chars().take(4).collect()),
-            _ => None,
-        };
-        set_badge(&key, text);
+    if !s.is_panel {
+        let inst = s.instance.clone();
+        host.handle("badge", move |call| {
+            let text = match call.data() {
+                Value::String(s) if !s.is_empty() => Some(s.chars().take(4).collect()),
+                Value::Number(n) => Some(n.to_string().chars().take(4).collect()),
+                _ => None,
+            };
+            set_badge(&inst, text);
+        });
+    } else {
+        host.handle("badge", |_| {});
+    }
+    // The height of its card (or panel) while expanded, for content that grows and shrinks;
+    // null goes back to the manifest's `height`.
+    let (inst, is_panel) = (s.instance.clone(), s.is_panel);
+    host.handle("height", move |call| {
+        let h = if is_panel { panel_height_from(call.data()) } else { height_from(call.data()) };
+        set_height(&inst, h);
     });
-    // The height of its card while expanded, for content that grows and shrinks (a
-    // list, an error line); null goes back to the manifest's `height`.
-    let key = s.key.clone();
-    host.handle("height", move |call| set_height(&key, height_from(call.data())));
+    // Open, close or toggle this widget's flyout panel beside its card.
+    let (inst, name) = (s.instance.clone(), s.name.clone());
+    host.handle("panel", move |call| {
+        let (action, state) = parse_panel_request(call.data());
+        if let Some(st) = state {
+            WIDGET_STATE.lock().unwrap().insert(name.clone(), st);
+        }
+        if let Some(tx) = PANEL_REQ.get() {
+            let _ = tx.send(PanelReq { instance: inst.clone(), name: name.clone(), action });
+        }
+    });
+    // Share live state/events between the widget's card and its panel.
+    let (own_key, name, is_panel) = (s.key.clone(), s.name.clone(), s.is_panel);
+    host.handle("sync", move |call| {
+        let data = call.data().clone();
+        if !is_panel && !data.is_null() {
+            WIDGET_STATE.lock().unwrap().insert(name.clone(), data.clone());
+        }
+        send_to_other_views(&name, &own_key, "sync", data);
+    });
     // Programs and the backend (API 3; services/widget_backend.rs checks consent):
     // answered from a thread, as they take a while.
     let name = s.name.clone();
@@ -430,13 +586,16 @@ pub fn start(s: Start, container: HWND) -> Result<(), String> {
         let _ = host.send("backend", state);
     }
     let channel = host.clone();
-    HOSTS.lock().unwrap().push((s.key.clone(), s.name.clone(), Box::new(move |event: &str, data: Value| {
+    HOSTS.lock().unwrap().push((s.key.clone(), s.instance.clone(), s.name.clone(), Box::new(move |event: &str, data: Value| {
         let _ = channel.send(event, data);
     })));
     log::info!("widget {}: starting with capabilities {}", s.name, s.capabilities.as_deref().unwrap_or("{}"));
-    // A text field in the widget: the sidebar takes the keyboard while it's edited.
-    let (sidebar, own) = (s.sidebar, view.hwnd().0 as isize);
-    view.on_keyboard_focus(move |has| keyboard_wanted(sidebar, own, has));
+    // A text field in a card widget: the sidebar takes the keyboard while it's edited.
+    // (Panels live in a Popup window that already owns keyboard focus.)
+    if !s.is_panel {
+        let (sidebar, own) = (s.sidebar, view.hwnd().0 as isize);
+        view.on_keyboard_focus(move |has| keyboard_wanted(sidebar, own, has));
+    }
     let bundle = Bundle::source(s.code).with_capabilities_json(s.capabilities.as_deref())?;
     view.load(bundle.into());
     crate::widget_host::fill(container, view.hwnd());
@@ -497,9 +656,9 @@ unsafe extern "system" fn keyboard_tick(_: HWND, _: u32, id: usize, _: u32) {
     }
 }
 
-/// Every live widget view's host channel: (instance key, widget name, channel).
+/// Every live widget view's host channel: (unique view key, slot instance, widget name, channel).
 type SendEvent = Box<dyn Fn(&str, Value) + Send>;
-static HOSTS: std::sync::Mutex<Vec<(String, String, SendEvent)>> = std::sync::Mutex::new(Vec::new());
+static HOSTS: std::sync::Mutex<Vec<(String, String, String, SendEvent)>> = std::sync::Mutex::new(Vec::new());
 /// Each widget's backend's last state, for views that start after it was sent.
 static BACKEND_STATE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Value>>> = std::sync::LazyLock::new(Default::default);
 
@@ -510,19 +669,27 @@ pub fn backend_state(name: &str, data: Value) {
     send_to_views(name, "backend", data);
 }
 
-/// `event` with `data` to a single live widget instance `key` (`name@sidebar`). Any thread.
-fn send_to_instance(key: &str, event: &str, data: Value) {
-    for (k, _, send) in HOSTS.lock().unwrap().iter() {
-        if k == key {
-            send(event, data);
-            return;
+/// `event` with `data` to every live view of slot `instance` (`name@sidebar` or `name@panel`). Any thread.
+fn send_to_instance(instance: &str, event: &str, data: Value) {
+    for (_, inst, _, send) in HOSTS.lock().unwrap().iter() {
+        if inst == instance {
+            send(event, data.clone());
+        }
+    }
+}
+
+/// `event` with `data` to every live view of widget `name` except `except_key`. Any thread.
+fn send_to_other_views(name: &str, except_key: &str, event: &str, data: Value) {
+    for (k, _, n, send) in HOSTS.lock().unwrap().iter() {
+        if n == name && k != except_key {
+            send(event, data.clone());
         }
     }
 }
 
 /// `event` with `data` to every live view of widget `name`. Any thread.
 fn send_to_views(name: &str, event: &str, data: Value) {
-    for (_, n, send) in HOSTS.lock().unwrap().iter() {
+    for (_, _, n, send) in HOSTS.lock().unwrap().iter() {
         if n == name {
             send(event, data.clone());
         }
@@ -576,13 +743,13 @@ pub fn command_list(id: &str, commands: &[(String, String)]) -> String {
 /// the widget is there, else the first. Any thread. Err when no card of it runs.
 pub fn send_command(name: &str, command: &str, args: &[String], sidebar: Option<isize>) -> Result<(), String> {
     let hosts = HOSTS.lock().unwrap();
-    let cards: Vec<&(String, String, SendEvent)> = hosts.iter().filter(|(_, n, _)| n == name).collect();
+    let cards: Vec<&(String, String, String, SendEvent)> = hosts.iter().filter(|(_, inst, n, _)| n == name && !inst.ends_with("@panel")).collect();
     if cards.is_empty() {
         return Err(format!("{name} isn't in a sidebar"));
     }
     let here = sidebar.map(|s| format!("{name}@{s}"));
-    let focused = cards.iter().position(|(key, _, _)| Some(key) == here.as_ref()).unwrap_or(0);
-    for (i, (_, _, send)) in cards.iter().enumerate() {
+    let focused = cards.iter().position(|(_, inst, _, _)| Some(inst) == here.as_ref()).unwrap_or(0);
+    for (i, (_, _, _, send)) in cards.iter().enumerate() {
         send("command", json!({ "name": command, "args": args, "focused": i == focused }));
     }
     Ok(())
@@ -629,6 +796,10 @@ fn height_from(data: &Value) -> Option<f32> {
     data.as_f64().filter(|h| h.is_finite()).map(|h| (h as f32).round().clamp(MIN_HEIGHT, MAX_HEIGHT))
 }
 
+fn panel_height_from(data: &Value) -> Option<f32> {
+    data.as_f64().filter(|h| h.is_finite()).map(|h| (h as f32).round().clamp(MIN_PANEL_HEIGHT, MAX_PANEL_HEIGHT))
+}
+
 fn set_height(key: &str, height: Option<f32>) {
     let snapshot = {
         let mut guard = HEIGHTS.lock().unwrap();
@@ -670,8 +841,19 @@ fn set_theme_all(json: String) {
 }
 
 pub fn stop(key: String) {
-    HOSTS.lock().unwrap().retain(|(k, _, _)| *k != key);
-    set_badge(&key, None);
+    let instance = key.split('#').next().unwrap_or(&key).to_string();
+    let still_active = {
+        let mut hosts = HOSTS.lock().unwrap();
+        hosts.retain(|(k, _, _, _)| *k != key);
+        hosts.iter().any(|(_, inst, _, _)| *inst == instance)
+    };
+    if !still_active {
+        if instance.ends_with("@panel") {
+            set_height(&instance, None);
+        } else {
+            set_badge(&instance, None);
+        }
+    }
     if let Some(view) = VIEWS.with(|v| v.borrow_mut().remove(&key)) {
         let own = view.hwnd().0 as isize;
         KEYBOARD.with(|k| {
@@ -687,7 +869,40 @@ pub fn stop(key: String) {
     }
 }
 
-/// Keep every widget's theme in step with the shell's (call once, in the root).
+/// Handle a panel open/close/toggle request on the UI thread.
+fn handle_panel_req(req: PanelReq) {
+    if matches!(req.action, PanelAction::Close) {
+        crate::popup::close_widget(&req.name);
+        return;
+    }
+    let Some((dir, manifest)) = locate(&req.name) else { return };
+    let Ok(Some(spec)) = panel_of(&dir, &manifest) else {
+        log::warn!("widget {}: asked for panel, but widget.json has no valid \"panel\"", req.name);
+        return;
+    };
+    let anchor = CARD_ANCHORS.with(|a| a.borrow().get(&req.instance).map(|(_, cx, slot)| (*cx, slot.clone())));
+    let (cx, slot) = match anchor {
+        Some((cx, slot)) => (cx, Some(slot)),
+        None => match crate::ipc::focused_sidebar() {
+            Some(cx) => (cx, None),
+            None => return,
+        },
+    };
+    spawn(async move {
+        let center = match slot {
+            Some(el) => el.measure().await.map(|m| m.page.y.0 + m.frame.size.height.0 / 2.0),
+            None => None,
+        };
+        match req.action {
+            PanelAction::Toggle => crate::popup::toggle_widget(req.name, spec.width, spec.height, cx, center),
+            PanelAction::Open => crate::popup::open_widget(req.name, spec.width, spec.height, cx, center),
+            PanelAction::Close => crate::popup::close_widget(&req.name),
+        }
+    });
+}
+
+/// Keep every widget's theme in step with the shell's and listen for widget panel
+/// requests (call once, in the root).
 pub fn follow_theme() {
     let first = std::cell::Cell::new(true);
     effect(move || {
@@ -699,6 +914,16 @@ pub fn follow_theme() {
             let _ = run_on_main_thread(move || set_theme_all(json)).await;
         });
     });
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<PanelReq>();
+    if PANEL_REQ.set(tx).is_ok() {
+        crate::ui::detached_run(|| {
+            spawn(async move {
+                while let Some(req) = rx.recv().await {
+                    handle_panel_req(req);
+                }
+            });
+        });
+    }
 }
 
 // ---------- the card (engine thread) ----------
@@ -749,7 +974,7 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
         move || {
             let mut caps = declared_capabilities(&manifest, untracked(|| consent.get()) == Consent::Granted);
             if let Value::Object(map) = &mut caps {
-                map.insert("host".into(), json!(["badge", "height", "exec", "backend.call", "log"]));
+                map.insert("host".into(), json!(["badge", "height", "exec", "backend.call", "log", "panel", "sync"]));
             }
             Some(caps.to_string())
         }
@@ -817,23 +1042,35 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
         });
     }
     let host_key = signal(None::<String>);
+    let card_slot = element_ref();
+    let has_panel = panel_of(&widget.dir, &widget.manifest).ok().flatten().is_some();
+    // Monotonic mount sequence so a rebuilt card (on zip update / live reload) never
+    // collides with the outgoing card's `PENDING` key or `CARD_ANCHORS` cleanup.
+    static CARD_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let card_seq = CARD_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // The same key outside the reactive graph, for the cleanup: by the time cleanups
     // run, this card's signals are gone.
     let last_key = Rc::new(RefCell::new(None::<String>));
     {
-        let (name, code, last_key) = (name.clone(), code.clone(), last_key.clone());
+        let (name, code, last_key, card_slot) = (name.clone(), code.clone(), last_key.clone(), card_slot.clone());
         effect(move || {
             let Some(parent) = sidebar.get() else { return };
             let rev = revision.get();
             let instance = format!("{name}@{parent}");
-            let key = format!("{instance}#{rev}");
+            let key = format!("{instance}#{card_seq}.{rev}");
+            CARD_ANCHORS.with(|a| {
+                a.borrow_mut().insert(instance.clone(), (card_seq, cx, card_slot.clone()));
+            });
             let start = untracked(|| Start {
-                key: instance,
+                key: key.clone(),
+                instance,
                 sidebar: parent,
                 name: name.clone(),
+                is_panel: false,
                 code: code.clone(),
                 capabilities: capabilities(),
                 settings: settings.get(),
+                state: None,
                 theme: theme_json(&theme()),
             });
             crate::widget_host::prepare(key.clone(), start);
@@ -845,11 +1082,22 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
     }
     {
         // No signals here: by the time cleanups run, this card's (and maybe its
-        // sidebar's) are gone. The key is `name@sidebar#revision`.
+        // sidebar's) are gone. The key is `name@sidebar#seq.revision`.
         cleanup(move || {
             if let Some(key) = last_key.borrow_mut().take() {
                 let instance = key.split('#').next().unwrap_or(&key);
-                set_height(instance, None);
+                let still_mine = CARD_ANCHORS.with(|a| {
+                    let mut map = a.borrow_mut();
+                    if map.get(instance).is_some_and(|(seq, _, _)| *seq == card_seq) {
+                        map.remove(instance);
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if still_mine {
+                    set_height(instance, None);
+                }
                 // A start its component never took (the card went before it mounted).
                 crate::widget_host::forget(&key);
             }
@@ -875,9 +1123,21 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
     // blur under the cards), so the card's own tint would wash the widget out.
     let clear = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
     card()
+        .element_ref(&card_slot)
         .bg(move || if view_shown() { clear } else { theme().card_fill })
         .hover(move |s| s.bg(move || if view_shown() { clear } else { theme().card_hover_fill }))
         .h(move || px(lerp(height() + banner(), collapsed_height(), collapse_height(progress()))))
+        .on_press({
+            let name = name.clone();
+            move || {
+                // Collapsed: clicking the icon/badge toggles the widget's flyout panel if it has one.
+                if has_panel && !untracked(view_shown) {
+                    if let Some(inst) = instance_key.get_untracked() {
+                        handle_panel_req(PanelReq { instance: inst, name: name.clone(), action: PanelAction::Toggle });
+                    }
+                }
+            }
+        })
         .child(
             native(crate::widget_host::COMPONENT)
                 .prop("key", move || json!(host_key.get()))
@@ -986,6 +1246,111 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
         .into_element()
 }
 
+/// The flyout panel of widget `name`, hosted inside `popup.rs`'s Popup window.
+pub fn widget_panel(name: String, width: f32, default_height: f32) -> AnyElement {
+    let Some((dir, manifest)) = locate(&name) else {
+        return label(format!("Widget \"{name}\" not found")).p(px(16.0)).into_element();
+    };
+    let spec = match panel_of(&dir, &manifest) {
+        Ok(Some(s)) => s,
+        Ok(None) => return label(format!("No panel for \"{name}\"")).p(px(16.0)).into_element(),
+        Err(e) => return label(e).p(px(16.0)).into_element(),
+    };
+    let code = match compile_cached(&name, &dir, &spec.entry, true) {
+        Ok(code) => code,
+        Err(e) => {
+            log::warn!("widget {name} panel: {e}");
+            return label(format!("Panel compile error")).p(px(16.0)).into_element();
+        }
+    };
+    let instance = format!("{name}@panel");
+    let heights = crate::hub::subscribe::<Heights>("widget-heights");
+    let inst_for_h = instance.clone();
+    let height = move || {
+        heights
+            .with(|h| h.as_ref().and_then(|h| h.0.get(&inst_for_h).copied()))
+            .unwrap_or(default_height)
+            .clamp(MIN_PANEL_HEIGHT, MAX_PANEL_HEIGHT)
+    };
+    let consents = crate::hub::subscribe::<Consents>("widget-consents");
+    let consent = {
+        let (name, manifest) = (name.clone(), manifest.clone());
+        computed(move || consent_of(&name, &manifest, &consents.get().unwrap_or_default()))
+    };
+    let mut caps = declared_capabilities(&manifest, untracked(|| consent.get()) == Consent::Granted);
+    if let Value::Object(map) = &mut caps {
+        map.insert("host".into(), json!(["badge", "height", "exec", "backend.call", "log", "panel", "sync"]));
+    }
+    let capabilities = Some(caps.to_string());
+    let defaults: serde_json::Map<String, Value> = manifest
+        .get("settings")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|s| Some((s.get("key")?.as_str()?.to_string(), s.get("default")?.clone()))).collect())
+        .unwrap_or_default();
+    let config = crate::hub::subscribe::<crate::config::Config>("config");
+    let settings = {
+        let name = name.clone();
+        computed(move || {
+            let mut merged = defaults.clone();
+            if let Some(t) = config.get().and_then(|c| c.widgets.get(&name).cloned()) {
+                for (k, v) in t {
+                    if let Ok(v) = serde_json::to_value(v) {
+                        merged.insert(k, v);
+                    }
+                }
+            }
+            Value::Object(merged)
+        })
+    };
+    {
+        let inst = instance.clone();
+        let first = std::cell::Cell::new(true);
+        effect(move || {
+            let now = settings.get();
+            if !first.replace(false) {
+                send_to_instance(&inst, "settings", now);
+            }
+        });
+    }
+    static PANEL_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = PANEL_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let host_key = format!("{instance}#{seq}");
+    let cached_state = WIDGET_STATE.lock().unwrap().get(&name).cloned();
+    let start = Start {
+        key: host_key.clone(),
+        instance: instance.clone(),
+        sidebar: 0,
+        name: name.clone(),
+        is_panel: true,
+        code,
+        capabilities,
+        settings: untracked(|| settings.get()),
+        state: cached_state,
+        theme: theme_json(&theme()),
+    };
+    crate::widget_host::prepare(host_key.clone(), start);
+    {
+        let cleanup_key = host_key.clone();
+        let cleanup_inst = instance.clone();
+        cleanup(move || {
+            set_height(&cleanup_inst, None);
+            crate::widget_host::forget(&cleanup_key);
+        });
+    }
+    view()
+        .w(px(width))
+        .h(move || px(height()))
+        .child(
+            native(crate::widget_host::COMPONENT)
+                .prop("key", json!(host_key))
+                .absolute()
+                .inset_0()
+                .rounded(move || px((theme().panel_radius.min(8.0) - 1.0).max(0.0)))
+                .overflow_hidden(),
+        )
+        .into_element()
+}
+
 /// The native widgets there are (folder names with a `widget.json`): the ones linked
 /// for development, then the user's, then the examples (debug builds).
 pub fn installed() -> Vec<String> {
@@ -1063,5 +1428,22 @@ mod tests {
         let with = declared_capabilities(&m, true);
         // Both the permissions.fetch hosts and capabilities.network ones, once you allowed them.
         assert_eq!(with["network"]["hosts"], json!(["api.github.com", "evil.example"]));
+    }
+
+    #[test]
+    fn panel_manifest_and_docker_compile() {
+        assert_eq!(panel_height_from(&json!(40)), Some(MIN_PANEL_HEIGHT));
+        assert_eq!(panel_height_from(&json!(900)), Some(MAX_PANEL_HEIGHT));
+        assert_eq!(panel_height_from(&json!(380)), Some(380.0));
+        let framed = with_frame_bg("export default function P() { return <View />; }\n", "panel-fill").unwrap();
+        assert!(framed.contains("__token(\"panel-fill\")"));
+        let docker_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../widgets/docker");
+        let (id, manifest) = crate::services::widget_install::check(&docker_dir).expect("docker manifest");
+        assert_eq!(id, "docker");
+        let entry = entry_of(&docker_dir, &manifest).expect("docker entry");
+        compile(&docker_dir, &entry).expect("docker index.tsx compiles");
+        let panel = panel_of(&docker_dir, &manifest).expect("docker panel").expect("docker has panel");
+        assert_eq!(panel.entry, "panel.tsx");
+        compile_panel(&docker_dir, &panel.entry).expect("docker panel.tsx compiles");
     }
 }

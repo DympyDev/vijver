@@ -39,9 +39,18 @@ impl Anchor {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
+pub struct WidgetPanel {
+    pub name: String,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Clone, PartialEq)]
 pub struct Open {
     pub name: &'static str,
+    /// Set when `name == "widget"`: the third-party widget whose panel is open.
+    pub widget: Option<WidgetPanel>,
     /// The display whose sidebar opened it.
     pub display: u64,
     /// The popup's top left corner, in screen points.
@@ -112,7 +121,7 @@ pub fn strip_origin(cx: SidebarCx) -> (Point<Points>, f32) {
 /// Pond: panels open 10 px right of the cards, level with the top or bottom margin, or
 /// centred on `center` (a y in the sidebar window, points). Returns the top left corner
 /// and how it keeps its place.
-fn position(name: &str, cx: SidebarCx, center: Option<f32>) -> (Point<Points>, Anchor) {
+fn position(name: &str, cx: SidebarCx, center: Option<f32>, expected_h: f32) -> (Point<Points>, Anchor) {
     let (o, height) = strip_origin(cx);
     let x = px(o.x.0 + OUTER_MARGIN + card_width() + 10.0);
     let (top, bottom) = (o.y.0 + OUTER_MARGIN, o.y.0 + height - OUTER_MARGIN);
@@ -121,7 +130,7 @@ fn position(name: &str, cx: SidebarCx, center: Option<f32>) -> (Point<Points>, A
         _ if anchored_bottom(name) && height > 0.0 => Anchor::Bottom(bottom),
         _ => Anchor::Top,
     };
-    let y = anchor.top_for(expected_height(name)).unwrap_or(top);
+    let y = anchor.top_for(expected_h).unwrap_or(top);
     (Point { x, y: px(y) }, anchor)
 }
 
@@ -138,11 +147,44 @@ pub fn toggle_at(name: &'static str, cx: SidebarCx, center: Option<f32>) {
         open => {
             // Switching popups keeps the window the first one took the focus from.
             let previous = open.map(|o| o.previous).unwrap_or_else(crate::win::foreground);
-            let (at, anchor) = position(name, cx, center);
-            s.set(Some(Open { name, display: cx.display, at, previous, anchor }));
+            let (at, anchor) = position(name, cx, center, expected_height(name));
+            s.set(Some(Open { name, widget: None, display: cx.display, at, previous, anchor }));
             *OPEN_NAME.lock().unwrap() = Some(name);
             take_focus(0);
         }
+    }
+}
+
+/// Open a third-party widget's panel beside `cx`, or close it if already open there.
+pub fn toggle_widget(name: String, width: f32, height: f32, cx: SidebarCx, center: Option<f32>) {
+    let s = state();
+    match s.get_untracked() {
+        Some(o) if o.widget.as_ref().is_some_and(|w| w.name == name) && o.display == cx.display => close(true),
+        _ => open_widget(name, width, height, cx, center),
+    }
+}
+
+/// Open a third-party widget's panel beside `cx`.
+pub fn open_widget(name: String, width: f32, height: f32, cx: SidebarCx, center: Option<f32>) {
+    let s = state();
+    let previous = s.get_untracked().map(|o| o.previous).unwrap_or_else(crate::win::foreground);
+    let (at, anchor) = position("widget", cx, center, height + 2.0);
+    s.set(Some(Open {
+        name: "widget",
+        widget: Some(WidgetPanel { name, width, height }),
+        display: cx.display,
+        at,
+        previous,
+        anchor,
+    }));
+    *OPEN_NAME.lock().unwrap() = Some("widget");
+    take_focus(0);
+}
+
+/// Close the popup if it's currently showing widget `name`'s panel.
+pub fn close_widget(name: &str) {
+    if state().get_untracked().is_some_and(|o| o.widget.as_ref().is_some_and(|w| w.name == name)) {
+        close(true);
     }
 }
 
@@ -201,34 +243,48 @@ fn attributes() -> WindowAttributes {
 pub fn popups() -> impl IntoElement {
     each(
         move || current().into_iter().collect::<Vec<_>>(),
-        |o: &Open| (o.name, o.display),
+        |o: &Open| (o.name, o.widget.as_ref().map(|w| w.name.clone()), o.display),
         |o, _| {
             let open = o.get_untracked();
+            let id = match &open.widget {
+                Some(w) => format!("popup-widget-{}", w.name),
+                None => format!("popup-{}", open.name),
+            };
+            let size = match &open.widget {
+                Some(w) => Size { width: px(w.width + 2.0), height: px(w.height + 2.0) },
+                None => Size { width: px(264.0), height: px(300.0) },
+            };
+            let widget = open.widget.clone();
             window()
-                .id(format!("popup-{}", open.name))
+                .id(id)
                 .kind(WindowKind::Popup)
                 .title("Vijver popup")
                 .default_position(WindowPosition::At(open.at))
-                .default_size(Size { width: px(264.0), height: px(300.0) })
+                .default_size(size)
                 .attributes(attributes())
                 .on_open_change(|e| close(e.reason != WindowCloseCause::Blur))
-                .content(move || panel(open.name, open.anchor))
+                .content(move || panel(open.name, widget.clone(), open.anchor))
         },
     )
 }
 
 /// Pond's PanelBackground: the theme's panel gradient or fill, a 1 px outline, the
 /// panel radius; the system blur behind it on glass themes.
-fn panel(name: &'static str, anchor: Anchor) -> impl IntoElement {
-    let content = match name {
-        "calendar" => crate::popups::calendar::calendar().into_element(),
-        "battery" => crate::popups::battery::battery().into_element(),
-        "audio" => crate::popups::audio::audio().into_element(),
-        "wifi" => crate::popups::wifi::wifi().into_element(),
-        "bluetooth" => crate::popups::bluetooth::bluetooth().into_element(),
-        "notifications" => crate::popups::notifications::center().into_element(),
-        other => label(format!("No panel \"{other}\"")).p(px(16.0)).into_element(),
+fn panel(name: &'static str, widget: Option<WidgetPanel>, anchor: Anchor) -> impl IntoElement {
+    let is_widget = widget.is_some();
+    let content = match widget {
+        Some(w) => crate::widgets::widget_panel(w.name, w.width, w.height),
+        None => match name {
+            "calendar" => crate::popups::calendar::calendar().into_element(),
+            "battery" => crate::popups::battery::battery().into_element(),
+            "audio" => crate::popups::audio::audio().into_element(),
+            "wifi" => crate::popups::wifi::wifi().into_element(),
+            "bluetooth" => crate::popups::bluetooth::bluetooth().into_element(),
+            "notifications" => crate::popups::notifications::center().into_element(),
+            other => label(format!("No panel \"{other}\"")).p(px(16.0)).into_element(),
+        },
     };
+    let clear = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
     view()
         .rounded(move || px(theme().panel_radius.min(8.0)))
         // An anchored panel keeps its bottom edge (or its centre) as its height changes
@@ -245,8 +301,11 @@ fn panel(name: &'static str, anchor: Anchor) -> impl IntoElement {
         .overflow_hidden()
         .border_1()
         .border_color(tok(|t| t.panel_outline))
-        .windows_backdrop(move || theme().glass.then(|| nsh_core::WindowsBackdrop::default()))
+        .windows_backdrop(move || (!is_widget && theme().glass).then(|| nsh_core::WindowsBackdrop::default()))
         .bg(move || {
+            if is_widget {
+                return clear;
+            }
             let t = theme();
             // A gradient theme paints its gradient over this (below).
             if t.panel_gradient.is_empty() { t.panel_fill } else { Rgba { a: 0.0, ..t.panel_fill } }
@@ -256,6 +315,7 @@ fn panel(name: &'static str, anchor: Anchor) -> impl IntoElement {
                 .absolute()
                 .inset_0()
                 .pointer_events(PointerEvents::None)
+                .hide_if(move || is_widget)
                 .bg_linear_to_b()
                 .gradient_from(tok(|t| t.panel_gradient.first().copied().unwrap_or(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })))
                 .gradient_via(tok(|t| t.panel_gradient.get(t.panel_gradient.len() / 2).copied().unwrap_or(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })))

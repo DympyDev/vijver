@@ -117,6 +117,7 @@ pub fn check(dir: &Path) -> Result<(String, Value), String> {
     if Path::new(crate::widgets::entry_name(&m)).is_absolute() || crate::widgets::entry_of(dir, &m).is_none() {
         return Err(format!("entry \"{}\" isn't a .tsx or .jsx file in the widget's folder", crate::widgets::entry_name(&m)));
     }
+    crate::widgets::panel_of(dir, &m)?;
     let asks = Asks::of(&m);
     if let Some(h) = asks.fetch.iter().find(|h| !valid_host(h)) {
         return Err(format!("\"{h}\" in permissions.fetch isn't a host name (like api.github.com or *.example.com)"));

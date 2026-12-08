@@ -214,7 +214,9 @@ pub fn weather_card(cx: SidebarCx) -> impl IntoElement {
     let detail = move || 1.0 - ramp(progress(), 0.0, 0.3);
     let height = move || {
         let has_cols = columns_memo.with(|c| !c.is_empty());
-        let expanded = if ok() { 88.0 + if has_cols { 64.0 } else { 0.0 } } else { 48.0 };
+        // 1px border top/bottom + 10px padding top/bottom + 70px header (place 14 + 4 + now 36 + 2 + cond 14) = 92;
+        // forecast adds 8px mt + 1px divider + 8px pt + 52px columns (12 + 3 + 20 + 3 + 14) = +70.
+        let expanded = if ok() { 92.0 + if has_cols { 70.0 } else { 0.0 } } else { 48.0 };
         lerp(expanded, if ok() { 60.0 } else { 48.0 }, collapse_height(progress()))
     };
     let needs_place = move || matches!(status().as_str(), "" | "no-place" | "not-found");
@@ -273,9 +275,7 @@ pub fn weather_card(cx: SidebarCx) -> impl IntoElement {
             view()
                 .absolute()
                 .inset_0()
-                .pt(px(10.0))
-                .pr(px(12.0))
-                .pl(px(14.0))
+                .p(px(10.0))
                 .hide_if(move || !ok() || collapsed())
                 .child(
                     label(move || SharedString::from(w().map(|w| w.place).unwrap_or_default()))
@@ -315,10 +315,10 @@ pub fn weather_card(cx: SidebarCx) -> impl IntoElement {
                 )
                 .child(
                     view()
-                        .mt(px(10.0))
+                        .mt(px(8.0))
                         // Into the side padding: four columns of temperatures like "13/10" need the room.
-                        .ml(px(-8.0))
-                        .mr(px(-6.0))
+                        .ml(px(-4.0))
+                        .mr(px(-4.0))
                         .pt(px(8.0))
                         .border_t(px(1.0))
                         .border_color(tok(|t| t.el.divider))
