@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-08
+
 ### Changed
 - The Installs card is one row: the app installing now with its progress and which of the batch it is ("35% · 1 of 2"), then how it went ("1 updated · 1 failed"). A click opens the Installs popup with the whole batch in order: what's up next, each one's version change and state, and for a failure, why, in words (winget's error code explained) and in the installer's own last lines. Finished installs can be dismissed there, and the updates not in the batch are a click away in Settings → Updates.
 - The card stays while anything is queued or installing, and goes `keep_finished` seconds (30) after the last one finished, all together, instead of each finished row leaving on its own.
