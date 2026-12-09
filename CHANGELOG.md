@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-09
+
 ### Fixed
 - Focusing a window from the overview, the minimap, the workspace panel or the Claude Code panel (Claude Code 1.1.1) no longer flashes that app's Alt menu or key tips: when Windows won't let Vijver bring a window to the front, it now unlocks that with an input no app sees, instead of tapping Alt.
 - The volume indicator no longer flashes when a popup opens or closes (Clear all closing the notification center, for one) or when the sidebar folds: it showed the last volume change again each time.
