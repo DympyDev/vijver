@@ -144,6 +144,7 @@ pub fn identity(h: isize) -> AppIdentity {
         Some(id) => format!("aumid:{id}"),
         None => format!("exe:{exe}"),
     };
+    crate::services::icons::remember_exe(&icon_key, &exe);
     AppIdentity { exe, app, icon_key }
 }
 

@@ -4,6 +4,9 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Fixed
+- Windows of a second Teams profile (or any app that gives a window an app ID Windows doesn't know, like `MSTeams…!MSTeams.Work`) show the app's icon in the minimap, the peek and the overview, from the app ID they extend or else the program itself. An icon that couldn't be loaded, while an app was updating or starting, is tried again a few times instead of staying blank until Vijver restarts.
+
 ## [0.12.2] - 2026-12-09
 
 ### Changed

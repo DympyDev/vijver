@@ -594,16 +594,30 @@ pub fn app_icon(key: &str) -> Option<SharedString> {
         old.set(None);
     }
     if fetch {
-        let key = key.to_string();
-        detached_run(|| {
-            spawn(async move {
-                if let Ok(Some(url)) = blocking(move || crate::services::icons::app_icon(key)).await {
-                    sig.set(Some(url));
-                }
-            });
-        });
+        fetch_icon(key.to_string(), sig, 0);
     }
     sig.get()
+}
+
+/// How many more times a key that gave no icon is asked again, `icons::RETRY_AFTER` apart.
+const ICON_RETRIES: u32 = 3;
+
+fn fetch_icon(key: String, sig: Signal<Option<SharedString>>, tries: u32) {
+    detached_run(|| {
+        spawn(async move {
+            let ask = key.clone();
+            match blocking(move || crate::services::icons::app_icon(ask)).await {
+                Ok(Some(url)) => sig.set(Some(url)),
+                // An app mid-update or still starting has no icon yet: ask again later.
+                _ if tries < ICON_RETRIES && !key.starts_with("thumb:") => {
+                    detached_run(|| {
+                        set_timeout(crate::services::icons::RETRY_AFTER, move || fetch_icon(key, sig, tries + 1));
+                    });
+                }
+                _ => {}
+            }
+        });
+    });
 }
 
 

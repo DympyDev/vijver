@@ -3,6 +3,10 @@
 //! Keys come from `win::identity`: "aumid:<AppUserModelID>" resolves through
 //! `shell:AppsFolder` (UWP apps, PWAs, apps that set an AUMID), "exe:<path>" through the
 //! executable. Shell image APIs want an STA thread, so all work happens on one.
+//!
+//! An AUMID the shell can't resolve (an app that names its windows after a profile, or
+//! a packaged app in the middle of updating) falls back to the window's executable, and
+//! a key that gave no icon is tried again after `RETRY_AFTER` rather than staying blank.
 
 use base64::Engine;
 use std::collections::HashMap;
@@ -24,6 +28,21 @@ use windows::Win32::UI::Shell::{
 use nsh_core::prelude::SharedString;
 
 const SIZE_PX: i32 = 48;
+/// How long a key that gave no icon answers "none" before it's tried again.
+pub const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The executable behind an "aumid:" key, for when the shell can't resolve the AUMID.
+static EXE_OF: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+/// Note the executable of the window an "aumid:" key came from (`win::identity`).
+pub fn remember_exe(key: &str, exe: &str) {
+    if key.starts_with("aumid:") && !exe.is_empty() {
+        let mut map = EXE_OF.get_or_init(Default::default).lock().unwrap();
+        if map.get(key).map(String::as_str) != Some(exe) {
+            map.insert(key.to_string(), exe.to_string());
+        }
+    }
+}
 
 type Reply = Sender<Option<SharedString>>;
 enum Req {
@@ -40,7 +59,9 @@ fn worker() -> &'static Mutex<Sender<Req>> {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             }
             let dc = unsafe { CreateCompatibleDC(None) };
-            let mut cache: HashMap<String, Option<SharedString>> = HashMap::new();
+            // A miss is kept with its time, so it's tried again after RETRY_AFTER.
+            let mut cache: HashMap<String, (Option<SharedString>, std::time::Instant)> = HashMap::new();
+            let fresh = |entry: &(Option<SharedString>, std::time::Instant)| entry.0.is_some() || entry.1.elapsed() < RETRY_AFTER;
             let mut warm_queue: std::collections::VecDeque<String> = std::collections::VecDeque::new();
             loop {
                 // Prioritize interactive requests over background warming so launcher/minimap
@@ -52,7 +73,14 @@ fn worker() -> &'static Mutex<Sender<Req>> {
                         let value = if key.starts_with("thumb:") {
                             load(&key, Some(dc))
                         } else {
-                            cache.entry(key.clone()).or_insert_with(|| load(&key, Some(dc))).clone()
+                            match cache.get(&key).filter(|e| fresh(e)) {
+                                Some(entry) => entry.0.clone(),
+                                None => {
+                                    let value = load(&key, Some(dc));
+                                    cache.insert(key, (value.clone(), std::time::Instant::now()));
+                                    value
+                                }
+                            }
                         };
                         let _ = reply.send(value);
                     }
@@ -67,7 +95,7 @@ fn worker() -> &'static Mutex<Sender<Req>> {
                         if let Some(key) = warm_queue.pop_front() {
                             if !cache.contains_key(&key) {
                                 let v = load(&key, Some(dc));
-                                cache.insert(key, v);
+                                cache.insert(key, (v, std::time::Instant::now()));
                             }
                         }
                     }
@@ -92,12 +120,56 @@ fn load(key: &str, dc: Option<windows::Win32::Graphics::Gdi::HDC>) -> Option<Sha
     } else {
         (key.strip_prefix("exe:")?.to_string(), SIZE_PX, icon)
     };
+    let url = |png: Vec<u8>| SharedString::from(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)));
     match render(&path, size, flags, dc) {
-        Ok(png) => Some(SharedString::from(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)))),
+        Ok(png) => Some(url(png)),
+        Err(e) if key.starts_with("aumid:") => {
+            // Teams names a profile's windows "MSTeams_8wekyb3d8bbwe!MSTeams.Work": the
+            // registered app it extends has the same icon.
+            for base in registered_bases(&path["shell:AppsFolder\\".len()..]) {
+                if let Ok(png) = render(&format!("shell:AppsFolder\\{base}"), size, flags, dc) {
+                    log::info!("icon {key}: the shell doesn't know it; using {base}'s");
+                    return Some(url(png));
+                }
+            }
+            let exe = EXE_OF.get().and_then(|m| m.lock().unwrap().get(key).cloned());
+            match exe.as_deref().map(|exe| (exe, render(exe, size, flags, dc))) {
+                Some((exe, Ok(png))) => {
+                    log::info!("icon {key}: the shell doesn't know it ({e}); using {exe}'s");
+                    Some(url(png))
+                }
+                Some((exe, Err(e2))) => {
+                    log::info!("icon {key}: no icon ({e}), nor from {exe} ({e2})");
+                    None
+                }
+                None => {
+                    log::info!("icon {key}: no icon ({e})");
+                    None
+                }
+            }
+        }
         Err(e) => {
             log::debug!("icon {key}: {e}");
             None
         }
+    }
+}
+
+/// The app IDs an unregistered AUMID may extend, longest first: "Pkg!App.Work.X" →
+/// "Pkg!App.Work", "Pkg!App". Only the part after a package's "!" is shortened.
+fn registered_bases(aumid: &str) -> Vec<String> {
+    let Some((package, app)) = aumid.split_once('!') else { return Vec::new() };
+    app.char_indices().rev().filter(|&(i, c)| c == '.' && i > 0).map(|(i, _)| format!("{package}!{}", &app[..i])).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn shortens_a_profile_aumid_to_its_app() {
+        assert_eq!(super::registered_bases("MSTeams_8wekyb3d8bbwe!MSTeams.Work"), ["MSTeams_8wekyb3d8bbwe!MSTeams"]);
+        assert_eq!(super::registered_bases("P!App.A.B"), ["P!App.A", "P!App"]);
+        assert!(super::registered_bases("Chrome.App.abc").is_empty());
+        assert!(super::registered_bases("P!App").is_empty());
     }
 }
 

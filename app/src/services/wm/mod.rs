@@ -301,7 +301,11 @@ impl Shared {
         let all: HashSet<isize> = self.snapshot.monitors.iter().flat_map(|m| m.workspaces.iter().flat_map(|w| w.windows.iter().map(|(h, _)| *h))).collect();
         self.info.retain(|h, _| all.contains(h));
         for &h in &all {
-            self.info.entry(h).or_insert_with(|| Info { title: win::title(h), identity: win::identity(h) });
+            let info = self.info.entry(h).or_insert_with(|| Info { title: win::title(h), identity: win::identity(h) });
+            // Its process couldn't be read when it appeared (it was still starting): again.
+            if info.identity.exe.is_empty() {
+                info.identity = win::identity(h);
+            }
         }
         if let Some(f) = self.snapshot.focused_window {
             if let Some(info) = self.info.get_mut(&f) {
