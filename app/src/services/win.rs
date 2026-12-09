@@ -38,9 +38,7 @@ use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_MENU,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumChildWindows, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
@@ -150,8 +148,9 @@ pub fn identity(h: isize) -> AppIdentity {
 }
 
 /// Bring a window to the front. Windows only lets the process that received the last
-/// input do this; the sidebar click normally qualifies, and a synthetic Alt tap covers
-/// the remaining cases (the documented foreground-lock workaround).
+/// input do this; the sidebar click normally qualifies, sharing the foreground thread's
+/// input state covers most other cases, and a no-op mouse input the rest. Never a
+/// synthetic key: an Alt tap reaches the app and opens its menu bar or key tips.
 pub fn foreground(h: isize) -> bool {
     let w = hwnd(h);
     unsafe {
@@ -176,15 +175,15 @@ pub fn foreground(h: isize) -> bool {
                 return true;
             }
         }
-        log::debug!("foreground: falling back to the Alt tap");
-        // Last resort: the documented foreground-lock workaround (a synthetic Alt tap).
-        let key = |flags| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_MENU, dwFlags: flags, ..Default::default() } },
-        };
-        let inputs = [key(Default::default()), key(KEYEVENTF_KEYUP)];
-        SendInput(&inputs, size_of::<INPUT>() as i32);
+        // Last resort: a mouse input that moves nothing makes this process the last to get
+        // input, which is what Windows asks of the one moving the foreground (PowerToys
+        // does the same). It reaches no app, unlike the Alt tap this used to be.
+        let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+        SendInput(&[nothing], size_of::<INPUT>() as i32);
+        let _ = BringWindowToTop(w);
         let _ = SetForegroundWindow(w);
-        GetForegroundWindow() == w
+        let ok = GetForegroundWindow() == w;
+        log::info!("foreground: through a no-op input ({})", if ok { "done" } else { "Windows refused" });
+        ok
     }
 }

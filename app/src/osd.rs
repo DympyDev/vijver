@@ -68,22 +68,29 @@ pub fn follow(config: ReadSignal<Option<Config>>) {
     let requests = hub::subscribe::<Request>("feedback-request");
     effect(move || {
         let Some(r) = requests.get() else { return };
-        if !config.get_untracked().map(|c| c.feedback.enabled).unwrap_or(true) {
-            return;
+        // Only a new request shows the card. Everything else is read untracked: a popup
+        // closing (Clear all empties the center) or the sidebar folding would otherwise
+        // replay the last request and flash the volume.
+        untracked(move || show(r, config));
+    });
+}
+
+fn show(r: Request, config: ReadSignal<Option<Config>>) {
+    if !config.get_untracked().map(|c| c.feedback.enabled).unwrap_or(true) {
+        return;
+    }
+    // The open Sound panel already shows the volume (Pond hides it then too).
+    if r.kind == "volume" && crate::popup::current().is_some_and(|o| o.name == "audio") {
+        return;
+    }
+    let inline = progress() < 0.56 && !r.fullscreen;
+    let s = state();
+    s.set(Some(Feedback { kind: r.kind, monitor: r.monitor.clone(), inline, fullscreen: r.fullscreen, revision: r.seq }));
+    let revision = r.seq;
+    set_timeout(VISIBLE, move || {
+        if s.get_untracked().is_some_and(|f| f.revision == revision) {
+            s.set(None);
         }
-        // The open Sound panel already shows the volume (Pond hides it then too).
-        if r.kind == "volume" && crate::popup::current().is_some_and(|o| o.name == "audio") {
-            return;
-        }
-        let inline = progress() < 0.56 && !r.fullscreen;
-        let s = state();
-        s.set(Some(Feedback { kind: r.kind, monitor: r.monitor.clone(), inline, fullscreen: r.fullscreen, revision: r.seq }));
-        let revision = r.seq;
-        set_timeout(VISIBLE, move || {
-            if s.get_untracked().is_some_and(|f| f.revision == revision) {
-                s.set(None);
-            }
-        });
     });
 }
 

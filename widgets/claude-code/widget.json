@@ -1,7 +1,7 @@
 {
   "id": "claude",
   "name": "Claude Code",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "Vijver",
   "description": "How many Claude Code sessions work or wait for you, the sub-agents running and today's tokens; a click opens every recent session with its sub-agents, model and tokens. Read from Claude Code's own session files on this PC: nothing is sent anywhere.",
   "api": "native-1",

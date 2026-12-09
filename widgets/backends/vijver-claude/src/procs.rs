@@ -8,7 +8,7 @@ use std::mem::size_of;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_MENU};
+use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, GW_OWNER, GetForegroundWindow, GetWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
     SW_RESTORE, SetForegroundWindow, ShowWindow,
@@ -79,8 +79,8 @@ pub fn main_window(pid: u32) -> Option<isize> {
 
 /// Bring window `h` to the front (restored if minimized). Windows lets the process
 /// that got the last input do that; this one runs behind Vijver, so it shares the
-/// foreground thread's input state for a moment, and as a last resort taps Alt (the
-/// documented foreground-lock workaround).
+/// foreground thread's input state for a moment, and as a last resort sends a mouse
+/// input that moves nothing (never a key, which would reach the window).
 pub fn foreground(h: isize) -> bool {
     let w = HWND(h as *mut _);
     // SAFETY: plain window calls on a handle that may have gone (they fail then).
@@ -102,9 +102,12 @@ pub fn foreground(h: isize) -> bool {
                 return true;
             }
         }
-        let key = |flags| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_MENU, dwFlags: flags, ..Default::default() } } };
-        let inputs = [key(Default::default()), key(KEYEVENTF_KEYUP)];
-        SendInput(&inputs, size_of::<INPUT>() as i32);
+        // A mouse input that moves nothing makes this process the last to get input, which
+        // is what Windows asks of the one moving the foreground. Not an Alt tap: that
+        // reaches the session's window and opens its menu bar.
+        let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+        SendInput(&[nothing], size_of::<INPUT>() as i32);
+        let _ = BringWindowToTop(w);
         let _ = SetForegroundWindow(w);
         GetForegroundWindow() == w
     }
