@@ -4,6 +4,9 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Changed
+- Built on NSH 0.9.0 (was 0.8.1). Nothing changes on screen; one of Vijver's two NSH patches is now part of NSH. Third-party widgets meet NSH 0.9's stricter checks: an `export { X } from "nsh"` of a name NSH doesn't have, a colour class with text after its `]` (`bg-[#fff]junk`) and a `<List each>` that isn't a list are errors now, and `ios:` classes no longer apply on Windows.
+
 ## [0.12.1] - 2026-12-09
 
 ### Fixed

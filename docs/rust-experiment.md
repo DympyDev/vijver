@@ -100,7 +100,7 @@ Limits found:
   glass. On North it's indistinguishable; on very transparent themes it would show.
 - Windows `AppView` had no way to render a JS app inside the view: `mount()` opened its own top-level window.
   NSH's GPUI backend has `inline_root`; [`native/patches/nsh-windows-inline-root.patch`](../native/patches/nsh-windows-inline-root.patch)
-  adds the same to Windows (7 lines). This should go upstream, with
+  adds the same to Windows (7 lines; NSH 0.9 does this itself for embedded views, #4143, so the patch is gone). This should go upstream, with
   [`nsh-windows-widget-focus.patch`](../native/patches/nsh-windows-widget-focus.patch) (a view telling its host
   that a field has the keyboard, for fields in widgets).
 - Tailwind classes need NSH's full bundler (rolldown); single-module widgets style with `style={{}}` and `token()`.

@@ -503,9 +503,8 @@ pub fn start(s: Start, container: HWND) -> Result<(), String> {
             data_dir: Some(data_dir),
             // NSH's defaults for an embedded app: 256 MB heap, 2 s per call, 200k nodes.
             limits: Limits::default(),
-            // The widget renders in this view, not in a window of its own
-            // (patches/nsh-windows-inline-root.patch).
-            inline_root: true,
+            // An embedded view renders the widget's plain root in itself, not in a
+            // window of its own (NSH 0.9; before, patches/nsh-windows-inline-root.patch).
             ..Default::default()
         },
     )

@@ -16,10 +16,6 @@ The shell: sidebar on every screen (or the main one) with clock/calendar/battery
 
 Decided in November 2026: the name stays Vijver. It's for tech-savvy Windows users, people who would replace their taskbar; LeopardWM is the main integration but not a requirement (GlazeWM, komorebi and Windows desktops work too). The look is Vijver's own: the theme system as it is, with Unthemed as the default and Pond's look as a theme. The icons are Phosphor (MIT), in the weight the theme picks (done).
 
-## Widgets
-
-- **idea**: More widgets: calendar agenda (upcoming events).
-
 ## Shell
 
 - **idea**: Brightness for external monitors (DDC/CI); only the built-in panel is supported now. The UX needs thought first: a first pass could set only the monitor whose sidebar opened the slider, or open a slider on every monitor that each controls its own screen.
@@ -33,7 +29,7 @@ Decided in November 2026: the name stays Vijver. It's for tech-savvy Windows use
 Builds are meant to ship as GitHub releases so others can use Vijver.
 
 - **planned** (after the unsigned releases): An installer with a signed sparse package, so notifications work without Developer Mode and the identity script. Without signing the releases still run, but Windows SmartScreen warns on first launch and the notification features need the manual setup.
-- **idea**: Get the NSH patches (`app/patches/`) upstream, so Vijver builds against NSH as released.
+- **idea**: Get the last NSH patch (`app/patches/`, a widget's text field telling Vijver it wants the keyboard) upstream, so Vijver builds against NSH as released. The other one, widgets rendering inside the sidebar, is in NSH since 0.9.
 
 ## Blocked on LeopardWM
 
@@ -52,6 +48,7 @@ Considered and dropped, so they don't come back by accident:
 - Jumping to the exact Claude desktop session: the Claude app has no link for it. Worth another look if it gets one.
 - Enterprise Wi-Fi, "add a network" and connecting classic Bluetooth devices inside Vijver: Windows Settings handles these.
 - Clipboard history (in the launcher or as a widget): PowerToys covers it.
+- A calendar agenda widget (December 2026): it's an integration with one calendar service (Outlook, Google) more than a shell feature, so it fits a third-party widget better than Vijver's own. Maybe later, as an optional widget.
 - A smaller exe (December 2026): at 47 MB it's well within budget (under 75 MB is fine). Measured: most of it is NSH's core (10 MB) and component library (6 MB); Vijver's own code is 2.5 MB. Leaving out nsh-base's optional components (editors, highlighting, terminal, plot, emoji picker, which nsh-bundler turns on) saves 9 MB but needs a second NSH patch and takes them away from widgets; `opt-level = "s"` saves another 10 MB at an unmeasured cost in UI speed. Neither is worth it unless the exe nears 75 MB.
 
 ## Known Windows limitations

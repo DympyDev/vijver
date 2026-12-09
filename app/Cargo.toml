@@ -24,15 +24,15 @@ winresource = "0.1.34"
 
 [dependencies]
 # `declarations`: the TypeScript text of NSH's specs, for `vijver widget types`.
-nsh-core = { version = "0.8.1", features = ["declarations"] }
-nsh-base = { version = "0.8.1", default-features = false }
-nsh-platform-windows = { version = "0.8.1", default-features = false, features = ["svg", "js"] }
+nsh-core = { version = "0.9.0", features = ["declarations"] }
+nsh-base = { version = "0.9.0", default-features = false }
+nsh-platform-windows = { version = "0.9.0", default-features = false, features = ["svg", "js", "webp"] }
 # Compiles widget TSX in-process (oxc), without rolldown: a widget is one module.
-nsh-bundler = { version = "0.8.1", default-features = false }
+nsh-bundler = { version = "0.9.0", default-features = false }
 # The TypeScript declarations of nsh, nsh/base and vijver/ui for widget authors
 # (`vijver widget types`), and the standard modules widgets may import: `crypto`
 # (hashes, random values, Web Crypto) and `zlib`, which the declarations cover.
-nsh-js = { version = "0.8.1", features = ["zlib", "crypto"] }
+nsh-js = { version = "0.9.0", features = ["zlib", "crypto"] }
 env_logger = "0.11"
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
