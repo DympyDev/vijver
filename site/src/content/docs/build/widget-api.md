@@ -102,7 +102,7 @@ Both need your OK first (below).
 
 **Programs.** `await host.call("exec", { program: "docker", args: ["ps"] })` resolves with `{ code, stdout, stderr, timedOut }`. Only programs listed in `permissions.exec` (a name on PATH or an absolute .exe) run, without a shell or a window, for at most 30 s, with their output capped.
 
-**Backends.** A `backend` program runs in the widget's folder while the widget is in the sidebar, without a window, and ends with Vijver. It restarts after a crash (after 1, 2, 4 … 30 s) and gives up after 5 quick crashes in a row ("Backend stopped" on the card). It talks JSON lines over stdin and stdout:
+**Backends.** A `backend` program runs in the widget's folder while the widget is in the sidebar, without a window, and ends with Vijver. It restarts after a crash (after 1, 2, 4 … 30 s) and gives up after 5 quick crashes in a row ("Backend stopped" on the card). Vijver also restarts a backend if a request goes unanswered for 30 seconds, a write stalls or the 16-message queue fills up. Read stdin continuously. It talks JSON lines over stdin and stdout.
 
 | Direction | Message | Widget side |
 |---|---|---|
@@ -116,7 +116,7 @@ Both need your OK first (below).
 
 ## Permissions
 
-What a widget asks for that needs your OK (`permissions.fetch`, `permissions.exec`, a `backend`, `capabilities.network`) shows under it in Settings with **Allow** and **Withdraw**, and its card shows a "Needs permission · Review" bar until you decide. Nothing in that list works before you allow it. Consent covers exactly that list: an update asking for more waits for your OK again. Consents live in `%APPDATA%\vijver\widget-consent.json`.
+What a widget asks for that needs your OK (`permissions.fetch`, `permissions.exec`, a `backend`, `capabilities.network`) shows under it in Settings with **Allow** and **Withdraw**, and its card shows a "Needs permission · Review" bar until you decide. Nothing in that list works before you allow it. Changes to the requested permissions, backend executable, arguments or local script files passed as arguments require a new approval. Existing backend approvals from older versions need renewing once. A development link has its own approval for that folder. Unlinking restores the installed widget's permissions. Consents live in `%APPDATA%\vijver\widget-consent.json`.
 
 ## Sandbox
 

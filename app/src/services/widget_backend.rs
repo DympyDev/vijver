@@ -20,7 +20,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -154,7 +154,7 @@ impl BackendKey {
 
 struct Proc {
     child: Child,
-    stdin: Arc<Mutex<ChildStdin>>,
+    stdin: Outbox,
     pending: Pending,
     key: BackendKey,
     started: Instant,
@@ -214,9 +214,63 @@ fn settings_for(name: &str, manifest: &Value) -> Value {
     Value::Object(out)
 }
 
-fn send(stdin: &Arc<Mutex<ChildStdin>>, message: &Value) -> Result<(), String> {
-    let mut w = stdin.lock().unwrap();
-    writeln!(w, "{message}").and_then(|_| w.flush()).map_err(|e| format!("backend isn't listening: {e}"))
+/// Only this backend's writer thread can block in the OS pipe. No I/O under
+/// the supervisor lock. The watchdog also covers the initial settings write.
+#[derive(Clone)]
+struct Outbox {
+    queue: std::sync::mpsc::SyncSender<Value>,
+    health: Arc<Mutex<Health>>,
+    wake: state::Waiter,
+}
+
+#[derive(Default)]
+struct Health {
+    writing: Option<Instant>,
+    failure: Option<String>,
+    warning: String,
+}
+
+impl Outbox {
+    fn new(mut pipe: impl Write + Send + 'static, wake: state::Waiter) -> Self {
+        let (queue, rx) = std::sync::mpsc::sync_channel::<Value>(16);
+        let out = Self { queue, health: Default::default(), wake: wake.clone() };
+        let health = out.health.clone();
+        std::thread::spawn(move || {
+            for message in rx {
+                health.lock().unwrap().writing = Some(Instant::now());
+                let result = writeln!(pipe, "{message}").and_then(|_| pipe.flush());
+                let mut h = health.lock().unwrap();
+                h.writing = None;
+                if let Err(e) = result {
+                    h.failure = Some(format!("backend isn't listening: {e}"));
+                    wake.notify();
+                    break;
+                }
+            }
+        });
+        out
+    }
+
+    fn send(&self, message: Value) -> Result<(), String> {
+        self.queue.try_send(message).map_err(|e| {
+            let error = format!("backend queue unavailable: {e}");
+            self.fail(error.clone());
+            error
+        })
+    }
+
+    fn fail(&self, error: String) {
+        self.health.lock().unwrap().failure = Some(error);
+        self.wake.notify();
+    }
+
+    fn failure(&self, now: Instant) -> Option<String> {
+        let h = self.health.lock().unwrap();
+        h.failure.clone().or_else(|| {
+            h.writing.filter(|at| now.saturating_duration_since(*at) >= CALL_TIMEOUT)
+                .map(|_| "backend stopped reading for 30 s".into())
+        })
+    }
 }
 
 /// (program, args) of a manifest's backend.
@@ -231,7 +285,7 @@ fn backend_of(manifest: &Value) -> Option<(String, Vec<String>)> {
 /// .exe inside the widget's folder, with at most 32 short arguments (as plugins.rs).
 fn backend_problem(program: &str, args: &[String], dir: &std::path::Path) -> Option<String> {
     let name = !program.is_empty() && program.len() <= 64 && program.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'));
-    let inside = !program.contains("..") && !std::path::Path::new(program).is_absolute();
+    let inside = crate::widgets::inside_folder(program);
     let local = inside && program.to_ascii_lowercase().ends_with(".exe") && dir.join(program).is_file();
     if !name && !local {
         return Some(format!("\"{program}\" isn't a program name or an .exe in the widget's folder"));
@@ -242,17 +296,66 @@ fn backend_problem(program: &str, args: &[String], dir: &std::path::Path) -> Opt
     None
 }
 
+fn executable(dir: &std::path::Path, program: &str, args: &[String]) -> Result<(PathBuf, bool), String> {
+    if let Some(problem) = backend_problem(program, args, dir) { return Err(problem); }
+    let local = dir.join(program);
+    if program.to_ascii_lowercase().ends_with(".exe") && local.is_file() {
+        Ok((local, true))
+    } else {
+        on_path(program).map(|p| (p, false)).ok_or_else(|| format!("{program} isn't installed (not found on PATH)"))
+    }
+}
+
+/// Hash in chunks. Interpreters on PATH are not subject to the widget ZIP size limit.
+fn digest(path: &std::path::Path) -> Result<String, String> {
+    use windows::Win32::Security::Cryptography::{
+        BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCryptCreateHash, BCryptDestroyHash,
+        BCryptFinishHash, BCryptHashData,
+    };
+    let mut file = std::fs::File::open(path).map_err(|e| format!("Can't verify {}: {e}", path.display()))?;
+    let mut hash = BCRYPT_HASH_HANDLE::default();
+    // SAFETY: CNG owns the hash storage until BCryptDestroyHash. Each slice
+    // remains valid until its synchronous call returns, including on error.
+    unsafe { BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut hash, None, None, 0) }.ok().map_err(|e| e.to_string())?;
+    let result = (|| {
+        let mut buf = [0; 32768];
+        loop {
+            let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 { break; }
+            unsafe { BCryptHashData(hash, &buf[..n], 0) }.ok().map_err(|e| e.to_string())?;
+        }
+        let mut out = [0; 32];
+        unsafe { BCryptFinishHash(hash, &mut out, 0) }.ok().map_err(|e| e.to_string())?;
+        Ok(out.iter().map(|b| format!("{b:02x}")).collect())
+    })();
+    let _ = unsafe { BCryptDestroyHash(hash) };
+    result
+}
+
+/// Compare the actual helper bytes, including when inspecting an unpacked
+/// update in a different directory. Keep argument boundaries in the grant.
+pub fn approval_in(dir: &std::path::Path, manifest: &Value) -> Result<String, String> {
+    let asks = Asks::of(manifest);
+    let Some((program, args)) = backend_of(manifest) else { return Ok(asks.signature()) };
+    let (exe, local) = executable(dir, &program, &args)?;
+    let source = if local { "bundled".to_owned() } else { exe.display().to_string() };
+    let mut files = vec![digest(&exe)?];
+    // Include local script operands of interpreter backends.
+    for arg in &args {
+        if crate::widgets::inside_folder(arg) && dir.join(arg).is_file() {
+            files.push(digest(&dir.join(arg))?);
+        }
+    }
+    Ok(json!(["backend-v2", asks.signature(), program, args, source, files]).to_string())
+}
+
 fn start(name: &str, manifest: &Value, key: BackendKey, on_exit: &state::Waiter) -> Result<Proc, String> {
     let BackendKey { dir, program, args, .. } = &key;
-    if let Some(problem) = backend_problem(program, args, dir) {
-        return Err(problem);
+    let (exe, _) = executable(dir, program, args)?;
+    let (approved_dir, approved_manifest) = allowed(name)?;
+    if approved_dir != *dir || &approved_manifest != manifest {
+        return Err("Widget changed while starting".into());
     }
-    let local = dir.join(program);
-    let exe = if program.to_ascii_lowercase().ends_with(".exe") && local.is_file() {
-        local
-    } else {
-        on_path(program).ok_or_else(|| format!("{program} isn't installed (not found on PATH)"))?
-    };
     let mut child = Command::new(exe)
         .args(args)
         .current_dir(dir)
@@ -269,7 +372,8 @@ fn start(name: &str, manifest: &Value, key: BackendKey, on_exit: &state::Waiter)
             let _ = AssignProcessToJobObject(job, HANDLE(child.as_raw_handle()));
         }
     }
-    let stdin = Arc::new(Mutex::new(child.stdin.take().ok_or("no stdin")?));
+    let stdin = Outbox::new(child.stdin.take().ok_or("no stdin")?, on_exit.clone());
+    let health = stdin.health.clone();
     let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
 
     // stdout: JSON lines.
@@ -286,7 +390,17 @@ fn start(name: &str, manifest: &Value, key: BackendKey, on_exit: &state::Waiter)
                 continue;
             };
             match m["type"].as_str() {
-                Some("state") => crate::widgets::backend_state(&id, run, m["data"].clone()),
+                Some("state") => {
+                    if id == "claude" {
+                        let warning: String = m["data"]["hooks"]["error"].as_str().unwrap_or("").chars().take(400).collect();
+                        let mut h = health.lock().unwrap();
+                        if h.warning != warning {
+                            h.warning = warning;
+                            exit_tx.notify();
+                        }
+                    }
+                    crate::widgets::backend_state(&id, run, m["data"].clone());
+                }
                 Some("reply") => {
                     if let Some(tx) = m["id"].as_u64().and_then(|n| pend.lock().unwrap().remove(&n)) {
                         let _ = tx.send(match m.get("error") {
@@ -310,13 +424,13 @@ fn start(name: &str, manifest: &Value, key: BackendKey, on_exit: &state::Waiter)
     // stderr: to the log (the first 200 lines of a run).
     let (err, id) = (child.stderr.take().ok_or("no stderr")?, name.to_string());
     std::thread::spawn(move || {
-        for line in BufReader::new(err).lines().map_while(Result::ok).take(200) {
-            log::warn!("widget {id} backend: {}", line.chars().take(500).collect::<String>());
+        for (n, line) in BufReader::new(err).lines().map_while(Result::ok).enumerate() {
+            if n < 200 { log::warn!("widget {id} backend: {}", line.chars().take(500).collect::<String>()); }
         }
     });
 
     let settings = settings_for(name, manifest);
-    if let Err(e) = send(&stdin, &json!({ "type": "settings", "data": settings })) {
+    if let Err(e) = stdin.send(json!({ "type": "settings", "data": settings })) {
         crate::widgets::forget_backend(name);
         let _ = child.kill();
         let _ = child.wait();
@@ -384,17 +498,22 @@ fn reconcile(on_exit: &state::Waiter) -> (Statuses, Option<Instant>) {
                 sup.status.remove(&name);
                 continue;
             }
-            let exited = sup.running.get_mut(&name).and_then(|p| p.child.try_wait().ok().flatten());
-            if let Some(code) = exited {
+            let proc = sup.running.get_mut(&name).unwrap();
+            let failure = proc.stdin.failure(Instant::now());
+            if let Some(status) = sup.status.get_mut(&name) {
+                status.error = proc.stdin.health.lock().unwrap().warning.clone();
+            }
+            let exited = proc.child.try_wait().ok().flatten();
+            let stalled = failure.is_some();
+            if let Some(error) = failure.or_else(|| exited.map(|code| format!("stopped with exit code {}", code.code().unwrap_or(-1)))) {
                 let p = sup.running.remove(&name).unwrap();
-                crate::widgets::forget_backend(&name);
-                let quick = p.started.elapsed() < QUICK;
+                let quick = stalled || p.started.elapsed() < QUICK;
                 let n = sup.crashes.get(&name).map_or(0, |c| c.0);
                 let n = if quick { n + 1 } else { 1 };
-                let error = format!("stopped with exit code {}", code.code().unwrap_or(-1));
                 log::warn!("widget {name}: backend {error}");
                 let delay = Duration::from_secs(1u64 << (n - 1).min(5)).min(Duration::from_secs(30));
                 sup.crashes.insert(name.clone(), (n, Instant::now() + delay, p.key.clone()));
+                to_stop.push((name.clone(), p));
                 let failed = n >= MAX_QUICK_CRASHES;
                 sup.status.insert(name.clone(), Status { status: if failed { "failed" } else { "restarting" }.into(), error, restarts: n });
             }
@@ -415,8 +534,9 @@ fn reconcile(on_exit: &state::Waiter) -> (Statuses, Option<Instant>) {
             if let Some((manifest, _)) = wanted.get(name) {
                 let now = settings_for(name, manifest);
                 if now != p.settings {
-                    let _ = send(&p.stdin, &json!({ "type": "settings", "data": now }));
-                    p.settings = now;
+                    if p.stdin.send(json!({ "type": "settings", "data": now })).is_ok() {
+                        p.settings = now;
+                    }
                 }
             }
         }
@@ -504,7 +624,7 @@ pub fn call(name: &str, method: &str, params: Value) -> Result<Value, String> {
     let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = channel();
     pending.lock().unwrap().insert(n, tx);
-    if let Err(e) = send(&stdin, &json!({ "type": "request", "id": n, "method": method, "params": params })) {
+    if let Err(e) = stdin.send(json!({ "type": "request", "id": n, "method": method, "params": params })) {
         pending.lock().unwrap().remove(&n);
         return Err(e);
     }
@@ -512,6 +632,7 @@ pub fn call(name: &str, method: &str, params: Value) -> Result<Value, String> {
         Ok(r) => r,
         Err(_) => {
             pending.lock().unwrap().remove(&n);
+            stdin.fail("the backend didn't answer within 30 s".into());
             Err("the backend didn't answer within 30 s".into())
         }
     }
@@ -540,7 +661,7 @@ mod tests {
         }
         std::fs::write(crate::paths::config_file(), "[sidebar]\ncards = ['test-backend']\n").unwrap();
         crate::config::reload();
-        crate::widgets::set_consent(ID, Some(Asks::of(&manifest).signature())).unwrap();
+        crate::widgets::set_consent(ID, Some(approval_in(&installed, &manifest).unwrap())).unwrap();
         *SUP.lock().unwrap() = Some(Supervisor::default());
         let waiter = state::Waiter::new();
         let running = || {
@@ -559,6 +680,8 @@ mod tests {
         let updated = running();
         assert_ne!(updated.0, initial.0);
         widget_dev::link(&linked, std::process::id()).unwrap();
+        assert!(reconcile(&waiter).0.0.is_empty(), "a dev link cannot inherit installed consent");
+        crate::widgets::set_consent(&crate::widgets::consent_key(ID, &manifest), Some(approval_in(&linked, &manifest).unwrap())).unwrap();
         let dev = running();
         assert_eq!(dev.1, linked);
         widget_dev::unlink(&linked);
@@ -578,6 +701,51 @@ mod tests {
         assert_ne!(before, key(&["a", "b"], &files));
         files.0.insert("x".into(), 1);
         assert_ne!(before, key(&["a b"], &files));
+    }
+
+    #[test]
+    fn native_consent_tracks_bytes_and_argument_boundaries() {
+        let dir = crate::paths::TestDir::new();
+        let exe = dir.join("demo.exe");
+        let grant = |args: &[&str]| approval_in(&dir, &json!({"backend":{"program":"demo.exe","args":args}})).unwrap();
+        let payload = vec![42; 70000];
+        std::fs::write(&exe, &payload).unwrap();
+        assert_eq!(digest(&exe).unwrap(), super::super::self_update::sha256(&payload).unwrap());
+        std::fs::write(&exe, b"one").unwrap();
+        let initial = grant(&["a b"]);
+        assert_eq!(initial, grant(&["a b"]));
+        assert_ne!(initial, grant(&["a", "b"]));
+        std::fs::write(&exe, b"two").unwrap();
+        assert_ne!(initial, grant(&["a b"]));
+        std::fs::write(dir.join("script.ps1"), b"one").unwrap();
+        let script = grant(&["script.ps1"]);
+        std::fs::write(dir.join("script.ps1"), b"two").unwrap();
+        assert_ne!(script, grant(&["script.ps1"]));
+    }
+
+    #[test]
+    fn blocked_writer_does_not_hold_up_other_backends() {
+        struct Blocked(std::sync::mpsc::Receiver<()>, Sender<()>);
+        impl Write for Blocked {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                let _ = self.1.send(());
+                let _ = self.0.recv();
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+        let (release, rx) = channel();
+        let (tx, entered) = channel();
+        let waiter = state::Waiter::new();
+        let blocked = Outbox::new(Blocked(rx, tx), waiter.clone());
+        blocked.send(Value::Null).unwrap();
+        entered.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(blocked.failure(Instant::now() + CALL_TIMEOUT).is_some());
+        for _ in 0..16 { blocked.send(Value::Null).unwrap(); }
+        assert!(blocked.send(Value::Null).is_err());
+        assert!(waiter.seq() > 0);
+        Outbox::new(std::io::sink(), waiter).send(Value::Null).unwrap();
+        drop(release);
     }
 
     #[test]

@@ -11,7 +11,7 @@
 //!    which is put back if that fails), or [`cancel`] discards it.
 //!
 //! Settings and storage are kept by id, so an update keeps them; consent covers exact
-//! permissions, so an update that asks for more waits for your OK again. [`remove`]
+//! permissions and backend file hashes. Changes require approval again. [`remove`]
 //! moves a widget's folder to the Recycle Bin.
 //!
 //! Updates: a widget opts in with `"updates": "https://…/update.json"` naming its newest
@@ -255,7 +255,8 @@ pub fn inspect(zip: &Path) -> Result<Inspection, String> {
             return Err(e);
         }
     };
-    let installed: Option<Value> = installed_folder(&id).and_then(|d| std::fs::read_to_string(d.join("widget.json")).ok()).and_then(|t| serde_json::from_str(&t).ok());
+    let previous = installed_folder(&id);
+    let installed: Option<Value> = previous.as_ref().and_then(|d| std::fs::read_to_string(d.join("widget.json")).ok()).and_then(|t| serde_json::from_str(&t).ok());
     let s = |k: &str, max: usize| m.get(k).and_then(Value::as_str).unwrap_or("").chars().take(max).collect::<String>();
     let asks = Asks::of(&m);
     let inspection = Inspection {
@@ -267,7 +268,11 @@ pub fn inspect(zip: &Path) -> Result<Inspection, String> {
         description: s("description", 300),
         open: m.pointer("/permissions/open").and_then(Value::as_bool) == Some(true),
         replaces: installed.as_ref().map(|i| i.get("version").and_then(Value::as_str).filter(|v| !v.is_empty()).unwrap_or("an installed version").to_string()),
-        permissions_changed: installed.as_ref().is_some_and(|i| Asks::of(i).signature() != asks.signature()),
+        permissions_changed: previous.as_ref().zip(installed.as_ref()).is_some_and(|(dir, old)| {
+            let before = super::widget_backend::approval_in(dir, old);
+            let after = super::widget_backend::approval_in(&root, &m);
+            before.is_err() || before != after
+        }),
         asks,
         files,
         bytes,
@@ -838,6 +843,32 @@ mod tests {
             z.write_all(data).unwrap();
         }
         z.finish().unwrap();
+    }
+
+    #[test]
+    fn updated_native_helper_requires_consent_even_with_identical_manifest() {
+        if !crate::config::in_private_process() { return; }
+        use crate::widgets::{Consent, Consents, consent_of};
+        let id = "test-helper";
+        let folder = crate::paths::widgets_dir().join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(crate::paths::config_file(), "").unwrap();
+        let m = serde_json::json!({"id":id, "name":"Test", "backend":{"program":"helper.exe"}});
+        std::fs::write(folder.join("widget.json"), m.to_string()).unwrap();
+        std::fs::write(folder.join("index.tsx"), "").unwrap();
+        std::fs::write(folder.join("helper.exe"), "one").unwrap();
+        let mut consent = Consents::default();
+        consent.0.insert(id.into(), Asks::of(&m).signature());
+        assert_eq!(consent_of(id, &m, &consent), Consent::Pending);
+        consent.0.insert(id.into(), crate::widgets::approval(id, &m).unwrap());
+        let zip = crate::paths::config_dir().join("update.zip");
+        for (bytes, changed) in [(b"one", false), (b"two", true)] {
+            make_zip(&zip, &[("widget.json", m.to_string().as_bytes()), ("index.tsx", b""), ("helper.exe", bytes)]);
+            let offer = inspect(&zip).unwrap();
+            assert_eq!(offer.permissions_changed, changed);
+            install(&offer.token).unwrap();
+            assert_eq!(consent_of(id, &m, &consent), if changed { Consent::Pending } else { Consent::Granted });
+        }
     }
 
     #[test]

@@ -25,7 +25,7 @@ use windows::Win32::UI::Shell::{
     APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
+    RegisterWindowMessageW, WM_POWERBROADCAST, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
     MA_NOACTIVATE, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA, STYLESTRUCT, SWP_NOACTIVATE, WM_APP,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SETTINGCHANGE,
     WM_STYLECHANGING, WM_WINDOWPOSCHANGED, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
@@ -98,6 +98,16 @@ pub fn set_typing(hwnd: HWND, on: bool) -> bool {
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, pinned_ex_style(ex, on) as isize);
     }
     true
+}
+
+fn taskbar_created() -> u32 {
+    static MESSAGE: OnceLock<u32> = OnceLock::new();
+    *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarCreated")) })
+}
+
+fn needs_recovery(msg: u32, event: usize, created: u32) -> bool {
+    // PBT_APMRESUMEAUTOMATIC and PBT_APMRESUMESUSPEND.
+    (created != 0 && msg == created) || (msg == WM_POWERBROADCAST && matches!(event, 18 | 7))
 }
 
 /// Register `hwnd` as a left AppBar of `logical_width` px on the monitor it's on.
@@ -193,6 +203,21 @@ unsafe extern "system" fn subclass_proc(
     _data: usize,
 ) -> LRESULT {
     unsafe {
+        let created = taskbar_created();
+        if needs_recovery(msg, wparam.0, created) {
+            crate::services::wm::windows::reconnect();
+            if msg == created {
+                // Explorer lost our reservation. Keep the existing subclass,
+                // display ownership and logical width.
+                if let Some(bar) = BARS.lock().unwrap().as_mut().and_then(|b| b.get_mut(&key(hwnd))) {
+                    bar.fullscreen = false;
+                } else {
+                    return DefSubclassProc(hwnd, msg, wparam, lparam);
+                }
+                SHAppBarMessage(ABM_NEW, &mut data(hwnd));
+            }
+            reposition(hwnd);
+        }
         match msg {
             WM_STYLECHANGING if wparam.0 as i32 == GWL_EXSTYLE.0 => {
                 let style = &mut *(lparam.0 as *mut STYLESTRUCT);
@@ -257,4 +282,19 @@ pub fn is_fullscreen_on(device: &str) -> bool {
         let hwnd = HWND(k as *mut _);
         crate::win::monitor_device(hwnd) == device && is_fullscreen(hwnd)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handles_explorer_recreation_and_resume_only() {
+        assert!(needs_recovery(0xc123, 0, 0xc123));
+        assert!(needs_recovery(WM_POWERBROADCAST, 18, 0xc123));
+        assert!(needs_recovery(WM_POWERBROADCAST, 7, 0xc123));
+        assert!(!needs_recovery(WM_POWERBROADCAST, 4, 0xc123));
+        assert!(!needs_recovery(0, 0, 0));
+        assert!(!needs_recovery(WM_DISPLAYCHANGE, 18, 0xc123));
+    }
 }

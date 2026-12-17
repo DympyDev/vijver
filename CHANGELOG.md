@@ -13,6 +13,12 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 - **Settings → Information → Diagnostics** shows configuration errors, service and shortcut status, widget backend failures and update checks, with shortcuts to the settings file and log.
 
 ### Fixed
+- Claude Code widget 1.1.2 preserves unrelated hooks and unreadable settings. It saves the previous file before each edit and reports hook problems in Diagnostics.
+- Widgets with a backend need approval once more. Changes to the backend executable or local script arguments require fresh approval. Development links have separate permissions.
+- A stalled widget helper can restart without blocking the other widgets.
+- App updates recognize more localized winget messages. Incomplete results keep the previous list. A stalled installation stops the batch.
+- Portable updates keep the previous version until the new sidebar starts. If startup fails, Vijver tries to restore and restart the previous version.
+- The sidebar reclaims its space after Explorer restarts. Windows desktop connections retry after failures, and rapid workspace changes apply profiles in order.
 - Moving, rescaling or disconnecting displays updates the sidebar and workspace targets. Old window manager connections can no longer replace the active manager’s workspace list.
 - Choosing a theme in the launcher updates the active Windows light or dark mode. Running `cargo run` starts Vijver by default.
 - On a fresh install, Vijver creates the settings file and widget folders before it starts watching them. Settings work from the first launch.

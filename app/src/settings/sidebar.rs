@@ -238,7 +238,12 @@ fn field_for(widget: String, setting: Setting, config: ReadSignal<Option<Config>
 /// A third-party widget's consent, live (`widget-consents`).
 fn consent_state(name: String, manifest: Value) -> impl Fn() -> crate::widgets::Consent + Copy + 'static {
     let consents = hub::subscribe::<crate::widgets::Consents>("widget-consents");
-    let state = computed(move || crate::widgets::consent_of(&name, &manifest, &consents.get().unwrap_or_default()));
+    let files = hub::subscribe::<crate::services::widget_watch::WidgetFiles>("widget-files");
+    let revisions = hub::subscribe::<u64>("widgets-revision");
+    let state = computed(move || {
+        let _ = (files.get(), revisions.get());
+        crate::widgets::consent_of(&name, &manifest, &consents.get().unwrap_or_default())
+    });
     move || state.get()
 }
 
@@ -263,7 +268,8 @@ fn consent_block(name: String, manifest: Value) -> View {
     use crate::widgets::{Asks, Consent};
     // Only for a widget that asks for something (the caller checks).
     let asks = Asks::of(&manifest);
-    let id = crate::widgets::widget_id(&name, &manifest);
+    let id = crate::widgets::consent_key(&name, &manifest);
+    let signature = crate::widgets::approval(&name, &manifest);
     let state = consent_state(name, manifest);
     let granted = move || state() == Consent::Granted;
     let mut lines = view().flex_1().gap(px(3.0)).child(
@@ -279,11 +285,18 @@ fn consent_block(name: String, manifest: Value) -> View {
     if let Some(cmd) = &asks.backend {
         lines = lines.child(note(format!("keep running {cmd} in the background while it's shown, as you")));
     }
-    let signature = asks.signature();
+    if asks.backend.is_some() {
+        lines = lines.child(note("A changed backend needs your permission again.".into()));
+    }
+    if id.starts_with("dev:") {
+        lines = lines.child(note("This approval applies only to the linked development folder.".into()));
+    }
+    if let Err(e) = &signature { lines = lines.child(note(e.clone())); }
+    let unavailable = signature.is_err();
     let set = move |allow: bool| {
         let (id, signature) = (id.clone(), signature.clone());
         std::thread::spawn(move || {
-            if let Err(e) = crate::widgets::set_consent(&id, allow.then_some(signature)) {
+            if let Err(e) = crate::widgets::set_consent(&id, if allow { signature.ok() } else { None }) {
                 log::warn!("widget consent: {e}");
             }
         });
@@ -298,7 +311,7 @@ fn consent_block(name: String, manifest: Value) -> View {
         .rounded(px(12.0))
         .bg(move || if granted() { fade(theme().panel_text, 0.06) } else { fade(theme().status_warning, 0.12) })
         .child(lines)
-        .child(pill("Allow", true, move || allow(true)).hide_if(granted))
+        .child(pill("Allow", true, move || allow(true)).hide_if(move || unavailable || granted()))
         .child(pill("Withdraw", false, move || withdraw(false)).hide_if(move || !granted()))
 }
 
@@ -430,7 +443,7 @@ fn offer_panel(only: Option<String>) -> impl IntoElement {
                 }
                 if !asks.is_empty() {
                     what = what.child(note(if i.permissions_changed {
-                        "These changed since the installed version, so it waits for your OK again.".into()
+                        "The permissions or backend changed. Review and allow them again after updating.".into()
                     } else if i.replaces.is_some() {
                         "The same as the installed version's, so what you allowed stays.".into()
                     } else {

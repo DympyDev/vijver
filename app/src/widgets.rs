@@ -202,13 +202,18 @@ pub fn publish_consents() {
 
 /// Allow a widget's current permissions (`Some(signature)`) or withdraw them.
 pub fn set_consent(id: &str, allow: Option<String>) -> Result<(), String> {
-    let mut all: std::collections::BTreeMap<String, String> =
-        std::fs::read_to_string(consent_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    static EDIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = EDIT.lock().unwrap();
+    let mut all: std::collections::BTreeMap<String, String> = match std::fs::read_to_string(consent_path()) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| e.to_string())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+        Err(e) => return Err(e.to_string()),
+    };
     match allow {
         Some(signature) => all.insert(id.to_string(), signature),
         None => all.remove(id),
     };
-    std::fs::write(consent_path(), serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    crate::paths::write_atomic(&consent_path(), &serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?, true).map_err(|e| e.to_string())?;
     log::info!("widgets: {} {id}", if all.contains_key(id) { "allowed" } else { "withdrew consent for" });
     crate::hub::publish("widget-consents", &Consents(all));
     Ok(())
@@ -224,11 +229,29 @@ pub enum Consent {
     Granted,
 }
 
+/// Development links have their own grants. Unlinking restores the installed
+/// widget's approval, even when both manifests use the same id.
+pub fn consent_key(name: &str, manifest: &Value) -> String {
+    let id = widget_id(name, manifest);
+    match crate::services::widget_dev::dir_of(name) {
+        Some(dir) => format!("dev:{}:{id}", dir.display()),
+        None => id,
+    }
+}
+
+pub fn approval(name: &str, manifest: &Value) -> Result<String, String> {
+    let asks = Asks::of(manifest);
+    if asks.backend.is_none() { return Ok(asks.signature()); }
+    let (dir, live) = locate(name).ok_or("widget not found")?;
+    if &live != manifest { return Err("Widget changed. Reopen its settings.".into()); }
+    crate::services::widget_backend::approval_in(&dir, manifest)
+}
+
 pub fn consent_of(name: &str, manifest: &Value, consents: &Consents) -> Consent {
     let asks = Asks::of(manifest);
     if asks.is_empty() {
         Consent::None
-    } else if consents.0.get(&widget_id(name, manifest)) == Some(&asks.signature()) {
+    } else if consents.0.get(&consent_key(name, manifest)).is_some_and(|saved| approval(name, manifest).as_ref() == Ok(saved)) {
         Consent::Granted
     } else {
         Consent::Pending

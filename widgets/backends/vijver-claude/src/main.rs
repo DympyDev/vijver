@@ -13,7 +13,7 @@
 //!
 //! The `hooks` setting installs or removes the hooks when it changes. The value last
 //! applied is kept in `data\hooks.txt`, so an unchanged setting leaves Claude Code's
-//! settings alone, and a first `false` doesn't remove hooks installed before.
+//! settings alone, and turning it off only removes this copy's own hooks.
 
 mod hooks;
 mod procs;
@@ -70,26 +70,21 @@ fn remember(on: bool) {
 
 /// Install or remove the hooks when the setting changed since it was last applied, and
 /// point hooks of an older copy (or of Vijver itself, from before) at this one.
-fn apply_hooks(wanted: Option<bool>) {
-    let Some(on) = wanted else { return };
+fn apply_hooks(wanted: Option<bool>) -> Result<(), String> {
+    let Some(on) = wanted else { return Ok(()) };
     let before = applied();
-    let (installed, current) = hooks::status().unwrap_or((false, false));
+    let (installed, current) = hooks::status()?;
     let result = if on && (!installed || !current) {
         hooks::install().map(|()| "installed the hooks in Claude Code's settings")
-    } else if !on && before == Some(true) && installed {
+    } else if !on && (before == Some(true) || current) && installed {
         hooks::uninstall().map(|()| "removed the hooks from Claude Code's settings")
     } else {
         Ok("")
     };
-    match result {
-        Ok(done) => {
-            if !done.is_empty() {
-                log(done);
-            }
-            remember(on);
-        }
-        Err(e) => log(format!("hooks: {e}")),
-    }
+    let done = result?;
+    if !done.is_empty() { log(done); }
+    remember(on);
+    Ok(())
 }
 
 fn reply(id: &Value, result: Result<String, String>) {
@@ -124,12 +119,14 @@ fn main() {
     let (mut today, mut by_session) = (usage::Tokens::default(), std::collections::HashMap::new());
     let mut counted: Option<std::time::Instant> = None;
     let mut last: Option<Value> = None;
+    let mut hook_error = None;
     loop {
         match rx.recv_timeout(TICK) {
             Ok(message) => match message["type"].as_str() {
                 Some("settings") => {
                     settings = Settings::from(&message["data"]);
-                    apply_hooks(settings.hooks);
+                    hook_error = apply_hooks(settings.hooks).err();
+                    if let Some(e) = &hook_error { log(format!("hooks: {e}")); }
                 }
                 Some("request") => {
                     let id = &message["id"];
@@ -152,8 +149,10 @@ fn main() {
         }
         let mut state = sessions::scan(&mut cache, &by_session, Duration::from_secs_f64(settings.recent * 3600.0), settings.max);
         state["usage"] = today.json();
-        let (installed, current) = hooks::status().unwrap_or((false, false));
-        state["hooks"] = json!({ "installed": installed, "current": current });
+        let status = hooks::status();
+        let error = hook_error.as_ref().or(status.as_ref().err()).cloned();
+        let (installed, current) = status.unwrap_or_default();
+        state["hooks"] = json!({ "installed": installed, "current": current, "error": error });
         if last.as_ref() != Some(&state) {
             send(json!({ "type": "state", "data": state }));
             last = Some(state);

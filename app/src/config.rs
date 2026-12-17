@@ -562,7 +562,9 @@ fn edit_file(path: &Path, f: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<
     f(&mut doc)?;
     let out = doc.to_string();
     let next = parse(&out)?;
-    paths::write_atomic(path, out.as_bytes(), true).map_err(|e| e.to_string())?;
+    if out != text {
+        paths::write_atomic(path, out.as_bytes(), true).map_err(|e| e.to_string())?;
+    }
     Ok(next)
 }
 
@@ -596,8 +598,15 @@ fn strings(list: &[String]) -> toml_edit::Item {
 
 /// Write a changed `[sidebar]` profile set: the layout in use, which profile that is,
 /// and every profile under `[sidebar.profiles.<name>]`, in one write.
-fn save_profiles(s: &SidebarConfig) -> Result<(), String> {
+pub fn change_profiles(f: impl FnOnce(&SidebarConfig) -> Option<SidebarConfig>) -> Result<(), String> {
     edit(|doc| {
+        // Compute the change from the same file snapshot we will overwrite,
+        // under EDIT_LOCK, including edits the watcher hasn't delivered yet.
+        let now = toml::from_str::<Config>(&doc.to_string()).map_err(|e| e.to_string())?.sidebar;
+        let Some(s) = f(&now) else { return Ok(()) };
+        if s.profile != now.profile {
+            log::info!("sidebar profile: {}", s.profile);
+        }
         put(doc, "sidebar.cards", strings(&s.cards))?;
         put(doc, "sidebar.bottom", strings(&s.bottom))?;
         put(doc, "sidebar.hide_collapsed", strings(&s.hide_collapsed))?;
@@ -624,20 +633,6 @@ fn save_profiles(s: &SidebarConfig) -> Result<(), String> {
         }
         Ok(())
     })
-}
-
-/// Apply a profile change (`SidebarConfig::switched` and the like) to config.toml.
-pub fn change_profiles(f: impl FnOnce(&SidebarConfig) -> Option<SidebarConfig>) -> Result<(), String> {
-    let now = current().sidebar;
-    match f(&now) {
-        Some(next) => {
-            if next.profile != now.profile {
-                log::info!("sidebar profile: {}", next.profile);
-            }
-            save_profiles(&next)
-        }
-        None => Ok(()),
-    }
 }
 
 /// Take profile `name` into use (from the overlay, the widget, the launcher, IPC).
@@ -764,6 +759,19 @@ mod tests {
         assert!(edit_file(&path, |doc| put(doc, "theme", toml_edit::value("light"))).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn concurrent_profile_edits_preserve_unpublished_changes() {
+        if !in_private_process() { return; }
+        prepare(&paths::config_dir()).unwrap();
+        reload();
+        std::fs::write(paths::config_file(), "[sidebar]\ncards = ['clock']\n").unwrap();
+        let edits: Vec<_> = (0..5).map(|_| std::thread::spawn(|| change_profiles(|s| Some(s.created(None))).unwrap())).collect();
+        for edit in edits { edit.join().unwrap(); }
+        let sidebar = current().sidebar;
+        assert_eq!(sidebar.profile_names().len(), 6);
+        assert_eq!(sidebar.cards, ["clock"]);
     }
 
     #[test]

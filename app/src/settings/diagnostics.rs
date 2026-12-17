@@ -42,7 +42,7 @@ fn notification_access(status: &str) -> Status {
 }
 
 fn backends(statuses: &widget_backend::Statuses) -> Status {
-    let errors: Vec<_> = statuses.0.iter().filter(|(_, s)| s.status != "running")
+    let errors: Vec<_> = statuses.0.iter().filter(|(_, s)| s.status != "running" || !s.error.is_empty())
         .map(|(name, s)| format!("{name} ({}). {}", s.status, s.error)).collect();
     if !errors.is_empty() {
         return Err(errors.join("\n"));
@@ -207,5 +207,8 @@ mod tests {
         states.0.insert("demo".into(), widget_backend::Status { status: "failed".into(), error: "missing exe".into(), restarts: 5 });
         let report = backends(&states).unwrap_err();
         assert!(report.contains("demo") && report.contains("missing exe"));
+        states.0.clear();
+        states.0.insert("claude".into(), widget_backend::Status { status: "running".into(), error: "Cannot read settings".into(), restarts: 0 });
+        assert!(backends(&states).unwrap_err().contains("Cannot read settings"));
     }
 }

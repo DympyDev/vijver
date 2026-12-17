@@ -40,9 +40,17 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Option<Vec<String>> {
 
 /// Whether an instance runs: NSH's single-instance mutex exists.
 pub fn running() -> bool {
+    instance_exists(&format!("Local\\nsh-app-{APP_ID}"))
+}
+
+fn instance_exists(name: &str) -> bool {
     use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
-    let name = windows::core::HSTRING::from(format!("Local\\nsh-app-{APP_ID}"));
-    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name).is_ok() }
+    // A probe must not keep the previous instance's mutex alive during updates.
+    unsafe {
+        let Ok(handle) = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &windows::core::HSTRING::from(name)) else { return false };
+        let _ = windows::Win32::Foundation::CloseHandle(handle);
+        true
+    }
 }
 
 thread_local! {
@@ -56,6 +64,7 @@ pub fn register(cx: SidebarCx) {
         s.retain(|c| c.display != cx.display);
         s.push(cx);
     });
+    crate::services::self_update::sidebar_ready();
     if crate::config::take_welcome() && STARTUP_LINK.lock().unwrap().is_none() {
         crate::settings::open(cx, "welcome");
     }
@@ -401,6 +410,16 @@ mod tests {
 
     fn args(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn checking_an_instance_releases_the_mutex() {
+        use windows::Win32::System::Threading::CreateMutexW;
+        let name = format!("Local\\vijver-probe-test-{}", std::process::id());
+        let handle = unsafe { CreateMutexW(None, false, &windows::core::HSTRING::from(&name)) }.unwrap();
+        assert!(instance_exists(&name));
+        unsafe { windows::Win32::Foundation::CloseHandle(handle) }.unwrap();
+        assert!(!instance_exists(&name));
     }
 
     #[test]

@@ -239,6 +239,7 @@ fn winget_error(code: i32) -> Option<&'static str> {
 
 /// A failed upgrade's message: winget's code in words, or the code itself.
 fn failure_message(code: i32) -> String {
+    if code == STALLED { return "winget stopped making progress. Check the installer before retrying.".into(); }
     match winget_error(code) {
         Some(words) => format!("{words} ({:#x})", code as u32),
         None => format!("winget exit code {:#x}", code as u32),
@@ -261,6 +262,28 @@ fn visible_lines(raw: &str) -> Vec<String> {
         .collect()
 }
 
+// Known winget resource strings (AvailableUpgrades, UpdateNoPackagesFound
+// and UpdateNoPackagesFoundReason). Unexpected messages never mean success.
+fn summary_count(text: &str) -> Option<usize> {
+    if let Some(n) = text.strip_prefix("Доступны обновления: ").and_then(|s| s.strip_suffix('.')) {
+        return n.parse().ok();
+    }
+    let (n, suffix) = text.split_once(' ')?;
+    match suffix {
+        "upgrade available." | "upgrades available." | "updates beschikbaar." |
+            "Aktualisierungen verfügbar." |
+            "mises à niveau disponibles." |
+            "actualizaciones disponibles." |
+            "aggiornamenti disponibili." |
+            "atualizações disponíveis." |
+            "アップグレードを利用できます。" |
+            "업그레이드를 사용할 수 있습니다." |
+            "升级可用。" |
+            "個升級可供使用。" => n.parse().ok(),
+        _ => None,
+    }
+}
+
 /// Parse `winget upgrade`'s table by the header's column starts (the header words
 /// are localised, the layout isn't).
 fn parse_upgrades(raw: &str) -> Result<Vec<Package>, Check> {
@@ -272,12 +295,36 @@ fn parse_upgrades(raw: &str) -> Result<Vec<Package>, Check> {
         for line in lines.iter().filter(|line| worth_keeping(line)) {
             match line.trim() {
                 "No packages need an update." | "No available upgrade found." |
+                "Geen updates beschikbaar." | "Geen beschikbare upgrade gevonden." |
+                "Kein verfügbares Upgrade gefunden." |
+                "In den konfigurierten Quellen sind keine neueren Paketversionen verfügbar." |
+                "Mise à niveau disponible introuvable." |
+                "Aucune version de package plus récente n’est disponible à partir des sources configurées." |
+                "No se ha encontrado ninguna actualización disponible." |
+                "No hay versiones más recientes del paquete disponibles en las fuentes configuradas." |
+                "Non sono stati trovati aggiornamenti disponibili." |
+                "Non sono disponibili versioni più recenti del pacchetto dalle origini configurate." |
+                "Nenhuma atualização disponível foi encontrada." |
+                "Nenhuma versão de pacote mais recente está disponível nas origens configuradas." |
+                "利用可能なアップグレードが見つかりませんでした。" |
+                "構成されたソースから入手できる新しいパッケージ バージョンはありません。" |
+                "사용 가능한 업그레이드를 찾을 수 없습니다." |
+                "구성된 원본에서 사용할 수 있는 최신 패키지 버전이 없습니다." |
+                "Доступные обновления не найдены." |
+                "Более новые версии пакетов недоступны в настроенных источниках." |
+                "找不到可用的升级。" |
+                "配置的源中没有可用的较新的包版本。" |
+                "找不到可用的升級。" |
+                "沒有較新的套件版本可從設定的來源使用。" |
                 "No newer package versions are available from the configured sources." => empty = true,
                 other => return Err(Check::Failed(format!("Couldn't read the winget update list. {}", other.chars().take(240).collect::<String>()))),
             }
         }
         return if empty { Ok(Vec::new()) } else { Err(malformed()) };
     };
+    if let Some(problem) = lines[..rule.saturating_sub(1)].iter().find(|line| worth_keeping(line)) {
+        return Err(Check::Failed(format!("winget reported a problem. {}", problem.trim().chars().take(240).collect::<String>())));
+    }
     let header = rule.checked_sub(1).and_then(|i| lines.get(i)).ok_or_else(malformed)?;
     let chars: Vec<char> = header.chars().collect();
     let mut starts = vec![];
@@ -286,7 +333,11 @@ fn parse_upgrades(raw: &str) -> Result<Vec<Package>, Check> {
             starts.push(i);
         }
     }
-    if starts.len() < 4 {
+    if starts.len() > 5 {
+        // Localized multi-word headings have one space within a column.
+        starts.retain(|&i| i == 0 || (i > 1 && chars[i - 2].is_whitespace()));
+    }
+    if !(4..=5).contains(&starts.len()) {
         return Err(malformed());
     }
     let cell = |row: &[char], k: usize| -> String {
@@ -295,14 +346,24 @@ fn parse_upgrades(raw: &str) -> Result<Vec<Package>, Check> {
         row[from..to].iter().collect::<String>().trim().to_string()
     };
     let mut out = vec![];
+    let mut finished = false;
     for line in &lines[rule + 1..] {
-        if line.trim().is_empty() {
-            break; // a summary line or a second table follows
+        let t = line.trim();
+        if t.is_empty() {
+            if !out.is_empty() { finished = true; }
+            continue;
+        }
+        if let Some(count) = summary_count(t) {
+            if count != out.len() { return Err(malformed()); }
+            finished = true;
+            continue;
+        }
+        if t.contains("--include-unknown") && t.starts_with(|c: char| c.is_ascii_digit()) {
+            finished = true;
+            continue;
         }
         let row: Vec<char> = line.chars().collect();
-        if row.len() < starts[3] {
-            break;
-        }
+        if finished || row.len() <= starts[3] { return Err(malformed()); }
         let p = Package { name: cell(&row, 0), id: cell(&row, 1), version: cell(&row, 2), available: cell(&row, 3) };
         if p.name.is_empty() || p.id.is_empty() || p.id.contains([' ', '…']) || p.version.is_empty() || p.available.is_empty() {
             return Err(malformed());
@@ -428,7 +489,7 @@ fn worth_keeping(line: &str) -> bool {
 /// Run `winget upgrade` for one package, calling `report(percent)` as its progress bar
 /// redraws. Returns winget's exit code (0 = upgraded) and its last lines of output (what
 /// a failure says about itself).
-fn run_upgrade(id: &str, mut report: impl FnMut(i32)) -> (i32, Vec<String>) {
+fn run_upgrade(id: &str, report: impl FnMut(i32)) -> (i32, Vec<String>) {
     let child = winget()
         .args([
             "upgrade",
@@ -441,41 +502,82 @@ fn run_upgrade(id: &str, mut report: impl FnMut(i32)) -> (i32, Vec<String>) {
             "--disable-interactivity",
         ])
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn();
-    let Ok(mut child) = child else { return (-1, vec!["winget wasn't found or couldn't start".into()]) };
-    // Follow the progress bar as it redraws, and keep the last lines that say something.
-    let mut kept: std::collections::VecDeque<String> = std::collections::VecDeque::new();
-    if let Some(mut out) = child.stdout.take() {
-        let mut buf = [0u8; 4096];
-        let mut line = Vec::new();
-        let mut last = -2i32;
-        while let Ok(n) = out.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
-            for &b in &buf[..n] {
-                if b == b'\r' || b == b'\n' {
-                    let text = String::from_utf8_lossy(&line).into_owned();
-                    if let Some(f) = parse_progress(&text) {
-                        let pct = (f * 100.0).round() as i32;
-                        if pct != last {
-                            last = pct;
-                            report(pct);
-                        }
-                    } else if b == b'\n' && worth_keeping(&text) && kept.back().map(String::as_str) != Some(text.trim()) {
-                        kept.push_back(text.trim().chars().take(200).collect());
-                        if kept.len() > 12 {
-                            kept.pop_front();
-                        }
+    let Ok(child) = child else { return (-1, vec!["winget wasn't found or couldn't start".into()]) };
+    monitor_upgrade(child, Duration::from_secs(30 * 60), report)
+}
+
+const STALLED: i32 = -2;
+
+/// The installer may be running independently of winget. Stop the batch and
+/// report that uncertainty instead of starting another installer on top of it.
+fn monitor_upgrade(mut child: std::process::Child, timeout: Duration, mut report: impl FnMut(i32)) -> (i32, Vec<String>) {
+    use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+    let (tx, rx) = sync_channel(16);
+    for mut pipe in [
+        child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>),
+        child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>),
+    ].into_iter().flatten() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0; 4096];
+            let mut line = Vec::new();
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 { break; }
+                for &b in &buf[..n] {
+                    if matches!(b, b'\r' | b'\n') {
+                        if !line.is_empty() && tx.send(String::from_utf8_lossy(&line).into_owned()).is_err() { return; }
+                        line.clear();
+                    } else if line.len() < 4096 {
+                        line.push(b);
                     }
-                    line.clear();
-                } else {
-                    line.push(b);
                 }
             }
+            if !line.is_empty() { let _ = tx.send(String::from_utf8_lossy(&line).into_owned()); }
+        });
+    }
+    drop(tx);
+    let mut kept = std::collections::VecDeque::new();
+    let mut last = -2;
+    let mut deadline = Instant::now() + timeout;
+    let mut exited = None;
+    loop {
+        if exited.is_none() && let Ok(Some(status)) = child.try_wait() {
+            exited = Some(status.code().unwrap_or(-1));
+            // An installer descendant may have inherited the output handles.
+            deadline = Instant::now() + Duration::from_secs(1);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            if let Some(code) = exited { return (code, kept.into()); }
+            if child.kill().is_ok() { let _ = child.wait(); }
+            kept.push_back("No progress from winget. Check the installer before retrying.".into());
+            return (STALLED, kept.into());
+        }
+        let poll = remaining.min(Duration::from_millis(100));
+        match rx.recv_timeout(poll) {
+            Ok(text) => {
+                if let Some(f) = parse_progress(&text) {
+                    let pct = (f * 100.0).round() as i32;
+                    if pct == last { continue; }
+                    last = pct;
+                    report(pct);
+                } else if worth_keeping(&text) && kept.back().map(String::as_str) != Some(text.trim()) {
+                    kept.push_back(text.trim().chars().take(200).collect());
+                    if kept.len() > 12 { kept.pop_front(); }
+                } else {
+                    continue;
+                }
+                if exited.is_none() { deadline = Instant::now() + timeout; }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                if let Some(code) = exited { return (code, kept.into()); }
+                std::thread::sleep(poll);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
         }
     }
-    (child.wait().ok().and_then(|s| s.code()).unwrap_or(-1), kept.into())
 }
 
 // ---------- the elevated update worker ----------
@@ -537,6 +639,7 @@ pub fn worker_main(plan: &std::path::Path, events: &std::path::Path, dry: bool) 
             emit(&p.id, "installed", -1, 0, Vec::new());
         } else {
             emit(&p.id, "failed", -1, code, output);
+            if code == STALLED { return 1; }
         }
     }
     0
@@ -794,7 +897,7 @@ mod tests {
 
     #[test]
     fn parses_upgrade_table() {
-        let raw = "   - \r   \\ \r\nName                         Id                     Version   Available Source\n------------------------------------------------------------------------------\nNode.js                      OpenJS.NodeJS.24       24.15.0   24.22.3   winget\nWindows-subsysteem voor Linux Microsoft.WSL         2.7.3.0   3.0.5     winget\n16 upgrades available.\n";
+        let raw = "   - \r   \\ \r\nName                         Id                     Version   Available Source\n------------------------------------------------------------------------------\nNode.js                      OpenJS.NodeJS.24       24.15.0   24.22.3   winget\nWindows-subsysteem voor Linux Microsoft.WSL         2.7.3.0   3.0.5     winget\n2 upgrades available.\n";
         let p = parse_upgrades(raw).unwrap();
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].id, "OpenJS.NodeJS.24");
@@ -822,6 +925,31 @@ mod tests {
         assert!(reason.contains("source failed") && reason.contains("0x643"));
         assert!(check_output(0, empty, "source failed").is_err());
         assert!(check_output(0, &format!("Failed to open source.\n{empty}"), "").is_err());
+    }
+
+    #[test]
+    fn localized_empty_and_incomplete_results() {
+        for empty in ["Geen updates beschikbaar.", "Kein verfügbares Upgrade gefunden.", "Mise à niveau disponible introuvable."] {
+            assert!(check_output(0, empty, "").unwrap().is_empty());
+        }
+        let table = "Name          Id              Version  Available Source\n------------------------------------------------------\nApp Installer Microsoft.AppIn 1.29.379 1.29.380  winget\n";
+        let last = "Second App    Vendor.App      1.0.0    2.0.0     winget\n";
+        assert_eq!(parse_upgrades(&format!("{table}{last}2 Aktualisierungen verfügbar.")).unwrap().len(), 2);
+        for bad in [format!("Failed to open source.\n{table}"), format!("{table}short\n{last}"),
+            format!("{table}\n{last}"), format!("{table}2 upgrades available."), format!("{table}1 upgrade available.\nSource unavailable")] {
+            assert!(check_output(0, &bad, "").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn silent_install_stops_batch_and_reports_stall() {
+        let child = Command::new("powershell.exe").creation_flags(NO_WINDOW)
+            .args(["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 20"])
+            .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let (code, details) = monitor_upgrade(child, Duration::from_millis(150), |_| {});
+        assert_eq!(code, STALLED);
+        assert!(failure_message(code).contains("progress"));
+        assert!(details.last().unwrap().contains("installer"));
     }
 
     #[test]

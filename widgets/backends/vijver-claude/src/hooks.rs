@@ -18,7 +18,7 @@
 //! Each record also lists the processes above the hook.
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -167,62 +167,111 @@ fn short_path(p: &std::path::Path) -> Option<String> {
 
 /// Whether a hook handler is ours: this widget's (`vijver-claude.exe hook`, from any
 /// copy) or Vijver's own from before (`vijver.exe hook`).
-fn is_ours(handler: &Value) -> bool {
-    handler["command"].as_str().is_some_and(|c| {
-        let c = c.to_ascii_lowercase();
-        c.contains("vijver") && c.trim_end().ends_with(" hook")
-    })
+fn is_ours(handler: &Value, current: &str, migrate: bool) -> bool {
+    let Some(command) = handler["command"].as_str() else { return false };
+    let command = command.trim().replace('\\', "/");
+    if command.eq_ignore_ascii_case(current) {
+        return true;
+    }
+    let Some(path) = command.strip_suffix(" hook") else { return false };
+    let quoted = path.strip_prefix('"').and_then(|p| p.strip_suffix('"'));
+    if quoted.is_none() && path.contains(char::is_whitespace) { return false; }
+    let path = quoted.unwrap_or(path);
+    if format!("{path} hook").eq_ignore_ascii_case(current) { return true; }
+    // Only migrate a standalone invocation of a known executable. Never remove
+    // another installation's handler when the current copy is switched off.
+    if !migrate || path.contains(['"', '&', '|', ';']) || !Path::new(path).is_absolute() {
+        return false;
+    }
+    matches!(path.rsplit('/').next().unwrap_or("").to_ascii_lowercase().as_str(), "vijver.exe" | "vijver-claude.exe")
 }
 
-fn load_settings() -> Result<(PathBuf, Value), String> {
+fn read_original(path: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Couldn't read {} ({e}). Settings unchanged.", path.display())),
+    }
+}
+
+fn load_settings() -> Result<(PathBuf, Option<String>, Value), String> {
     let path = settings_path().ok_or("no user profile folder")?;
-    let settings = match std::fs::read_to_string(&path) {
-        Ok(text) if !text.trim().is_empty() => {
-            serde_json::from_str(&text).map_err(|e| format!("{} isn't valid JSON ({e}); not touching it", path.display()))?
-        }
-        _ => json!({}),
+    let original = read_original(&path)?;
+    let settings = match &original {
+        Some(text) => serde_json::from_str(text)
+            .map_err(|e| format!("{} isn't valid JSON ({e}). Settings unchanged.", path.display()))?,
+        None => json!({}),
     };
     if !settings.is_object() {
-        return Err(format!("{} isn't a JSON object; not touching it", path.display()));
+        return Err(format!("{} isn't a JSON object. Settings unchanged.", path.display()));
     }
-    Ok((path, settings))
+    Ok((path, original, settings))
 }
 
 /// Remove our handlers everywhere, dropping groups and events left empty.
-fn strip_ours(settings: &mut Value) {
+fn strip_ours(settings: &mut Value, current: &str, migrate: bool) {
     let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) else { return };
-    for groups in hooks.values_mut() {
-        if let Some(list) = groups.as_array_mut() {
-            for group in list.iter_mut() {
-                if let Some(handlers) = group.get_mut("hooks").and_then(Value::as_array_mut) {
-                    handlers.retain(|h| !is_ours(h));
-                }
-            }
-            list.retain(|g| g["hooks"].as_array().is_none_or(|h| !h.is_empty()));
-        }
+    let mut empty_events = Vec::new();
+    for (event, groups) in hooks.iter_mut() {
+        let Some(list) = groups.as_array_mut() else { continue };
+        if list.is_empty() { continue; }
+        list.retain_mut(|group| {
+            let Some(handlers) = group.get_mut("hooks").and_then(Value::as_array_mut) else { return true };
+            let existing = handlers.len();
+            handlers.retain(|h| !is_ours(h, current, migrate));
+            existing == 0 || !handlers.is_empty()
+        });
+        if list.is_empty() { empty_events.push(event.clone()); }
     }
-    hooks.retain(|_, groups| groups.as_array().is_none_or(|l| !l.is_empty()));
+    for event in empty_events { hooks.remove(&event); }
     if hooks.is_empty() {
         settings.as_object_mut().map(|o| o.remove("hooks"));
     }
 }
 
-fn save_settings(path: &PathBuf, settings: &Value) -> Result<(), String> {
-    // Keep the user's version once, before the first change.
-    let backup = path.with_extension("json.vijver-backup");
-    if path.exists() && !backup.exists() {
-        std::fs::copy(path, &backup).map_err(|e| format!("couldn't back up {}: {e}", path.display()))?;
-    }
+fn replace(path: &Path, text: &str, overwrite: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MOVEFILE_REPLACE_EXISTING, MoveFileExW};
+    use windows::core::HSTRING;
+    let tmp = path.with_extension(format!("vijver-{}-{}.tmp", std::process::id(), now_ms()));
+    let mut file = std::fs::File::create_new(&tmp)?;
+    let result = file.write_all(text.as_bytes()).and_then(|_| file.sync_all());
+    drop(file);
+    let result = result.and_then(|_| {
+        let flags = if overwrite { MOVEFILE_REPLACE_EXISTING } else { MOVE_FILE_FLAGS(0) };
+        // SAFETY: both owned paths remain alive for the call.
+        unsafe { MoveFileExW(&HSTRING::from(tmp.as_path()), &HSTRING::from(path), flags) }
+            .map_err(std::io::Error::other)
+    });
+    if result.is_err() { let _ = std::fs::remove_file(tmp); }
+    result
+}
+
+fn save_settings(path: &Path, original: Option<String>, settings: &Value) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())? + "\n";
     if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    std::fs::write(path, text + "\n").map_err(|e| e.to_string())
+    if read_original(path)? != original {
+        return Err("Claude Code settings changed during the edit. Try again.".into());
+    }
+    if let Some(previous) = &original {
+        let first = path.with_extension("json.vijver-backup");
+        if !first.try_exists().map_err(|e| e.to_string())? {
+            replace(&first, previous, false).map_err(|e| format!("Can't back up settings: {e}"))?;
+        }
+        replace(&path.with_extension("json.vijver-previous"), previous, true)
+            .map_err(|e| format!("Can't back up settings: {e}"))?;
+    }
+    if read_original(path)? != original {
+        return Err("Claude Code settings changed during the edit. Try again.".into());
+    }
+    replace(path, &text, original.is_some()).map_err(|e| format!("Can't save settings: {e}"))
 }
 
 /// Whether our hooks are in Claude Code's settings, and whether they all run this exe.
 pub fn status() -> Result<(bool, bool), String> {
-    let (_, settings) = load_settings()?;
+    let (_, _, settings) = load_settings()?;
     let command = hook_command()?;
     let ours: Vec<String> = settings["hooks"]
         .as_object()
@@ -232,16 +281,16 @@ pub fn status() -> Result<(bool, bool), String> {
         .flatten()
         .filter_map(|g| g["hooks"].as_array())
         .flatten()
-        .filter(|h| is_ours(h))
+        .filter(|h| is_ours(h, &command, true))
         .filter_map(|h| h["command"].as_str().map(str::to_string))
         .collect();
     Ok((!ours.is_empty(), !ours.is_empty() && ours.iter().all(|c| c.eq_ignore_ascii_case(&command))))
 }
 
 pub fn install() -> Result<(), String> {
-    let (path, mut settings) = load_settings()?;
+    let (path, original, mut settings) = load_settings()?;
     let command = hook_command()?;
-    strip_ours(&mut settings);
+    strip_ours(&mut settings, &command, true);
     let obj = settings.as_object_mut().ok_or("settings aren't an object")?;
     let hooks = obj.entry("hooks").or_insert_with(|| json!({}));
     let hooks = hooks.as_object_mut().ok_or("\"hooks\" in Claude Code's settings isn't an object; not touching it")?;
@@ -250,13 +299,15 @@ pub fn install() -> Result<(), String> {
         let groups = groups.as_array_mut().ok_or_else(|| format!("hooks.{event} isn't a list; not touching it"))?;
         groups.push(json!({ "hooks": [{ "type": "command", "command": command, "async": true, "timeout": 10 }] }));
     }
-    save_settings(&path, &settings)
+    save_settings(&path, original, &settings)
 }
 
 pub fn uninstall() -> Result<(), String> {
-    let (path, mut settings) = load_settings()?;
-    strip_ours(&mut settings);
-    save_settings(&path, &settings)
+    let (path, original, mut settings) = load_settings()?;
+    let before = settings.clone();
+    strip_ours(&mut settings, &hook_command()?, false);
+    if before == settings { return Ok(()); }
+    save_settings(&path, original, &settings)
 }
 
 #[cfg(test)]
@@ -273,10 +324,46 @@ mod tests {
         let new = json!({ "hooks": [{ "type": "command", "command": "C:/Users/me/AppData/Roaming/vijver/widgets/claude/vijver-claude.exe hook" }] });
         s["hooks"]["Stop"].as_array_mut().unwrap().push(old.clone());
         s["hooks"]["PreToolUse"] = json!([old, new]);
-        strip_ours(&mut s);
+        strip_ours(&mut s, "C:/current/vijver-claude.exe hook", true);
         assert_eq!(s["hooks"]["Stop"].as_array().unwrap().len(), 1);
         assert!(s["hooks"].get("PreToolUse").is_none());
         assert_eq!(s["theme"], "dark");
+    }
+
+    #[test]
+    fn exact_names_and_uninstall_ownership() {
+        let current = "C:/me/vijver-claude.exe hook";
+        let handler = |s: &str| json!({"command":s});
+        assert!(is_ours(&handler(current), current, false));
+        assert!(!is_ours(&handler("C:/tools/vijver-reports.exe hook"), current, true));
+        assert!(!is_ours(&handler("C:/other/vijver-claude.exe hook"), current, false));
+        assert!(!is_ours(&handler("C:/vijver/custom.exe hook"), current, true));
+        assert!(!is_ours(&handler("C:/tools/other.exe C:/vijver.exe hook"), current, true));
+        let mut settings = json!({"hooks":{"Stop":[{"hooks":[]},{"hooks":[handler(current)]}],"Other":[]}});
+        strip_ours(&mut settings, current, false);
+        assert_eq!(settings, json!({"hooks":{"Stop":[{"hooks":[]}],"Other":[]}}));
+    }
+
+    #[test]
+    fn unreadable_settings_and_concurrent_changes_survive() {
+        let dir = std::env::temp_dir().join(format!("vijver-hooks-{}-{}", std::process::id(), now_ms()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        assert_eq!(read_original(&path).unwrap(), None);
+        std::fs::write(&path, [255, 254, 123, 0, 125, 0]).unwrap();
+        assert!(read_original(&path).is_err());
+        assert!(save_settings(&path, None, &json!({})).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), [255, 254, 123, 0, 125, 0]);
+        std::fs::write(&path, "{}").unwrap();
+        save_settings(&path, Some("{}".into()), &json!({"next":1})).unwrap();
+        let next = read_original(&path).unwrap().unwrap();
+        save_settings(&path, Some(next.clone()), &json!({"next":2})).unwrap();
+        assert_eq!(read_original(&path.with_extension("json.vijver-backup")).unwrap().unwrap(), "{}");
+        assert_eq!(read_original(&path.with_extension("json.vijver-previous")).unwrap().unwrap(), next);
+        std::fs::write(&path, r#"{"user":1}"#).unwrap();
+        assert!(save_settings(&path, Some(next), &json!({})).is_err());
+        assert_eq!(read_original(&path).unwrap().unwrap(), r#"{"user":1}"#);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

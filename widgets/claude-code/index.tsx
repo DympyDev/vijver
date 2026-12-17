@@ -15,7 +15,7 @@ type Settings = { idle?: boolean };
 type Tokens = { output: number; total: number };
 type Session = { id: string; title: string; project: string; branch: string; state: string };
 type Counts = { working: number; waiting: number; agents: number };
-type State = { available: boolean; sessions: Session[]; counts?: Counts; usage?: Tokens };
+type State = { hooks?: { error?: string }; available: boolean; sessions: Session[]; counts?: Counts; usage?: Tokens };
 
 const PAD = 10;
 const HEADER = 16;
@@ -66,15 +66,16 @@ export default function ClaudeCode() {
     else if (step() !== 0) step.set(0);
   }, 1400 / STEPS);
 
-  const error = signal("");
+  const transient = signal("");
+  const error = () => transient() || (state()?.hooks?.error ? "Hooks failed · see Diagnostics" : "");
   const flash = (message: string) => {
-    error.set(message);
-    setTimeout(() => error() === message && error.set(""), 4000);
+    transient.set(message);
+    setTimeout(() => error() === message && transient.set(""), 4000);
   };
   const open = async (id: string) => {
     try {
       await host.call("backend.call", { method: "open", params: { id } });
-      error.set("");
+      transient.set("");
     } catch (e) {
       flash(String(e).replace(/^Error: /, ""));
     }

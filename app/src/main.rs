@@ -85,6 +85,17 @@ fn main() -> impl std::process::Termination {
     // `vijver update-worker <plan> <events>`: the elevated winget helper started by
     // "Update" (services/installs.rs). It never starts the shell.
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--watch-update") {
+        let (Some(parent), Some(token)) = (args.get(2).and_then(|s| s.parse().ok()), args.get(3).and_then(|s| s.parse().ok())) else {
+            return std::process::ExitCode::FAILURE;
+        };
+        if let Err(e) = services::self_update::watch_update(parent, token) {
+            use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+            unsafe { MessageBoxW(None, &windows::core::HSTRING::from(e), windows::core::w!("Vijver update"), MB_OK | MB_ICONERROR); }
+            return std::process::ExitCode::FAILURE;
+        }
+        return std::process::ExitCode::SUCCESS;
+    }
     if args.get(1).map(String::as_str) == Some("--uninstall-cleanup") {
         if services::self_update::managed() {
             settings::remove_autostart();
@@ -121,7 +132,7 @@ fn main() -> impl std::process::Termination {
     // the shell as usual.
     if args.get(1).map(String::as_str) == Some("after-update") {
         if let Some(pid) = args.get(2).and_then(|p| p.parse().ok()) {
-            services::self_update::wait_for(pid);
+            services::self_update::after_update(pid, args.get(3).and_then(|s| s.parse().ok()));
         }
     }
     // `vijver "vijver://theme?…"`: a theme link (services/theme_install.rs). A running

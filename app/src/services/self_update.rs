@@ -7,12 +7,10 @@
 //!   offered; pre-releases only with `[updates] prerelease`. Nothing but the request
 //!   itself (and "Vijver/<version>" as the client name) goes to GitHub.
 //! - Installing (Settings → Information, only when asked): download the zip, check it
-//!   against the `.sha256`, take `vijver.exe` out, rename the running exe to
-//!   `vijver.old.exe` (Windows allows renaming a running exe, not replacing it), put
-//!   the new one in its place and start it with `after-update <pid>`: it waits for this
-//!   process to quit, then starts as usual and removes the old exe. Only the exe
-//!   changes (and `vijver.com`, its command-line face, when the zip has one); the
-//!   package registration for notifications stays valid.
+//!   against the `.sha256` and stage the replacement beside the installed exe.
+//!   The previous version supervises startup and restores itself if the new
+//!   shell exits early or never registers a sidebar. Only after confirmation
+//!   does the supervisor replace the optional console launcher.
 //! - A build run from a Cargo `target` folder updates from git and cargo instead: it
 //!   still checks, but doesn't install.
 //!
@@ -237,9 +235,16 @@ fn announce() {
 pub fn init() {
     hub::publish("self-update", &state().lock().unwrap().clone());
     std::thread::spawn(move || {
-        cleanup();
-        if JUST_UPDATED.load(std::sync::atomic::Ordering::SeqCst) {
-            announce();
+        let report = crate::paths::local_dir().join("update-recovery.txt");
+        if let Ok(reason) = std::fs::read_to_string(&report) {
+            log::warn!("self-update: {reason}");
+            update(|s| {
+                s.status = "failed".into();
+                s.error = reason.clone();
+            });
+            std::thread::sleep(Duration::from_secs(4));
+            crate::services::notifications::notice("Vijver update", &reason, None);
+            let _ = std::fs::remove_file(report);
         }
         std::thread::sleep(FIRST_CHECK);
         loop {
@@ -265,30 +270,20 @@ fn updates_dir() -> PathBuf {
     crate::paths::local_dir().join("updates")
 }
 
-/// The old exe a previous update left, and its download: gone once this one runs.
-/// The old process may still be on its way out, so it tries a few times.
-fn cleanup() {
-    let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return };
-    for _ in 0..10 {
-        let olds: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("vijver.old") && (n.ends_with(".exe") || n.ends_with(".com"))))
-            .collect();
-        if olds.iter().all(|p| std::fs::remove_file(p).is_ok() || !p.exists()) {
-            break;
-        }
-        std::thread::sleep(Duration::from_secs(1));
+fn with_download_dir<T>(action: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
+    let root = updates_dir();
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let dir = root.join(format!("download-{}-{}", std::process::id(), now_ms()));
+    std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let result = action(&dir);
+    if let Err(e) = std::fs::remove_dir_all(&dir) {
+        log::warn!("self-update: can't clear {}: {e}", dir.display());
     }
-    let _ = std::fs::remove_dir_all(updates_dir());
+    result
 }
 
-fn download(release: &Release) -> Result<PathBuf, String> {
-    let dir = updates_dir().join(&release.version);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let zip = dir.join(format!("vijver-{}-windows-x64.zip", release.version));
+fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
+    let zip = dir.join("download.zip");
     curl(&["-o", &zip.to_string_lossy(), &release.zip]).map_err(|e| format!("download failed: {e}"))?;
     let expected = String::from_utf8_lossy(&curl(&[&release.sha256]).map_err(|e| format!("checksum download failed: {e}"))?)
         .split_whitespace()
@@ -321,55 +316,174 @@ fn download(release: &Release) -> Result<PathBuf, String> {
     Ok(exe)
 }
 
-/// Put the downloaded `vijver.com` beside the exe, if the release has one. Never fails
-/// the update: a `vijver widget dev` running through the old one keeps it busy, and
-/// the old one still works (it only starts vijver.exe).
-fn place_console(downloaded: &Path, exe: &Path) {
-    let new = downloaded.with_file_name("vijver.com");
-    if !new.exists() {
-        return;
-    }
-    let target = exe.with_file_name("vijver.com");
-    if std::fs::copy(&new, &target).is_ok() {
-        return;
-    }
-    // In use: move it aside (Windows allows renaming a running program) and try again.
-    let aside = exe.with_file_name(format!("vijver.old-{}.com", now_ms()));
-    let placed = std::fs::rename(&target, &aside).is_ok() && std::fs::copy(&new, &target).is_ok();
-    if !placed {
-        log::warn!("self-update: couldn't replace vijver.com; the old one still works");
+/// A private same-volume folder holds exactly one previous version. Never
+/// sweep arbitrary vijver.old* files, including backups from a failed restore.
+const PREVIOUS: &str = "previous.exe";
+const READY: &str = "sidebar-ready";
+const STARTUP_LIMIT: Duration = Duration::from_secs(90);
+static PENDING: OnceLock<PathBuf> = OnceLock::new();
+static CONFIRMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn work_dir(exe: &Path, token: u64) -> PathBuf {
+    exe.with_file_name(format!(".vijver-update-{token}"))
+}
+
+/// Called only after attaching a visible sidebar and registering its IPC target.
+pub fn sidebar_ready() {
+    if !JUST_UPDATED.load(std::sync::atomic::Ordering::SeqCst)
+        || CONFIRMED.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
+    std::thread::spawn(|| {
+        if let Some(work) = PENDING.get() {
+            if let Err(e) = crate::paths::write_atomic(&work.join(READY), b"ready", false) {
+                log::error!("self-update: couldn't confirm startup: {e}");
+                return;
+            }
+            // Only the watchdog commits a successful update by removing READY.
+            for _ in 0..100 {
+                std::thread::sleep(Duration::from_millis(100));
+                if !work.join(READY).exists() {
+                    if std::fs::remove_file(work.join(PREVIOUS)).is_ok() {
+                        let _ = std::fs::remove_dir(work);
+                        break;
+                    }
+                }
+            }
+            if work.join(READY).exists() {
+                log::warn!("self-update: confirmation was not acknowledged. Previous version retained at {}", work.display());
+                return;
+            }
+        }
+        announce();
+    });
+}
+
+fn restore(exe: &Path, work: &Path, reason: &str) -> String {
+    let old = work.join(PREVIOUS);
+    match std::fs::rename(&old, exe) {
+        Ok(()) => format!("{reason}. Restored the previous version."),
+        Err(e) => format!("{reason}. Restore failed ({e}). Previous version retained at {}", old.display()),
     }
 }
 
-/// Put `new` in place of the running exe, keeping the old one beside it, and start it
-/// to take over once this process quits.
+/// A failed console replacement leaves the old launcher intact. The launcher
+/// only forwards commands, so it can safely stay old while it is in use.
+fn place_console(work: &Path, exe: &Path) -> std::io::Result<()> {
+    let console = work.join("vijver.com");
+    if console.try_exists()? {
+        std::fs::rename(console, exe.with_extension("com"))?;
+    }
+    Ok(())
+}
+
+fn prepare_swap(exe: &Path, new: &Path, work: &Path, launch: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<(), String> {
+    std::fs::create_dir(work).map_err(|e| format!("can't create update folder: {e}"))?;
+    let old = work.join(PREVIOUS);
+    let staged = work.join("next.exe");
+    let result = (|| {
+        // Finish copying across volumes before disturbing either installed file.
+        std::fs::copy(new, &staged).map_err(|e| format!("can't stage new version: {e}"))?;
+        let console = new.with_extension("com");
+        if console.try_exists().map_err(|e| e.to_string())? {
+            std::fs::copy(console, work.join("vijver.com")).map_err(|e| format!("can't stage launcher: {e}"))?;
+        }
+        std::fs::rename(exe, &old).map_err(|e| format!("can't move the running exe aside: {e}"))?;
+        std::fs::rename(&staged, exe).and_then(|_| launch(&old))
+            .map_err(|e| restore(exe, work, &format!("Can't start update: {e}")))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(staged);
+        let _ = std::fs::remove_file(work.join("vijver.com"));
+        let _ = std::fs::remove_dir(work); // never remove a retained backup
+    }
+    result
+}
+
 fn swap(new: &Path) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut old = exe.with_file_name("vijver.old.exe");
-    if old.exists() && std::fs::remove_file(&old).is_err() {
-        old = exe.with_file_name(format!("vijver.old-{}.exe", now_ms()));
+    if !exe.file_name().is_some_and(|s| s.eq_ignore_ascii_case("vijver.exe")) {
+        return Err("Rename this portable executable to vijver.exe before updating.".into());
     }
-    std::fs::rename(&exe, &old).map_err(|e| format!("can't move the running exe aside: {e}"))?;
-    if let Err(e) = std::fs::copy(new, &exe) {
-        let _ = std::fs::rename(&old, &exe);
-        return Err(format!("can't put the new exe in place: {e}"));
+    let token = now_ms() as u64;
+    prepare_swap(&exe, new, &work_dir(&exe, token), |old| {
+        std::process::Command::new(old)
+            .args(["--watch-update", &std::process::id().to_string(), &token.to_string()])
+            .creation_flags(NO_WINDOW).spawn().map(|_| ())
+    })
+}
+
+fn monitor(child: &mut std::process::Child, ready: &Path, limit: Duration, grace: Duration) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    let mut confirmed = None;
+    loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            return Err(format!("New version exited during startup ({status})"));
+        }
+        if ready.is_file() && confirmed.get_or_insert_with(std::time::Instant::now).elapsed() >= grace {
+            return Ok(());
+        }
+        if started.elapsed() >= limit {
+            child.kill().and_then(|_| child.wait()).map_err(|e| format!("Can't stop unresponsive update: {e}"))?;
+            return Err("New version did not finish starting in time".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
-    place_console(new, &exe);
-    std::process::Command::new(&exe)
-        .args(["after-update", &std::process::id().to_string()])
-        .spawn()
-        .map_err(|e| {
-            // Back as it was, so the next start runs a working exe.
-            let _ = std::fs::remove_file(&exe);
-            let _ = std::fs::rename(&old, &exe);
-            format!("can't start the new version: {e}")
-        })?;
-    Ok(())
+}
+
+/// Runs in the known-working executable, without initializing shell services.
+/// Derive all paths from this copy. No arbitrary CLI file paths are accepted.
+pub fn watch_update(parent: u32, token: u64) -> Result<(), String> {
+    let old = std::env::current_exe().map_err(|e| e.to_string())?;
+    let work = old.parent().ok_or("missing update folder")?;
+    let exe = work.with_file_name("vijver.exe");
+    if old != work_dir(&exe, token).join(PREVIOUS) { return Err("Invalid update folder".into()); }
+    wait_for(parent);
+    let ready = work.join(READY);
+    let result = std::process::Command::new(&exe)
+        .args(["after-update", "0", &token.to_string()]).creation_flags(NO_WINDOW)
+        .spawn().map_err(|e| format!("Can't start the new version: {e}"))
+        .and_then(|mut child| monitor(&mut child, &ready, STARTUP_LIMIT, Duration::from_secs(3)));
+    match result {
+        Ok(()) => {
+            if let Err(e) = place_console(work, &exe) {
+                let _ = std::fs::remove_file(work.join("vijver.com"));
+                report_recovery(&format!("Updated Vijver but kept the old command launcher: {e}"));
+            }
+            std::fs::remove_file(ready).map_err(|e| e.to_string())
+        }
+        Err(e) => {
+            let message = restore(&exe, work, &e);
+            report_recovery(&message);
+            if old.exists() { return Err(message); }
+            let _ = std::fs::remove_file(ready);
+            let _ = std::fs::remove_file(work.join("vijver.com"));
+            let _ = std::fs::remove_dir(work);
+            std::process::Command::new(exe).creation_flags(NO_WINDOW).spawn()
+                .map(|_| ()).map_err(|e| format!("Restored Vijver but couldn't restart it: {e}"))
+        }
+    }
+}
+
+fn report_recovery(message: &str) {
+    let path = crate::paths::local_dir().join("update-recovery.txt");
+    let _ = crate::paths::write_atomic(&path, message.as_bytes(), true);
+}
+
+pub fn after_update(parent: u32, token: Option<u64>) {
+    JUST_UPDATED.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Some(token) = token && let Ok(exe) = std::env::current_exe() {
+        let _ = PENDING.set(work_dir(&exe, token));
+    }
+    if parent != 0 { wait_for(parent); }
 }
 
 /// Download, check and put in place the release on offer. Ok means the new version is
 /// starting: quit this one.
 pub fn install() -> Result<(), String> {
+    static INSTALL: Mutex<()> = Mutex::new(());
+    let _guard = INSTALL.try_lock().map_err(|_| "An update is already running")?;
+    if PENDING.get().is_some_and(|work| work.join(PREVIOUS).exists() && (!CONFIRMED.load(std::sync::atomic::Ordering::SeqCst) || work.join(READY).exists())) {
+        return Err("The previous update is still starting".into());
+    }
     if managed() {
         return Err("Update this installation with the latest Vijver MSI.".into());
     }
@@ -385,7 +499,8 @@ pub fn install() -> Result<(), String> {
         s.status = "downloading".into();
         s.error.clear();
     });
-    let result = download(&release).and_then(|exe| {
+    let result = with_download_dir(|dir| {
+        let exe = download(&release, dir)?;
         update(|s| s.status = "installing".into());
         swap(&exe)
     });
@@ -401,8 +516,7 @@ pub fn install() -> Result<(), String> {
 
 /// `vijver after-update <pid>`: the new exe, started by the old one. Waits (a while
 /// at most) for that process to end, so this one becomes the running instance.
-pub fn wait_for(pid: u32) {
-    JUST_UPDATED.store(true, std::sync::atomic::Ordering::SeqCst);
+fn wait_for(pid: u32) {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
     unsafe {
@@ -422,6 +536,77 @@ pub fn wait_for(pid: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_launch_restores_shell_and_keeps_console() {
+        let dir = crate::paths::TestDir::new();
+        let exe = dir.join("vijver.exe");
+        let new = dir.join("download.exe");
+        let work = work_dir(&exe, 1);
+        std::fs::write(&exe, "working").unwrap();
+        std::fs::write(exe.with_extension("com"), "launcher").unwrap();
+        std::fs::write(&new, "candidate").unwrap();
+        std::fs::write(new.with_extension("com"), "new launcher").unwrap();
+        let error = prepare_swap(&exe, &new, &work, |old| {
+            assert_eq!(std::fs::read_to_string(old).unwrap(), "working");
+            assert_eq!(std::fs::read_to_string(&exe).unwrap(), "candidate");
+            Err(std::io::Error::other("launch failed"))
+        }).unwrap_err();
+        assert!(error.contains("Restored"));
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "working");
+        assert_eq!(std::fs::read_to_string(exe.with_extension("com")).unwrap(), "launcher");
+        assert!(!work.exists());
+    }
+
+    #[test]
+    fn blocked_restore_reports_retained_backup() {
+        let dir = crate::paths::TestDir::new();
+        let exe = dir.join("vijver.exe");
+        let work = work_dir(&exe, 2);
+        std::fs::create_dir(&work).unwrap();
+        std::fs::create_dir(&exe).unwrap();
+        std::fs::write(work.join(PREVIOUS), "working").unwrap();
+        let reason = restore(&exe, &work, "startup failure");
+        assert!(reason.contains(&*work.join(PREVIOUS).display().to_string()));
+        assert_eq!(std::fs::read_to_string(work.join(PREVIOUS)).unwrap(), "working");
+    }
+
+    #[test]
+    fn confirmation_requires_a_living_sidebar_and_a_grace_period() {
+        let dir = crate::paths::TestDir::new();
+        let ready = dir.join(READY);
+        let spawn = |script: &str| std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .creation_flags(NO_WINDOW).spawn().unwrap();
+        let mut stalled = spawn("Start-Sleep -Seconds 20");
+        assert!(monitor(&mut stalled, &ready, Duration::from_millis(150), Duration::ZERO).is_err());
+        assert!(stalled.try_wait().unwrap().is_some());
+        std::fs::write(&ready, "ready").unwrap();
+        let mut crashed = spawn("exit 1");
+        assert!(monitor(&mut crashed, &ready, Duration::from_secs(5), Duration::from_secs(4)).is_err());
+        let mut running = spawn("Start-Sleep -Seconds 20");
+        monitor(&mut running, &ready, Duration::from_secs(5), Duration::from_millis(100)).unwrap();
+        running.kill().unwrap();
+        running.wait().unwrap();
+    }
+
+    #[test]
+    fn console_is_replaced_only_at_commit_and_locked_copies_survive() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = crate::paths::TestDir::new();
+        let exe = dir.join("vijver.exe");
+        let target = exe.with_extension("com");
+        let work = work_dir(&exe, 3);
+        std::fs::create_dir(&work).unwrap();
+        std::fs::write(&target, "old").unwrap();
+        std::fs::write(work.join("vijver.com"), "new").unwrap();
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&target).unwrap();
+        assert!(place_console(&work, &exe).is_err());
+        drop(lock);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "old");
+        place_console(&work, &exe).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+    }
 
     #[test]
     fn orders_versions_as_semver_does() {

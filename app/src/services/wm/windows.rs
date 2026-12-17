@@ -201,22 +201,41 @@ fn snapshot(manager: &IVirtualDesktopManager, seen: &mut HashMap<isize, u64>, ne
     Snapshot { focused_monitor, focused_window, monitors }
 }
 
+static RECONNECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Explorer and power notifications arrive on the UI thread. Recreate the COM
+/// object on its own thread, once even if multiple sidebars received the event.
+pub fn reconnect() {
+    RECONNECT.store(true, std::sync::atomic::Ordering::Release);
+}
+
+fn connection<T>(slot: &mut Option<T>, refresh: bool, connect: impl FnOnce() -> Option<T>) -> Option<&T> {
+    if refresh || slot.is_none() { *slot = connect(); }
+    slot.as_ref()
+}
+
 pub fn run(generation: u64) {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-    }
-    let Some(manager) = manager() else {
-        log::warn!("virtual desktops: no IVirtualDesktopManager");
-        super::unavailable(generation);
-        return;
-    };
+    use windows::Win32::System::Com::CoUninitialize;
     let mut seen = HashMap::new();
     let mut next = 0;
+    let mut active = None;
+    let mut initialized = false;
     while super::current(generation) {
-        let s = snapshot(&manager, &mut seen, &mut next);
-        super::publish(generation, s);
-        std::thread::sleep(POLL);
+        if !initialized {
+            initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
+        }
+        let refresh = RECONNECT.swap(false, std::sync::atomic::Ordering::AcqRel);
+        if initialized && let Some(desktops) = connection(&mut active, refresh, manager) {
+            let s = snapshot(desktops, &mut seen, &mut next);
+            super::publish(generation, s);
+            std::thread::sleep(POLL);
+        } else {
+            super::unavailable(generation);
+            std::thread::sleep(Duration::from_secs(2));
+        }
     }
+    drop(active);
+    if initialized { unsafe { CoUninitialize() }; }
 }
 
 // ---------- commands ----------
@@ -276,6 +295,16 @@ mod tests {
         assert!(s.monitors.iter().all(|m| !m.device.is_empty() && m.active < m.workspaces.len()));
         eprintln!("Windows desktops on {} monitor(s)", s.monitors.len());
         unsafe { windows::Win32::System::Com::CoUninitialize() };
+    }
+
+    #[test]
+    fn retries_missing_manager_and_reconnects_after_explorer_restart() {
+        let mut slot = None;
+        assert_eq!(connection(&mut slot, false, || None), None);
+        assert_eq!(connection(&mut slot, false, || Some(1)), Some(&1));
+        assert_eq!(connection(&mut slot, false, || panic!("still connected")), Some(&1));
+        assert_eq!(connection(&mut slot, true, || None), None);
+        assert_eq!(connection(&mut slot, false, || Some(2)), Some(&2));
     }
 
     #[test]
