@@ -32,6 +32,7 @@ foreach ($dir in Get-ChildItem $PSScriptRoot -Directory | Where-Object { Test-Pa
     Move-Item "$out\$($manifest.id)-$($manifest.version).zip" "$out\$($manifest.id).zip" -Force
     [ordered]@{
         version  = $manifest.version
+        sha256   = (Get-FileHash -LiteralPath "$out\$($manifest.id).zip" -Algorithm SHA256).Hash.ToLowerInvariant()
         download = "$repository/releases/latest/download/$($manifest.id).zip"
         notes    = "$($manifest.name) $($manifest.version)"
     } | ConvertTo-Json | Set-Content "$out\$($manifest.id).json" -Encoding utf8

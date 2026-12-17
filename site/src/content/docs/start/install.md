@@ -7,11 +7,19 @@ Vijver needs Windows 11. A tiling window manager is optional: Vijver uses Leopar
 
 ## Download and run
 
+For a per-user installation, download the **Windows x64 MSI** from a [stable release](https://github.com/DympyDev/vijver/releases/latest) that offers one. Run it, then open Vijver from Start. It installs to `%LOCALAPPDATA%\Programs\Vijver Desktop`. Windows lists it under **Settings → Apps → Installed apps**.
+
+For a portable copy or a prerelease, use the ZIP.
+
 1. Download `vijver-<version>-windows-x64.zip` from the [latest release](https://github.com/DympyDev/vijver/releases/latest). Next to it is a `.sha256` file with its checksum.
 2. Unzip it anywhere you like to keep it, for example `%LOCALAPPDATA%\Programs\Vijver`.
 3. Start `vijver.exe`. It's one self-contained exe that runs from any folder.
 
-Releases aren't signed yet, so on first launch Windows SmartScreen may say it protected your PC: choose **More info**, then **Run anyway**.
+Both downloads are unsigned. Check that you downloaded the file from the project’s release page and compare its SHA-256 hash with the accompanying checksum.
+
+## Getting started
+
+Vijver opens a guide the first time it creates `config.toml`. Check your launcher and overview shortcuts, the detected window manager and notification access. Taskbar auto-hide is optional. Press **Esc** to go back. Reopen the guide from **Settings → Information → Getting started** or with `vijver ipc settings open welcome`.
 
 Vijver reserves the left edge of every screen for its sidebar, so maximised windows end where it begins. **Alt+Space** opens the launcher; the gear at the bottom of the sidebar opens Settings.
 
@@ -27,7 +35,7 @@ Vijver adds its folder to your user `PATH` if needed. When you move Vijver or tu
 
 ## Notifications
 
-Windows only lets packaged apps read its notification center, so reading notifications needs *package identity*. Vijver ships a small sparse package for that. Turn on Developer Mode (Windows Settings → System → For developers), then run this once in the folder you unzipped, and restart Vijver:
+Reading notifications requires *package identity*. Vijver ships a small sparse package for that. Turn on Developer Mode in Windows Settings, run this once in the folder containing `vijver.exe`, and restart Vijver.
 
 ```powershell
 pwsh .\identity.ps1
@@ -41,6 +49,10 @@ Then allow notification access when Windows asks, or in **Settings → System �
 - The log: `%LOCALAPPDATA%\vijver\logs\vijver.log`.
 
 ## Uninstall
+
+**MSI installation** — Quit Vijver. If you registered the optional notification package, run `pwsh .\identity.ps1 -Remove` from the installation directory. Select Vijver in **Windows Settings → Apps → Installed apps** and choose **Uninstall**. Your settings and widgets stay in place.
+
+**Portable installation**
 
 1. In **Settings → System**, turn off **Start with Windows** and **Add Vijver to PATH**. Then quit Vijver by running `vijver ipc app quit` in a terminal in its folder.
 2. If you registered the package: `pwsh .\identity.ps1 -Remove` in Vijver's folder.

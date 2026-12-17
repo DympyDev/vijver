@@ -7,7 +7,7 @@ use std::cell::Cell;
 use nsh_core::prelude::*;
 
 use crate::theme::{self, Theme};
-use nsh_core::{TouchEvent, TouchPhase};
+use nsh_core::{Checked, TouchEvent, TouchPhase};
 
 // ---------- theme ----------
 
@@ -493,6 +493,16 @@ pub fn deep(c: Rgba) -> Rgba {
     if crate::theme::luminance(c) > 0.3 { mix(c, Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, 0.3) } else { mix(c, Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, 0.22) }
 }
 
+fn switch_state(on: bool) -> AccessibilityState {
+    AccessibilityState { checked: Some(if on { Checked::True } else { Checked::False }), ..Default::default() }
+}
+
+#[test]
+fn switch_exposes_both_states_to_screen_readers() {
+    assert_eq!(switch_state(true).checked, Some(Checked::True));
+    assert_eq!(switch_state(false).checked, Some(Checked::False));
+}
+
 /// Pond's toggle: a 54×28 track with a horizontal and a vertical mark, the knob a
 /// dash that turns into a bar as it slides across (status-good on, a soft danger off).
 pub fn toggle(
@@ -514,6 +524,9 @@ pub fn toggle(
             .pointer_events(PointerEvents::None)
     };
     view()
+        .role(AccessibilityRole::Switch).accessibility_state(move || switch_state(checked()))
+        .focusable(move || !disabled()).disabled(disabled)
+        .focus_visible(|s| s.border_2().border_color(tok(|t| t.accent)))
         .w(px(54.0))
         .h(px(28.0))
         .rounded(move || px(14.0 * theme().control_roundness))

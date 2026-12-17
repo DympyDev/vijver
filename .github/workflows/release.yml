@@ -76,6 +76,25 @@ jobs:
       - name: Package
         run: pwsh app/scripts/package.ps1 -Version ${{ steps.version.outputs.version }}
 
+      - name: Build and test the stable Windows installer
+        if: steps.version.outputs.prerelease == 'false'
+        run: |
+          $env:DOTNET_ROLL_FORWARD = 'Major'
+          dotnet tool install wix --version 5.0.2 --tool-path "$env:RUNNER_TEMP/wix"
+          if ($LASTEXITCODE) { throw 'Could not install WiX' }
+          $version = '${{ steps.version.outputs.version }}'
+          ./app/scripts/installer.ps1 -Version $version -Wix "$env:RUNNER_TEMP/wix/wix.exe"
+          ./app/scripts/test-installer.ps1 -Msi "dist/vijver-$version-windows-x64.msi" -Install
+
+      - name: Keep the installer
+        if: github.ref_type != 'tag' && steps.version.outputs.prerelease == 'false'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: |
+            dist/*.msi
+            dist/*.msi.sha256
+
       # Vijver's own widgets (widgets/): dist/widgets/<id>.zip and <id>.json.
       - name: Widgets
         run: pwsh widgets/build.ps1
@@ -102,5 +121,5 @@ jobs:
           $m.Groups[1].Value.Trim() + "`n`n" + (Get-Content .github/release-notes.md -Raw) | Set-Content dist/notes.md
           $flags = @()
           if ('${{ steps.version.outputs.prerelease }}' -eq 'true') { $flags += '--prerelease' }
-          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist/*.zip, dist/*.zip.sha256, dist/widgets/*).FullName `
+          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist/*.zip, dist/*.zip.sha256, dist/*.msi, dist/*.msi.sha256, dist/widgets/*).FullName `
             --title "Vijver $version" --notes-file dist/notes.md @flags

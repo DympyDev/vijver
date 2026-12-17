@@ -6,22 +6,29 @@
 #
 #   pwsh app/scripts/package.ps1                 version from Cargo.toml
 #   pwsh app/scripts/package.ps1 -Version 0.2.0
-param([string]$Version)
+param([ValidatePattern('^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$')][string]$Version, [switch]$TestBuild)
 $ErrorActionPreference = 'Stop'
 $app = Split-Path $PSScriptRoot -Parent
 $repo = Split-Path $app -Parent
 if (-not $Version) {
     $Version = (Select-String -Path "$app\Cargo.toml" -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
 }
-$exe = "$app\target\release\vijver.exe"
+$build = if ($TestBuild) { 'debug' } else { 'release' }
+$exe = "$app\target\$build\vijver.exe"
 if (-not (Test-Path $exe)) { throw "No ${exe}: run cargo build --release first." }
-$console = "$app\target\release\vijver-console.exe"
+$console = "$app\target\$build\vijver-console.exe"
 if (-not (Test-Path $console)) { throw "No ${console}: run cargo build --release first." }
 
 $name = "vijver-$Version-windows-x64"
-$dist = "$repo\dist"
+$dist = if ($TestBuild) { "$app\target\test-package" } else { "$repo\dist" }
 $stage = "$dist\$name"
-if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+if (Test-Path -LiteralPath $stage) {
+    $item = Get-Item -LiteralPath $stage -Force
+    if (!$item.PSIsContainer -or $item.LinkType -or $item.Parent.FullName -ne [IO.Path]::GetFullPath($dist)) {
+        throw "Unexpected staging directory $stage"
+    }
+    Remove-Item -LiteralPath $item.FullName -Recurse -Force
+}
 New-Item -ItemType Directory -Force "$stage\package", "$stage\licenses" | Out-Null
 
 Copy-Item $exe $stage

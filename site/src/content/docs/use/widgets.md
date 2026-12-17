@@ -102,7 +102,7 @@ Widgets made by others are folders with a `widget.json` and a TSX module, instal
 
 ## Vijver's own widgets
 
-Some widgets are for software not everyone has, so they aren't built into Vijver: they're widgets like anyone's, made with the [widget tools](/build/make-a-widget/), in the repository's [`widgets`](https://github.com/DympyDev/vijver/tree/main/widgets) folder. Install them from **Settings → Sidebar → From Vijver** (each with **Install**, then what it asks for and **Install** again). They come with every Vijver release and update with it, through the widget updates in Settings.
+Browse the [widget gallery](/use/widget-gallery/) or search in **Settings → Sidebar**. Under **From Vijver**, choose **Review** to see a download’s permissions, then **Install**. These optional widgets ship with each release. Settings checks for updates. Their [source code](https://github.com/DympyDev/vijver/tree/main/widgets) uses the same [widget tools](/build/make-a-widget/) available to other authors.
 
 Until Vijver 0.6 they were built in. A sidebar that had one shows a card for it, *Now separate · Install*, that installs it; its settings stay as they were, under the same `[widgets.<id>]`.
 

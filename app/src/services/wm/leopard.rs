@@ -91,8 +91,13 @@ impl Model {
             }
         }
         self.monitors = monitors;
-        if let Some(f) = focused_monitor {
-            self.focused_monitor = f.to_string();
+        self.order.retain(|(device, _), _| self.monitors.contains_key(device));
+        self.focused_monitor = focused_monitor.unwrap_or(&self.focused_monitor).to_string();
+        if !self.monitors.contains_key(&self.focused_monitor) {
+            self.focused_monitor = self.monitors.keys().next().cloned().unwrap_or_default();
+        }
+        if self.focused_window.is_some_and(|h| !self.monitors.values().any(|m| m.workspaces.values().any(|w| w.members.contains(&h)))) {
+            self.focused_window = None;
         }
     }
 
@@ -183,6 +188,34 @@ fn publish(generation: u64) {
     super::publish(generation, snapshot);
 }
 
+#[test]
+fn unplugging_the_focused_monitor_clears_its_window_and_order() {
+    let mut model = Model::default();
+    let main = serde_json::json!({"kind":"monitor","monitor_device_name":"main"});
+    let left = serde_json::json!({"kind":"monitor","monitor_device_name":"left"});
+    let window = serde_json::json!({"kind":"window","monitor_device_name":"left","hwnd":17});
+    model.apply_snapshot(&[main.clone(), left.clone(), window], Some("left"));
+    model.focused_window = Some(17);
+    model.order.insert(("left".into(), 0), vec![17]);
+    model.apply_snapshot(std::slice::from_ref(&main), None);
+    assert_eq!(model.snapshot().focused_monitor, "main");
+    assert!(model.focused_window.is_none() && model.order.is_empty());
+    model.apply_snapshot(&[main, left], Some("left"));
+    assert_eq!(model.snapshot().monitors.len(), 2);
+}
+
+#[test]
+#[ignore = "requires a running LeopardWM"]
+fn live_leopardwm() {
+    initial_snapshot().unwrap();
+    let s = model().lock().unwrap().snapshot();
+    let screens = super::windows::monitors();
+    assert!(!s.monitors.is_empty());
+    assert!(s.monitors.iter().all(|m| screens.contains(&m.device) && m.active < m.workspaces.len()));
+    assert!(s.active_on(&s.focused_monitor).is_some());
+    eprintln!("LeopardWM on {} of {} Windows monitor(s)", s.monitors.len(), screens.len());
+}
+
 fn initial_snapshot() -> Result<(), String> {
     let out = lwm().args(["query", "workspaces"]).output().map_err(|e| e.to_string())?;
     if !out.status.success() {
@@ -223,10 +256,18 @@ fn run_stream(generation: u64) {
     let Ok(mut child) = child else { return };
     let stdout = child.stdout.take().unwrap();
     let mut snapshot: Option<(Option<String>, Vec<Value>)> = None;
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-        if !super::current(generation) {
-            break;
+    let (tx, rx) = std::sync::mpsc::sync_channel(64);
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() { break; }
         }
+    });
+    while super::current(generation) {
+        let line = match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(line) if super::current(generation) => line,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            _ => break,
+        };
         let Ok(e) = serde_json::from_str::<Value>(&line) else { continue };
         match e["type"].as_str() {
             Some("workspace_snapshot_begin") => {
@@ -285,7 +326,9 @@ pub fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), Str
     if !super::focus_window(hwnd)? {
         return Err("couldn't focus the window".into());
     }
-    super::wait_until(800, |s| s.focused_window == Some(hwnd));
+    if !super::wait_until(800, |s| s.focused_window == Some(hwnd)) {
+        return Err("LeopardWM didn't focus the requested window".into());
+    }
 
     if workspace != from {
         lwm_run(&["move-to-workspace", &(workspace + 1).to_string()])?;

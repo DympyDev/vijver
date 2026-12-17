@@ -439,11 +439,14 @@ fn parse(text: &str) -> Result<Config, String> {
 const INITIAL: &str = "# Vijver settings. Changes apply when you save this file.\n\
                        # https://vijver-shell.app/reference/configuration/\n";
 
-fn prepare(dir: &Path) -> std::io::Result<()> {
+/// Only the process that actually creates the settings file welcomes the user.
+fn prepare(dir: &Path) -> std::io::Result<bool> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join("config.toml");
+    let mut created = false;
     if !path.try_exists()? {
         match paths::write_atomic(&path, INITIAL.as_bytes(), false) {
+            Ok(()) => created = true,
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
             _ => {}
         }
@@ -451,13 +454,20 @@ fn prepare(dir: &Path) -> std::io::Result<()> {
     for folder in ["widgets", "themes", "widget-data"] {
         std::fs::create_dir_all(dir.join(folder))?;
     }
-    Ok(())
+    Ok(created)
+}
+
+static WELCOME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn take_welcome() -> bool {
+    WELCOME.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
 
 pub fn init() {
     let dir = paths::config_dir();
-    if let Err(e) = prepare(&dir) {
-        log::warn!("can't prepare {}: {e}", dir.display());
+    match prepare(&dir) {
+        Ok(created) => WELCOME.store(created, std::sync::atomic::Ordering::Relaxed),
+        Err(e) => log::warn!("can't prepare {}: {e}", dir.display()),
     }
     // Subscribe before reading so even a save during startup is observed.
     let (tx, rx) = std::sync::mpsc::channel();
@@ -688,11 +698,13 @@ mod tests {
         }
         let path = paths::config_file();
         init();
+        assert!(take_welcome());
+        assert!(!take_welcome(), "a second screen must not reopen setup");
         assert!(paths::widgets_dir().is_dir());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), INITIAL);
         assert_eq!(hub::get::<Config>("config"), Some(Config::default()));
         set_string("theme", "sepia").unwrap();
-        prepare(&paths::config_dir()).unwrap();
+        assert!(!prepare(&paths::config_dir()).unwrap());
         assert_eq!(parse(&std::fs::read_to_string(&path).unwrap()).unwrap().theme, "sepia");
 
         let wait_for = |condition: fn() -> bool| {
@@ -817,6 +829,19 @@ mod tests {
         assert!(!n.ignores("Teams", "MSTeams_8wekyb3d8bbwe!MSTeams"));
         assert!(!n.ignores("", ""));
         assert!(n.toasts);
+    }
+
+    #[test]
+    fn choosing_a_theme_writes_only_the_active_mode() {
+        if !in_private_process() { return; }
+        prepare(&paths::config_dir()).unwrap();
+        std::fs::write(paths::config_file(), "theme='sepia'\n[appearance]\nfollow_windows=true\nlight='light'\ndark='dark'").unwrap();
+        reload();
+        hub::publish("windows-light", &false);
+        use_theme("grayscale").unwrap();
+        assert_eq!(current().appearance.dark, "grayscale");
+        assert_eq!(current().appearance.light, "light");
+        assert_eq!(current().theme, "sepia");
     }
 
     #[test]

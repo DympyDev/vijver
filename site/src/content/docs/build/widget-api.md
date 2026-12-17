@@ -48,7 +48,7 @@ counter\
 | `permissions` | What needs your OK: `fetch` (https hosts), `exec` (programs it may run), and `open: true` for opening links. |
 | `backend` | `{ "program": "…", "args": [ … ] }`: a helper program Vijver keeps running while the widget is shown (below). |
 | `commands` | Commands it takes from the command line, name → what it does: `{ "refresh": "Fetch the list again" }` (below). Names are lowercase letters, digits, `-` or `_`. |
-| `updates` | An https URL to a small JSON file: `{ "version": "2.1.0", "download": "https://…/counter.zip", "notes": "…" }`. Checked a minute after start, daily, and from Settings. |
+| `updates` | An HTTPS URL for a small JSON file such as `{ "version": "2.1.0", "download": "https://…/counter.zip", "notes": "…" }`. Optionally add `sha256` with the ZIP’s 64 hexadecimal digest characters. Vijver checks the digest when supplied and requires the downloaded widget’s ID and version to match. |
 
 ## The module
 

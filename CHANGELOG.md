@@ -5,10 +5,16 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 ## [Unreleased]
 
 ### Added
+- Stable releases include an unsigned per-user Windows installer alongside the portable ZIP. Remove the installed copy from Windows Settings or update it with the next MSI.
+- The first launch opens a setup guide. Reopen it from **Settings → Information → Getting started**.
+- Search **Settings → Sidebar** for downloadable widgets or open the [widget gallery](https://vijver-shell.app/use/widget-gallery/). Downloads check widget IDs, versions and any supplied SHA-256 checksum.
+- Settings buttons have visible keyboard focus. Switches report their state to screen readers.
 - Run `vijver --safe-mode` to check the saved configuration in a separate recovery window with a bundled theme, even if the shell won't start.
 - **Settings → Information → Diagnostics** shows configuration errors, service and shortcut status, widget backend failures and update checks, with shortcuts to the settings file and log.
 
 ### Fixed
+- Moving, rescaling or disconnecting displays updates the sidebar and workspace targets. Old window manager connections can no longer replace the active manager’s workspace list.
+- Choosing a theme in the launcher updates the active Windows light or dark mode. Running `cargo run` starts Vijver by default.
 - On a fresh install, Vijver creates the settings file and widget folders before it starts watching them. Settings work from the first launch.
 - Vijver validates settings before replacing `config.toml` in one operation. If a save or reload fails, Settings shows a warning and the last working settings stay active.
 - Turning off **Add Vijver to PATH** now removes only a folder Vijver can confirm it added. If Windows can't read the existing PATH, Vijver leaves it alone.

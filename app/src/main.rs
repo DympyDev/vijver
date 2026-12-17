@@ -85,6 +85,14 @@ fn main() -> impl std::process::Termination {
     // `vijver update-worker <plan> <events>`: the elevated winget helper started by
     // "Update" (services/installs.rs). It never starts the shell.
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--uninstall-cleanup") {
+        if services::self_update::managed() {
+            settings::remove_autostart();
+            services::cli_path::uninstall();
+            services::theme_install::unregister_links();
+        }
+        return std::process::ExitCode::SUCCESS;
+    }
     // A separate native root, even if the shell is hung. No service startup,
     // instance forwarding, log rotation, widget engines or registry changes.
     if args.get(1).map(String::as_str) == Some("--safe-mode") {

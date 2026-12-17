@@ -84,6 +84,12 @@ fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// The MSI installs this marker beside the executable, outside the portable ZIP.
+pub fn managed() -> bool {
+    static MANAGED: OnceLock<bool> = OnceLock::new();
+    *MANAGED.get_or_init(|| std::env::current_exe().is_ok_and(|exe| exe.with_file_name("installer.txt").is_file()))
+}
+
 /// This exe is a Cargo build (`…\target\release\vijver.exe`).
 fn from_source() -> bool {
     std::env::current_exe().ok().is_some_and(|exe| {
@@ -188,7 +194,7 @@ fn feed() -> String {
 
 /// Look for a newer release now.
 pub fn check() {
-    let prerelease = hub::get::<crate::config::Config>("config").is_some_and(|c| c.updates.prerelease);
+    let prerelease = !managed() && hub::get::<crate::config::Config>("config").is_some_and(|c| c.updates.prerelease);
     update(|s| {
         s.status = "checking".into();
         s.error.clear();
@@ -248,7 +254,7 @@ pub fn init() {
 // ---------- installing ----------
 
 /// SHA-256 with Windows' own CNG.
-fn sha256(data: &[u8]) -> Result<String, String> {
+pub(super) fn sha256(data: &[u8]) -> Result<String, String> {
     use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
     let mut out = [0u8; 32];
     unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out) }.ok().map_err(|e| e.to_string())?;
@@ -364,6 +370,9 @@ fn swap(new: &Path) -> Result<(), String> {
 /// Download, check and put in place the release on offer. Ok means the new version is
 /// starting: quit this one.
 pub fn install() -> Result<(), String> {
+    if managed() {
+        return Err("Update this installation with the latest Vijver MSI.".into());
+    }
     let release = {
         let s = state().lock().unwrap();
         if s.from_source {

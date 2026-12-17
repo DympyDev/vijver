@@ -271,6 +271,31 @@ pub fn register_links() {
     }
 }
 
+/// Remove only the two executable references we registered. A newer portable
+/// copy may already own the protocol. Never delete the whole key or subkeys.
+pub fn unregister_links() {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW, RegGetValueW, RRF_RT_REG_SZ};
+    use windows::core::HSTRING;
+    let Ok(exe) = std::env::current_exe() else { return };
+    let exe = exe.display();
+    for (key, expected) in [
+        (r"Software\Classes\vijver\shell\open\command", format!("\"{exe}\" \"%1\"")),
+        (r"Software\Classes\vijver\DefaultIcon", format!("\"{exe}\",0")),
+    ] {
+        let key = HSTRING::from(key);
+        let mut buf = vec![0u16; expected.encode_utf16().count() + 1];
+        let mut bytes = (buf.len() * 2) as u32;
+        // SAFETY: the UTF-16 buffer holds exactly the expected value plus NUL.
+        unsafe {
+            if RegGetValueW(HKEY_CURRENT_USER, &key, None, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut bytes)).is_ok()
+                && String::from_utf16_lossy(&buf[..buf.len() - 1]).eq_ignore_ascii_case(&expected)
+            {
+                let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &key, None);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -508,8 +508,46 @@ pub struct UpdatesState {
     pub errors: BTreeMap<String, String>,
 }
 
-/// Widget id → the .zip of its newer version.
-static DOWNLOADS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+/// Keep the advertised version and optional digest together with the URL.
+#[derive(Clone)]
+pub struct Download {
+    pub url: String,
+    version: String,
+    sha256: Option<String>,
+}
+
+impl Download {
+    pub fn parse(feed: &Value) -> Result<Self, String> {
+        let version = feed["version"].as_str().unwrap_or("").trim();
+        if version.is_empty() || version.len() > 20 {
+            return Err("the update file has no usable version".into());
+        }
+        let url = feed["download"].as_str().ok_or("missing widget download")?;
+        https(url)?;
+        let sha256 = match feed.get("sha256") {
+            None => None, // Older releases and third-party feeds without a digest.
+            Some(Value::String(s)) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => Some(s.to_ascii_lowercase()),
+            _ => return Err("invalid widget SHA-256".into()),
+        };
+        Ok(Self { url: url.into(), version: version.into(), sha256 })
+    }
+
+    fn verify(&self, zip: &Path) -> Result<(), String> {
+        if let Some(expected) = &self.sha256 {
+            let bytes = std::fs::read(zip).map_err(|e| e.to_string())?;
+            if super::self_update::sha256(&bytes)? != *expected {
+                return Err("widget checksum mismatch. Check for updates again.".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn matches(&self, requested: &str, id: &str, version: &str) -> bool {
+        requested == id && version == self.version
+    }
+}
+
+static DOWNLOADS: Mutex<Option<HashMap<String, Download>>> = Mutex::new(None);
 static CHECKING: Mutex<()> = Mutex::new(());
 
 fn publish_updates(f: impl FnOnce(&mut UpdatesState)) {
@@ -622,16 +660,12 @@ pub fn check_updates() {
     for (id, version, url) in updatable() {
         let result = curl(&url, FEED_MAX, None).and_then(|body| {
             let feed: Value = serde_json::from_slice(&body).map_err(|e| format!("the update file isn't valid: {e}"))?;
-            let newest = feed.get("version").and_then(Value::as_str).unwrap_or("").trim().to_string();
-            if newest.is_empty() || newest.len() > 20 {
-                return Err("the update file has no usable version".to_string());
-            }
-            let download = feed.get("download").and_then(Value::as_str).unwrap_or("").to_string();
-            https(&download)?;
-            Ok((newest, download, feed.get("notes").and_then(Value::as_str).unwrap_or("").chars().take(300).collect::<String>()))
+            let download = Download::parse(&feed)?;
+            Ok((download, feed.get("notes").and_then(Value::as_str).unwrap_or("").chars().take(300).collect::<String>()))
         });
         match result {
-            Ok((newest, download, notes)) if compare(&newest, &version) == Ordering::Greater => {
+            Ok((download, notes)) if compare(&download.version, &version) == Ordering::Greater => {
+                let newest = download.version.clone();
                 log::info!("widget updates: {id} {version} → {newest}");
                 downloads.insert(id.clone(), download);
                 available.insert(id, Available { version: newest, notes });
@@ -675,18 +709,18 @@ pub fn fetch(url: &str, max: u64) -> Result<Vec<u8>, String> {
 /// Download widget `id`'s zip from the URL `url` gives and offer it in Settings → Sidebar,
 /// or say there why not: an update, or one of Vijver's own widgets (first_party.rs).
 /// Blocking.
-pub fn download_and_offer(id: &str, url: impl FnOnce() -> Result<String, String>) {
+pub fn download_and_offer(id: &str, get: impl FnOnce() -> Result<Download, String>) {
     let result = (|| {
-        let url = url()?;
+        let download = get()?;
         let dir = staging_root()?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let zip = dir.join(format!("{}.zip", token()));
-        let inspected = curl(&url, MAX_ZIP, Some(&zip)).and_then(|_| inspect(&zip));
+        let inspected = curl(&download.url, MAX_ZIP, Some(&zip)).and_then(|_| download.verify(&zip)).and_then(|_| inspect(&zip));
         let _ = std::fs::remove_file(&zip);
         let inspection = inspected.map_err(|e| format!("couldn't download {id}: {e}"))?;
-        if inspection.id != id {
+        if !download.matches(id, &inspection.id, &inspection.version) {
             cancel(&inspection.token);
-            return Err(format!("the download is a different widget (\"{}\")", inspection.id));
+            return Err(format!("expected {id} {}, received {} {}. Check for updates again.", download.version, inspection.id, inspection.version));
         }
         Ok(inspection)
     })();
@@ -717,6 +751,25 @@ pub fn init() {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn checks_download_digest_identity_and_advertised_version() {
+        let temp = crate::paths::TestDir::new();
+        let zip = temp.join("demo.zip");
+        std::fs::write(&zip, b"example").unwrap();
+        let mut feed = serde_json::json!({"download":"https://example.org/demo.zip","version":"2.0"});
+        let legacy = Download::parse(&feed).unwrap();
+        assert!(legacy.matches("demo", "demo", "2.0"));
+        assert!(!legacy.matches("demo", "different", "2.0"));
+        assert!(!legacy.matches("demo", "demo", "1.0"));
+        feed["sha256"] = Value::String("invalid".into());
+        assert!(Download::parse(&feed).is_err());
+        feed["sha256"] = Value::String(super::super::self_update::sha256(b"example").unwrap().to_uppercase());
+        let download = Download::parse(&feed).unwrap();
+        download.verify(&zip).unwrap();
+        std::fs::write(&zip, b"changed").unwrap();
+        assert!(download.verify(&zip).is_err());
+    }
 
     #[test]
     fn failed_install_restores_the_complete_old_folder() {

@@ -110,6 +110,22 @@ fn apply_in(root: HKEY, key: &str, dir: &Path, marker: &Path, on: bool) -> Resul
     Ok(new.is_some())
 }
 
+/// Uninstalling an older copy must never withdraw another copy's entry.
+fn remove_owned(root: HKEY, key: &str, dir: &Path, marker: &Path) -> Result<bool, String> {
+    if !std::fs::read_to_string(marker).is_ok_and(|owner| dir.to_str().is_some_and(|d| same(d, &owner))) {
+        return Ok(false);
+    }
+    apply_in(root, key, dir, marker, false)
+}
+
+pub fn uninstall() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let Some(dir) = exe.parent() else { return };
+    if let Ok(true) = remove_owned(HKEY_CURRENT_USER, ENVIRONMENT, dir, &crate::paths::local_dir().join("path-owned.txt")) {
+        announce();
+    }
+}
+
 /// Follow `[startup] path` (off the UI thread).
 pub fn apply(on: bool) {
     if cfg!(debug_assertions) {
@@ -173,6 +189,19 @@ mod tests {
 
     fn test_key(temp: &Path) -> TestKey {
         TestKey(format!(r"Software\{}", temp.file_name().unwrap().to_string_lossy()))
+    }
+
+    #[test]
+    fn uninstall_keeps_the_other_installations_path() {
+        let temp = crate::paths::TestDir::new();
+        let test = test_key(&temp);
+        let marker = temp.join("owned");
+        let dir = Path::new(r"D:\Installed");
+        assert!(apply_in(HKEY_CURRENT_USER, &test.0, dir, &marker, true).unwrap());
+        assert!(!remove_owned(HKEY_CURRENT_USER, &test.0, Path::new(r"C:\Old"), &marker).unwrap());
+        assert!(marker.exists());
+        assert!(remove_owned(HKEY_CURRENT_USER, &test.0, dir, &marker).unwrap());
+        assert!(!marker.exists());
     }
 
     #[test]

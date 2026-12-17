@@ -18,23 +18,31 @@ pub struct FirstParty {
     pub id: &'static str,
     pub name: &'static str,
     pub description: &'static str,
+    pub access: &'static str,
 }
 
 pub const WIDGETS: [FirstParty; 2] = [
     FirstParty {
         id: "claude",
         name: "Claude Code",
+        access: "Runs a native backend as you. Reads local Claude Code sessions.",
         description: "Your Claude Code sessions at a glance: working, waiting, sub-agents and today's tokens, with a panel of every recent session.",
     },
     FirstParty {
         id: "docker",
         name: "Docker",
+        access: "Runs the Docker CLI and can open links. Requires Docker.",
         description: "Docker's containers in the sidebar (running count, CPU, RAM), with a panel to start, stop and restart them.",
     },
 ];
 
 pub fn known(id: &str) -> Option<&'static FirstParty> {
     WIDGETS.iter().find(|w| w.id == id)
+}
+
+pub fn search(query: &str) -> impl Iterator<Item = &'static FirstParty> {
+    let q = query.trim().to_lowercase();
+    WIDGETS.iter().filter(move |w| [w.name, w.id, w.description, w.access].iter().any(|s| s.to_lowercase().contains(&q)))
 }
 
 /// The update file of widget `id` in Vijver's newest release.
@@ -46,10 +54,14 @@ pub fn update_url(id: &str) -> String {
 /// (or say why not, there). Blocking: run it on a thread.
 pub fn install(id: &str) {
     super::widget_install::download_and_offer(id, || {
-        let name = known(id).map_or(id, |w| w.name);
+        let name = known(id).ok_or("unknown catalog widget")?.name;
         let file = super::widget_install::fetch(&update_url(id), 64 * 1024).map_err(|e| format!("Couldn't get {name} from Vijver's releases: {e}"))?;
         let v: Value = serde_json::from_slice(&file).map_err(|_| "its update file isn't JSON".to_string())?;
-        v["download"].as_str().map(str::to_string).ok_or_else(|| "its update file names no download".to_string())
+        let download = super::widget_install::Download::parse(&v)?;
+        if download.url != format!("{}/releases/latest/download/{id}.zip", env!("CARGO_PKG_REPOSITORY")) {
+            return Err("unexpected catalog download location".into());
+        }
+        Ok(download)
     });
 }
 
@@ -117,6 +129,20 @@ pub fn adopt_claude_hooks() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_search_includes_programs_and_permissions() {
+        assert_eq!(search("  CONTAINERS ").next().unwrap().id, "docker");
+        assert_eq!(search("native backend").next().unwrap().id, "claude");
+        assert_eq!(search("").count(), WIDGETS.len());
+        assert_eq!(search("not a widget").count(), 0);
+        for manifest in [include_str!("../../../widgets/claude-code/widget.json"), include_str!("../../../widgets/docker/widget.json")] {
+            let manifest: Value = serde_json::from_str(manifest).unwrap();
+            let item = known(manifest["id"].as_str().unwrap()).unwrap();
+            assert_eq!(item.name, manifest["name"]);
+            assert_eq!(update_url(item.id), manifest["updates"]);
+        }
+    }
 
     #[test]
     fn removal_waits_only_for_hooks_targeting_this_copy() {

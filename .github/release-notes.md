@@ -1,12 +1,12 @@
 ## Install
 
-Download `vijver-<version>-windows-x64.zip`, unzip it anywhere and start `vijver.exe`. It needs Windows 11. To start it at sign-in, turn on **Settings → System → Start with Windows**. The `.sha256` file has the zip's checksum.
+Vijver requires Windows 11. Stable releases include a per-user MSI with a Start menu shortcut and removal through Windows **Installed apps**. For a portable copy or prerelease, unzip `vijver-<version>-windows-x64.zip` and start `vijver.exe`.
 
-**This build is unsigned.** On first launch Windows SmartScreen may say it protected your PC: choose *More info*, then *Run anyway*.
+**These downloads are unsigned.** Compare the SHA-256 of your download with its accompanying checksum.
 
-**Notifications** (the card, the notification center and toasts) need package identity. Turn on Developer Mode (Windows Settings → System → For developers), run `pwsh .\identity.ps1` in the unzipped folder, and restart Vijver. Everything else works without it.
+**Notifications** need package identity. Turn on Developer Mode, run `pwsh .\identity.ps1` in the folder containing `vijver.exe`, and restart Vijver.
 
-**Updates:** later versions show up in Settings → Information, which downloads, checks and installs them.
+**Settings → Information** checks for updates. For MSI installations, run the new MSI. Portable installations can update in place.
 
 **Window managers:** Vijver's minimap works with LeopardWM, GlazeWM or komorebi, and with Windows' own virtual desktops when none of them runs.
 

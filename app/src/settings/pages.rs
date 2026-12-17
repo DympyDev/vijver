@@ -310,7 +310,7 @@ pub fn appearance(navigate: impl Fn(&'static str) + Copy + 'static, edit: impl F
                 .child(row(control_row(
                     "Follow Windows light and dark",
                     move || SharedString::from(if is_light() { "Windows is light" } else { "Windows is dark" }),
-                    toggle(following, || false, 0.12, follow),
+                    toggle(following, || false, 0.12, follow).label("Follow Windows light and dark"),
                 )))
                 .child(
                     row(control_row(
@@ -657,7 +657,7 @@ pub fn system(navigate: impl Fn(&'static str) + Copy + 'static) -> View {
         row(control_row(
             title,
             "",
-            toggle(move || get(&c()), || false, 0.12, move |on| set_config(key, toml_edit::value(on))),
+            toggle(move || get(&c()), || false, 0.12, move |on| set_config(key, toml_edit::value(on))).label(title),
         ))
     };
     let search_host = move || {
@@ -730,7 +730,7 @@ pub fn system(navigate: impl Fn(&'static str) + Copy + 'static) -> View {
         .child(row(control_row(
             "Add Vijver to PATH",
             "vijver in any terminal",
-            toggle(move || c().startup.path, || false, 0.12, move |on| set_config("startup.path", toml_edit::value(on))),
+            toggle(move || c().startup.path, || false, 0.12, move |on| set_config("startup.path", toml_edit::value(on))).label("Add Vijver to PATH"),
         )))
         .child(window_manager)
         .child(edit_row(
@@ -977,6 +977,7 @@ pub fn information() -> View {
     view()
         .gap(px(20.0))
         .child(view().px(px(30.0)).gap(px(4.0))
+            .child(row(nav_row("Getting started", "Setup guide", true, || false, || super::open_page("welcome"))))
             .child(row(nav_row("Diagnostics", "Services and logs", true, || false, || super::open_page("diagnostics"))))
             .child(row(nav_row("App updates", "winget", true, || false, || super::open_page("updates")))))
         .child(list)
@@ -1033,6 +1034,7 @@ fn updates() -> View {
         match s.status.as_str() {
             "checking" => "Checking for updates…".to_string(),
             "current" => "Up to date".to_string(),
+            "available" if crate::services::self_update::managed() => format!("Vijver {} is available. Open the release page and run the new MSI.", latest()),
             "available" if s.from_source => format!("Vijver {} is out. This is a build from source: update it with git pull and cargo build.", latest()),
             "available" => format!("Vijver {} is available", latest()),
             "downloading" => format!("Downloading Vijver {}…", latest()),
@@ -1043,9 +1045,9 @@ fn updates() -> View {
         }
     };
     let busy = move || matches!(s().status.as_str(), "checking" | "downloading" | "installing");
-    let can_install = move || s().status == "available" && !s().from_source;
+    let can_install = move || s().status == "available" && !s().from_source && !crate::services::self_update::managed();
     let toggle_row = |title: &'static str, get: fn(&Config) -> bool, key: &'static str| {
-        row(control_row(title, "", toggle(move || get(&c()), || false, 0.12, move |on| set_config(key, toml_edit::value(on)))))
+        row(control_row(title, "", toggle(move || get(&c()), || false, 0.12, move |on| set_config(key, toml_edit::value(on))).label(title)))
     };
     let install = move || {
         spawn(async move {
@@ -1103,5 +1105,5 @@ fn updates() -> View {
                 ),
         )
         .child(toggle_row("Check for updates", |c| c.updates.check, "updates.check"))
-        .child(toggle_row("Include pre-releases", |c| c.updates.prerelease, "updates.prerelease"))
+        .child(toggle_row("Include pre-releases", |c| c.updates.prerelease, "updates.prerelease").hide_if(crate::services::self_update::managed))
 }

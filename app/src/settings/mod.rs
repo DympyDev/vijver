@@ -19,6 +19,7 @@ mod palette;
 #[cfg(test)]
 mod vectors;
 mod sidebar;
+mod welcome;
 pub mod widgets;
 
 use std::cell::Cell;
@@ -94,6 +95,15 @@ pub fn is_open_on(display: u64) -> bool {
     state().get().is_some_and(|o| o.cx.display == display)
 }
 
+pub fn sidebar_removed(cx: SidebarCx) {
+    LAST.with(|last| {
+        if last.get().is_some_and(|old| old.hwnd == cx.hwnd) { last.set(None); }
+    });
+    if state().get_untracked().is_some_and(|open| open.cx.hwnd == cx.hwnd) {
+        close(false);
+    }
+}
+
 /// The IPC's page names ("" for the category cards).
 pub fn page_name(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -102,6 +112,7 @@ pub fn page_name(name: &str) -> Option<&'static str> {
         "sidebar" => "sidebar",
         "system" => "system",
         "information" => "information",
+        "welcome" => "welcome",
         "diagnostics" => "diagnostics",
         "updates" => "updates",
         "theme-editor" => "theme-editor",
@@ -207,6 +218,10 @@ fn session(action: &'static str) {
             log::warn!("session action: {e}");
         }
     });
+}
+
+pub fn remove_autostart() {
+    pages::apply_autostart(false);
 }
 
 /// Keep the Run key in step with `[startup] autostart` (in the app root).
@@ -333,6 +348,8 @@ fn category(name: &'static str, glyph: &'static str, size: (f32, f32), half: boo
     let (inset, glyph_box, scale, name_size, name_bottom) = if half { (24.0, 36.0, 0.75, 28.0, 18.0) } else { (30.0, 48.0, 1.0, 32.0, 26.0) };
     reveal_style(
         view()
+            .role(AccessibilityRole::Button).label(name).focusable(true)
+            .focus_visible(|s| s.border_2().border_color(tok(|t| t.accent)))
             .w(px(264.0))
             .h(px(if half { 127.0 } else { 264.0 }))
             .rounded(move || px(theme().panel_radius * 2.0))
@@ -651,6 +668,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         "appearance" => "Appearance".into(),
         "system" => "System".into(),
         "information" => "Information".into(),
+        "welcome" => "Welcome to Vijver".into(),
         "diagnostics" => "Diagnostics".into(),
         "updates" => "Updates".into(),
         "sidebar" => "Sidebar".into(),
@@ -674,6 +692,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         }
         "system" => pages::system(navigate).into_element(),
         "information" => pages::information().into_element(),
+        "welcome" => welcome::page().into_element(),
         "diagnostics" => diagnostics::page().into_element(),
         "updates" => pages::app_updates(|| close(false)).into_element(),
         // Below the title (82) and above the bottom padding (30).
@@ -726,6 +745,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
             if t.panel_gradient.is_empty() { t.panel_fill } else { t.panel_gradient[t.panel_gradient.len() / 2] }
         })
         // Clicks inside the modal don't reach the dim (which closes).
+        .focusable(false)
         .on_press(|| {})
         .child(heading)
         .child(warning)
@@ -755,6 +775,8 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
                 .border_1()
                 .border_color(tok(|t| t.panel_outline))
                 .hover(|s| s.bg(tok(|t| t.accent)))
+                .role(AccessibilityRole::Button).label(if parent.is_some() { "Back" } else { "Close page" })
+                .focusable(true).focus_visible(|s| s.border_2().border_color(tok(|t| t.accent)))
                 .on_press(back)
                 // What it does, as Escape and a click outside do too: a sub-page goes back
                 // (an arrow), a page closes (×) to the category cards.

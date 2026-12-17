@@ -5,7 +5,9 @@ description: How Vijver updates itself, and what its version numbers mean.
 
 Vijver updates itself from its [GitHub releases](https://github.com/DympyDev/vijver/releases). It checks shortly after it starts and every six hours, and a new version shows on **Settings → Information**, with an *Update* badge on that card.
 
-**Update** downloads the release's zip, checks it against the release's `.sha256`, puts the new `vijver.exe` in place of the running one and restarts. Once it's back, a notification says which version you're on; clicking it opens the release's notes.
+**MSI installation** — Open **Release page** in Settings, download the new stable MSI, quit Vijver and run the installer. Your settings and widgets stay in place. Prereleases are available as portable ZIPs only.
+
+**Portable installation** — **Update** downloads the release's zip, checks it against the release's `.sha256`, puts the new `vijver.exe` in place of the running one and restarts. Once it's back, a notification says which version you're on.
 
 ```toml
 [updates]

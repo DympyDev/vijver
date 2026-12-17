@@ -507,13 +507,8 @@ fn size(bytes: u64) -> String {
 /// Vijver's own widgets that aren't built in (services/first_party.rs) and aren't
 /// installed: each with Install, which downloads it from Vijver's newest release and
 /// offers it below, with what it asks for.
-fn from_vijver() -> View {
+fn from_vijver(missing: impl Fn() -> Vec<&'static str> + Copy + 'static) -> View {
     use crate::services::first_party;
-    let revision = hub::subscribe::<u64>("widgets-revision");
-    let missing = move || {
-        let _ = revision.get();
-        first_party::WIDGETS.iter().filter(|w| crate::widgets::locate(w.id).is_none()).map(|w| w.id).collect::<Vec<_>>()
-    };
     let getting = signal(None::<&'static str>);
     let row = move |id: ReadSignal<&'static str>| {
         let w = first_party::known(id.get_untracked()).expect("listed");
@@ -533,9 +528,11 @@ fn from_vijver() -> View {
                     .flex_1()
                     .gap(px(3.0))
                     .child(ui(w.name, 15.0).opacity(0.9))
-                    .child(ui(w.description, 12.0).number_of_lines(2).opacity(0.55)),
+                    .child(ui(w.description, 12.0).line_height(px(17.0)).opacity(0.75))
+                    .child(ui(w.access, 12.0).line_height(px(17.0)).font_weight(FontWeight::MEDIUM)),
             )
-            .child(pill(move || SharedString::from(if getting.get() == Some(id) { "Getting…" } else { "Install" }), false, move || {
+            .child(pill(move || SharedString::from(if getting.get() == Some(id) { "Getting…" } else { "Review" }), false, move || {
+                if getting.get_untracked().is_some() { return; }
                 getting.set(Some(id));
                 spawn(async move {
                     let _ = blocking(move || first_party::install(id)).await;
@@ -548,7 +545,7 @@ fn from_vijver() -> View {
         .hide_if(move || missing().is_empty())
         .child(heading("From Vijver"))
         .child(
-            ui("Vijver's own widgets for software not everyone has. They install like any widget, and update with Vijver's releases.", 12.0)
+            ui("Review downloads the widget so you can check its permissions before installing.", 12.0)
                 .px(px(4.0))
                 .line_height(px(17.0))
                 .opacity(0.55),
@@ -595,7 +592,7 @@ fn install_section() -> View {
         .mt(px(10.0))
         .child(
             ui(
-                "Third-party widgets are folders with a widget.json in the widgets folder; here they run from an index.tsx, sandboxed, and can only use what Vijver offers them. To install one, pick its .zip.",
+                "Widget interfaces run in a sandbox. Native backends and programs run with your Windows account’s access. Only allow programs you trust.",
                 12.0,
             )
             .line_height(px(17.0))
@@ -611,6 +608,7 @@ fn install_section() -> View {
                 .items_center()
                 .gap(px(8.0))
                 .child(pill("Install from .zip…", false, super::pick_widget_zip))
+                .child(pill("Widget gallery", false, || super::navigate("https://vijver-shell.app/use/widget-gallery/")))
                 .child(pill("Widgets folder", false, || {
                     in_background(|| {
                         let dir = crate::paths::widgets_dir();
@@ -766,6 +764,13 @@ pub fn sidebar_page(open_widget: impl Fn(String) + Copy + 'static, height: f32) 
             })
         })
     };
+    let missing = computed(move || {
+        let _ = widgets_revision.get();
+        crate::services::first_party::search("").filter(|w| crate::widgets::locate(w.id).is_none()).map(|w| w.id).collect::<Vec<_>>()
+    });
+    let catalog = move || missing.with(|ids| {
+        crate::services::first_party::search(&query.get()).filter(|w| ids.contains(&w.id)).map(|w| w.id).collect::<Vec<_>>()
+    });
     let hidden_count = move || {
         all_memo.with(|all| {
             stacks_memo.with(|(top, bottom)| all.iter().filter(|w| !top.contains(&w.name) && !bottom.contains(&w.name)).count())
@@ -842,7 +847,7 @@ pub fn sidebar_page(open_widget: impl Fn(String) + Copy + 'static, height: f32) 
             "",
             choice(vec![("all".into(), "Every screen".into()), ("primary".into(), "Main screen".into())], screens, |v| save_value("sidebar.screens", toml_edit::value(v))),
         )))
-        .child(row(control_row("Expanded at start", "", toggle(move || c().sidebar.expanded, || false, 0.12, |on| save_value("sidebar.expanded", toml_edit::value(on))))))
+        .child(row(control_row("Expanded at start", "", toggle(move || c().sidebar.expanded, || false, 0.12, |on| save_value("sidebar.expanded", toml_edit::value(on))).label("Expanded at start"))))
         .child(heading("Top"))
         .child(stack_list(false))
         .child(heading("Bottom"))
@@ -868,12 +873,12 @@ pub fn sidebar_page(open_widget: impl Fn(String) + Copy + 'static, height: f32) 
         )
         .child(each(available, |i: &Info| i.name.clone(), move |i, _| available_row(i)))
         .child(
-            ui(move || SharedString::from(if hidden_count() == 0 { "Every widget is in the sidebar.".to_string() } else { "No widget matches.".to_string() }), 12.0)
+            ui(move || SharedString::from(if hidden_count() == 0 && query.get().trim().is_empty() { "Every widget is in the sidebar." } else { "No widget matches." }), 12.0)
                 .px(px(4.0))
                 .opacity(0.5)
-                .hide_if(move || !available().is_empty()),
+                .hide_if(move || !available().is_empty() || !catalog().is_empty()),
         )
-        .child(from_vijver())
+        .child(from_vijver(catalog))
         .child(install_section());
     view()
         .h(px(height))
@@ -1044,7 +1049,7 @@ pub fn widget_page(name: String) -> View {
         .px(px(30.0))
         .gap(px(14.0))
         .child(ui(info.description.clone(), 13.0).line_height(px(18.0)).opacity(0.6))
-        .child(row(control_row("In the sidebar", "", toggle(shown, || false, 0.12, move |on| change_stacks(|t, b| shown_in(t, b, &n1, on))))))
+        .child(row(control_row("In the sidebar", "", toggle(shown, || false, 0.12, move |on| change_stacks(|t, b| shown_in(t, b, &n1, on))).label("In the sidebar"))))
         .child(
             view()
                 .flex_row()

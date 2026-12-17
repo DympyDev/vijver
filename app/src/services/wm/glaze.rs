@@ -89,6 +89,10 @@ fn windows_in(node: &Value, tiled: &mut Vec<(isize, String)>, floating: &mut Vec
 fn parse(monitors: &[Value]) -> (Snapshot, Names) {
     let mut snapshot = Snapshot::default();
     let mut names = Names::default();
+    // GlazeWM focuses by global workspace name. A "spare" with a name in use
+    // on a different monitor would switch to that monitor instead.
+    let mut reserved: Vec<u32> = monitors.iter().filter_map(|m| m["children"].as_array()).flatten()
+        .filter(|w| w["type"] == "workspace").filter_map(|w| w["name"].as_str()?.parse().ok()).collect();
     for m in monitors {
         let device = m["deviceName"].as_str().unwrap_or_default().to_string();
         if m["hasFocus"].as_bool() == Some(true) || snapshot.focused_monitor.is_empty() {
@@ -122,7 +126,8 @@ fn parse(monitors: &[Value]) -> (Snapshot, Names) {
         // The spare row: the lowest unused number, if the names are numbers.
         let used: Vec<u32> = names.workspaces.iter().filter(|((d, _), _)| *d == device).filter_map(|(_, n)| n.parse().ok()).collect();
         if used.len() == snap.workspaces.len() {
-            if let Some(n) = (1..=99u32).find(|n| !used.contains(n)) {
+            if let Some(n) = (1..=99u32).find(|n| !reserved.contains(n)) {
+                reserved.push(n);
                 let i = snap.workspaces.len();
                 names.workspaces.insert((device.clone(), i), n.to_string());
                 snap.workspaces.push(WorkspaceSnap { index: i, name: Some(n.to_string()), ..Default::default() });
@@ -135,17 +140,29 @@ fn parse(monitors: &[Value]) -> (Snapshot, Names) {
 
 fn query() -> Result<(Snapshot, Names), String> {
     let out = super::cli(&exe(), &["query", "monitors"])?;
-    let json: Value = serde_json::from_str(out.lines().find(|l| l.trim_start().starts_with('{')).unwrap_or_default()).map_err(|e| e.to_string())?;
+    parse_query(&out)
+}
+
+fn parse_query(out: &str) -> Result<(Snapshot, Names), String> {
+    // CLI diagnostics may precede the JSON. Accept both compact and multiline replies.
+    let start = out.find('{').ok_or("no GlazeWM response")?;
+    let json = serde_json::Deserializer::from_str(&out[start..]).into_iter::<Value>().next()
+        .ok_or("empty GlazeWM response")?.map_err(|e| e.to_string())?;
     if json["success"].as_bool() == Some(false) {
         return Err(json["error"].as_str().unwrap_or("query failed").to_string());
     }
-    Ok(parse(json["data"]["monitors"].as_array().map(Vec::as_slice).unwrap_or_default()))
+    let monitors = json["data"]["monitors"].as_array().filter(|m| !m.is_empty()).ok_or("no GlazeWM monitors")?;
+    Ok(parse(monitors))
 }
 
 fn refresh(generation: u64) -> bool {
     match query() {
         Ok((snapshot, n)) => {
-            *names().lock().unwrap() = n;
+            {
+                let mut cache = names().lock().unwrap();
+                if !super::current(generation) { return false; }
+                *cache = n;
+            }
             super::publish(generation, snapshot);
             true
         }
@@ -183,7 +200,7 @@ pub fn run(generation: u64) {
             match rx.recv_timeout(Duration::from_secs(5)) {
                 Ok(_) => {
                     while rx.recv_timeout(Duration::from_millis(40)).is_ok() {}
-                    refresh(generation);
+                    if !refresh(generation) { break; }
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -215,7 +232,6 @@ fn workspace_name(device: &str, index: usize) -> Result<String, String> {
     let n = names().lock().unwrap();
     n.workspaces
         .get(&(device.to_string(), index))
-        .or_else(|| n.workspaces.iter().find(|((_, i), _)| *i == index).map(|(_, name)| name))
         .cloned()
         .ok_or_else(|| format!("no workspace {}", index + 1))
 }
@@ -243,6 +259,25 @@ pub fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires a running GlazeWM"]
+    fn live_glazewm() {
+        let (s, _) = query().unwrap();
+        assert!(s.monitors.iter().all(|m| !m.device.is_empty() && m.active < m.workspaces.len()));
+    }
+
+    #[test]
+    fn spare_rows_never_select_the_other_screens_workspace() {
+        let out = serde_json::json!({"data":{"monitors":[
+            {"deviceName":"left","children":[{"type":"workspace","name":"1"}]},
+            {"deviceName":"right","children":[{"type":"workspace","name":"2"}]}
+        ]}});
+        let (_, n) = parse_query(&format!("connected\n{out:#}")).unwrap();
+        assert_eq!(n.workspaces[&("left".into(), 1)], "3");
+        assert_eq!(n.workspaces[&("right".into(), 1)], "4");
+        assert!(parse_query(r#"{"success":true,"data":{}}"#).is_err());
+    }
 
     #[test]
     fn reads_monitors_workspaces_and_windows() {

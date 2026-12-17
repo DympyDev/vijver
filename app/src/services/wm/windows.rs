@@ -127,7 +127,7 @@ fn app_windows() -> Vec<isize> {
     out
 }
 
-fn monitors() -> Vec<String> {
+pub(super) fn monitors() -> Vec<String> {
     unsafe extern "system" fn visit(m: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> BOOL {
         let out = unsafe { &mut *(lp.0 as *mut Vec<String>) };
         let mut info = MONITORINFOEXW::default();
@@ -266,6 +266,17 @@ pub fn focus_workspace(index: usize) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop"]
+    fn live_windows_desktops() {
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+        let s = snapshot(&manager().unwrap(), &mut HashMap::new(), &mut 0);
+        assert!(!s.monitors.is_empty());
+        assert!(s.monitors.iter().all(|m| !m.device.is_empty() && m.active < m.workspaces.len()));
+        eprintln!("Windows desktops on {} monitor(s)", s.monitors.len());
+        unsafe { windows::Win32::System::Com::CoUninitialize() };
+    }
 
     #[test]
     fn reads_desktop_ids_as_the_registry_stores_them() {

@@ -20,6 +20,8 @@ fn row_radius() -> f32 {
 pub fn nav_row(title: impl Into<SharedString>, summary: impl IntoReactive<SharedString>, navigation: bool, expanded: impl Fn() -> bool + 'static, on_press: impl Fn() + 'static) -> View {
     let title: SharedString = title.into();
     view()
+        .role(AccessibilityRole::Button).label(title.clone()).focusable(true)
+        .focus_visible(|s| s.border_2().border_color(tok(|t| t.accent)))
         .h(px(50.0))
         .px(px(20.0))
         .flex_row()
@@ -182,6 +184,8 @@ pub fn field(value: impl Fn() -> String + 'static, placeholder: impl Into<String
 /// A pill button (Pond's actions in pages).
 pub fn pill(label: impl IntoReactive<SharedString>, primary: bool, on_press: impl Fn() + 'static) -> View {
     view()
+        .role(AccessibilityRole::Button).focusable(true)
+        .focus_visible(|s| s.border_2().border_color(tok(|t| t.panel_text)))
         .h(px(36.0))
         .px(px(16.0))
         .justify_center()
@@ -196,6 +200,9 @@ pub fn pill(label: impl IntoReactive<SharedString>, primary: bool, on_press: imp
 /// inert while `enabled` says no, so it keeps its place instead of coming and going.
 pub fn icon_pill(name: &'static str, tip_text: &'static str, enabled: impl Fn() -> bool + Copy + 'static, on_press: impl Fn() + 'static) -> View {
     view()
+        .role(AccessibilityRole::Button).label(tip_text)
+        .focusable(enabled).disabled(move || !enabled())
+        .focus_visible(|s| s.border_2().border_color(tok(|t| t.accent)))
         .w(px(36.0))
         .h(px(36.0))
         .items_center()
@@ -217,6 +224,8 @@ pub fn icon_pill(name: &'static str, tip_text: &'static str, enabled: impl Fn() 
 /// ones; `danger` colours it as a status warning that it destroys something.
 pub fn quiet_button(label: impl IntoReactive<SharedString>, danger: bool, on_press: impl Fn() + 'static) -> View {
     view()
+        .role(AccessibilityRole::Button).focusable(true)
+        .focus_visible(|s| s.border_2().border_color(tok(|t| t.accent)))
         .h(px(28.0))
         .px(px(8.0))
         .justify_center()

@@ -41,6 +41,7 @@ export default defineConfig({
                     { label: 'Sidebar and panels', slug: 'use/sidebar' },
                     { label: 'Launcher', slug: 'use/launcher' },
                     { label: 'Widgets', slug: 'use/widgets' },
+                    { label: 'Widget gallery', slug: 'use/widget-gallery' },
                     { label: 'Themes', slug: 'use/themes' },
                     { label: 'Theme gallery', slug: 'use/theme-gallery' },
                     { label: 'Window managers', slug: 'use/window-managers' },

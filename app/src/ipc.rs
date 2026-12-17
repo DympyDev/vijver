@@ -56,6 +56,15 @@ pub fn register(cx: SidebarCx) {
         s.retain(|c| c.display != cx.display);
         s.push(cx);
     });
+    if crate::config::take_welcome() && STARTUP_LINK.lock().unwrap().is_none() {
+        crate::settings::open(cx, "welcome");
+    }
+}
+
+/// A reconnected display can have the same id but a new sidebar.
+pub fn unregister(cx: SidebarCx) {
+    SIDEBARS.with(|s| s.borrow_mut().retain(|bar| bar.hwnd != cx.hwnd));
+    crate::settings::sidebar_removed(cx);
 }
 
 /// The sidebar on the screen of the foreground window (Pond: niri's focused output).
@@ -392,6 +401,28 @@ mod tests {
 
     fn args(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn unregister_only_removes_the_disposed_sidebar() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let (_owner, ()) = nsh_core::element::create_root(|| {
+            let bar = || SidebarCx {
+                monitor: signal(Some("screen".to_string())),
+                hwnd: signal(None),
+                display: 17,
+                origin: signal(Default::default()),
+            };
+            let old = bar();
+            let replacement = bar();
+            register(old);
+            register(replacement);
+            unregister(old);
+            assert_eq!(display_of("screen"), Some(17));
+            unregister(replacement);
+            assert!(sidebar_on("screen").is_none());
+        });
     }
 
     #[test]

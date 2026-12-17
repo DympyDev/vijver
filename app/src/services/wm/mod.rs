@@ -258,11 +258,10 @@ pub fn snapshot() -> Snapshot {
 
 /// An adapter's new state. Ignored from an adapter that's no longer in use.
 pub fn publish(generation: u64, snapshot: Snapshot) {
-    if !current(generation) {
-        return;
-    }
+    // Serialize the generation check, state change and publication with switching.
+    let mut s = shared().lock().unwrap();
+    if !current(generation) { return; }
     let view = {
-        let mut s = shared().lock().unwrap();
         if s.available && s.snapshot == snapshot && snapshot.focused_window.is_none_or(|f| s.info.get(&f).is_some_and(|i| i.title == win::title(f))) {
             return;
         }
@@ -281,15 +280,17 @@ pub fn publish(generation: u64, snapshot: Snapshot) {
 
 /// The adapter can't reach its WM (not running, or gone).
 pub fn unavailable(generation: u64) {
+    let mut s = shared().lock().unwrap();
     if !current(generation) {
         return;
     }
     let view = {
-        let mut s = shared().lock().unwrap();
         if !s.available && s.snapshot.monitors.is_empty() && hub::with::<WorkspacesState, _>("workspaces", |w| w.is_some_and(|w| !w.available && w.manager == s.kind.unwrap_or(Kind::Windows).id())) {
             return;
         }
         s.available = false;
+        s.last_focused.clear();
+        follow::reset();
         s.snapshot = Snapshot::default();
         s.view()
     };
@@ -357,6 +358,15 @@ impl Shared {
     }
 }
 
+fn switch_to(want: Kind) -> u64 {
+    let mut s = shared().lock().unwrap();
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    *s = Shared { kind: Some(want), ..Default::default() };
+    follow::reset();
+    hub::publish("workspaces", &s.view());
+    generation
+}
+
 /// Starts the adapter `window_manager` asks for, and switches when that setting changes
 /// or (on "auto") when a tiling WM starts or stops.
 pub fn init() {
@@ -366,17 +376,8 @@ pub fn init() {
             let setting = crate::config::with(|c| c.window_manager.clone());
             let want = resolve_wanted(&setting);
             if active != Some(want) {
-                let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-                {
-                    let mut s = shared().lock().unwrap();
-                    s.kind = Some(want);
-                    s.available = false;
-                    s.snapshot = Snapshot::default();
-                    s.last_focused.clear();
-                }
+                let generation = switch_to(want);
                 log::info!("window manager: {}", want.name());
-                follow::reset();
-                unavailable(generation);
                 std::thread::spawn(move || want.run(generation));
                 active = Some(want);
             }
@@ -501,6 +502,29 @@ pub(crate) fn cli(exe: &std::path::Path, args: &[&str]) -> Result<String, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reconnect_and_switch_ignore_late_frames_and_disconnects() {
+        let frame = |device: &str| Snapshot {
+            focused_monitor: device.into(),
+            monitors: vec![MonitorSnap { device: device.into(), ..Default::default() }],
+            ..Default::default()
+        };
+        let first = switch_to(Kind::Glaze);
+        publish(first, frame("left"));
+        unavailable(first);
+        assert!(snapshot().monitors.is_empty());
+        publish(first, frame("right"));
+        assert_eq!(snapshot(), frame("right"));
+        let next = switch_to(Kind::Komorebi);
+        assert!(snapshot().monitors.is_empty());
+        publish(next, frame("main"));
+        publish(first, frame("left"));
+        unavailable(first);
+        let view = hub::get::<WorkspacesState>("workspaces").unwrap();
+        assert!(view.available && view.manager == "komorebi" && view.focused_monitor == "main");
+        unavailable(next);
+    }
 
     #[test]
     fn picks_the_named_or_the_running_manager() {

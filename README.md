@@ -18,9 +18,11 @@ What's next is in [ROADMAP.md](ROADMAP.md).
 
 ## Run it
 
-Download the zip from the [latest release](https://github.com/DympyDev/vijver/releases/latest), unzip it anywhere and start `vijver.exe`. Needs Windows 11. Notifications need a one-time `pwsh .\identity.ps1` with Developer Mode on; the [install guide](https://vijver-shell.app/start/install/) has the details.
+On Windows 11, choose the unsigned per-user MSI when available on the [latest release](https://github.com/DympyDev/vijver/releases/latest), or unzip the portable ZIP and start `vijver.exe`. The first launch opens a guide. Notifications need a one-time `pwsh .\identity.ps1` with Developer Mode on. See the [install guide](https://vijver-shell.app/start/install/) and [widget gallery](https://vijver-shell.app/use/widget-gallery/).
 
 ## Releases
+
+Stable builds also package the same files as a per-user MSI with a Start menu shortcut. Windows Installer handles removal and upgrades. To build locally after packing the ZIP, install WiX 5.0.2 with `dotnet tool install wix --version 5.0.2 --tool-path app/target/wix`, then run `pwsh app/scripts/installer.ps1 -Version <version> -Wix app/target/wix/wix.exe`. See [Windows integration tests](docs/windows-testing.md) for verification.
 
 Versions follow [semantic versioning](https://semver.org), below 1.0 for now: a minor version (0.2.0) brings features and may change config or behaviour, a patch version (0.2.1) only fixes, and a `-` makes a pre-release (`0.3.0-beta.1`). What changed goes under *Unreleased* in [CHANGELOG.md](CHANGELOG.md) as it's made. To cut a release:
 

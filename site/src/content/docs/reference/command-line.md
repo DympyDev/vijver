@@ -8,7 +8,7 @@ A second `vijver.exe` hands its arguments to the running one and exits, so these
 ```text
 vijver ipc sidebar toggle|expand|collapse
 vijver ipc panel calendar|battery|audio|wifi|bluetooth|notifications|installs
-vijver ipc settings toggle|close|open [appearance|sidebar|system|information|diagnostics|updates|theme-editor]
+vijver ipc settings toggle|close|open [welcome|appearance|sidebar|system|information|diagnostics|updates|theme-editor]
 vijver ipc launcher toggle|show|hide
 vijver ipc overview toggle|show|hide
 vijver ipc volume increase|decrease|muteOutput|muteInput

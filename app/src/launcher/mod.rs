@@ -625,7 +625,7 @@ fn run(item: &Item) {
         }
         Action::Theme(id) => {
             hide(true);
-            act(move || crate::config::set_string("theme", &id));
+            act(move || crate::config::use_theme(&id));
         }
         Action::Copy(text) => {
             hide(true);

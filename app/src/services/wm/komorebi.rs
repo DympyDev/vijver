@@ -9,12 +9,12 @@
 use super::{MonitorSnap, Snapshot, WorkspaceSnap};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::Duration;
 use windows::core::HSTRING;
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, ERROR_NO_DATA};
 use windows::Win32::Storage::FileSystem::{ReadFile, PIPE_ACCESS_INBOUND};
-use windows::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT};
+use windows::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_NOWAIT};
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 static CACHED_EXE: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -34,12 +34,6 @@ fn exe() -> PathBuf {
         *cache = Some(found.clone());
     }
     found
-}
-
-/// The screens in komorebi's order (its commands take their index).
-static SCREENS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
-fn screens() -> &'static Mutex<Vec<String>> {
-    SCREENS.get_or_init(Default::default)
 }
 
 fn ring(v: &Value) -> &[Value] {
@@ -95,8 +89,11 @@ fn foreground() -> isize {
 
 fn apply(generation: u64, state: &Value) {
     let snapshot = parse(state, foreground());
-    *screens().lock().unwrap() = snapshot.monitors.iter().map(|m| m.device.clone()).collect();
-    super::publish(generation, snapshot);
+    if snapshot.monitors.is_empty() {
+        super::unavailable(generation);
+    } else {
+        super::publish(generation, snapshot);
+    }
 }
 
 /// Vijver's end of the pipe komorebi writes to.
@@ -112,15 +109,30 @@ impl Drop for Pipe {
 
 fn serve(name: &str) -> Result<Pipe, String> {
     let path = HSTRING::from(format!(r"\\.\pipe\{name}"));
-    let h = unsafe { CreateNamedPipeW(&path, PIPE_ACCESS_INBOUND, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 0, 1 << 20, 0, None) };
+    let h = unsafe { CreateNamedPipeW(&path, PIPE_ACCESS_INBOUND, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT, 1, 0, 1 << 20, 0, None) };
     if h.is_invalid() {
         return Err(format!("can't create {}", path));
     }
     Ok(Pipe(h))
 }
 
+// A failed subscription must not leave the adapter blocked in ConnectNamedPipe.
+fn connect(pipe: &Pipe, timeout: Duration, current: impl Fn() -> bool) -> bool {
+    let start = std::time::Instant::now();
+    while current() {
+        // With PIPE_NOWAIT the first success means listening, not connected.
+        if let Err(e) = unsafe { ConnectNamedPipe(pipe.0, None) } {
+            if e.code() == ERROR_PIPE_CONNECTED.to_hresult() { return true; }
+            if e.code() != ERROR_PIPE_LISTENING.to_hresult() { return false; }
+        }
+        if start.elapsed() >= timeout { break; }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
 pub fn run(generation: u64) {
-    let name = format!("vijver-{}", std::process::id());
+    let name = format!("vijver-{}-{generation}", std::process::id());
     while super::current(generation) {
         let state = super::cli(&exe(), &["state"]).and_then(|s| serde_json::from_str::<Value>(&s).map_err(|e| e.to_string()));
         let state = match state {
@@ -149,16 +161,13 @@ pub fn run(generation: u64) {
                 log::warn!("komorebi subscribe-pipe: {e}");
             }
         });
-        let _ = unsafe { ConnectNamedPipe(pipe.0, None) };
-        read_lines(&pipe, |line| {
-            if !super::current(generation) {
-                return false;
-            }
-            if let Ok(n) = serde_json::from_str::<Value>(line) {
-                apply(generation, &n["state"]);
-            }
-            true
-        });
+        if connect(&pipe, Duration::from_secs(5), || super::current(generation)) {
+            read_lines(&pipe, || super::current(generation), |line| {
+                if let Ok(n) = serde_json::from_str::<Value>(line) {
+                    apply(generation, &n["state"]);
+                }
+            });
+        }
         drop(pipe);
         if super::current(generation) {
             log::warn!("komorebi event stream ended");
@@ -169,24 +178,26 @@ pub fn run(generation: u64) {
 }
 
 /// Newline-separated messages from the pipe; of several waiting at once only the last
-/// is handled (each carries the whole state). Ends when the pipe closes or `each`
-/// returns false.
-fn read_lines(pipe: &Pipe, mut each: impl FnMut(&str) -> bool) {
+/// is handled (each carries the whole state). Stop even if a retired pipe is idle.
+fn read_lines(pipe: &Pipe, current: impl Fn() -> bool, mut each: impl FnMut(&str)) {
     let mut pending: Vec<u8> = Vec::new();
     let mut buf = vec![0u8; 1 << 16];
-    loop {
+    while current() {
         let mut read = 0u32;
-        if unsafe { ReadFile(pipe.0, Some(&mut buf), Some(&mut read), None) }.is_err() || read == 0 {
+        if let Err(e) = unsafe { ReadFile(pipe.0, Some(&mut buf), Some(&mut read), None) } {
+            if e.code() == ERROR_NO_DATA.to_hresult() {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
             return;
         }
+        if read == 0 { return; }
         pending.extend_from_slice(&buf[..read as usize]);
         let Some(end) = pending.iter().rposition(|b| *b == b'\n') else { continue };
         let complete: Vec<u8> = pending.drain(..=end).collect();
         let text = String::from_utf8_lossy(&complete);
         if let Some(last) = text.lines().rev().find(|l| !l.trim().is_empty()) {
-            if !each(last) {
-                return;
-            }
+            each(last);
         }
     }
 }
@@ -197,12 +208,13 @@ fn komorebic(args: &[&str]) -> Result<(), String> {
     super::cli(&exe(), args).map(|_| ())
 }
 
-fn screen_index(device: &str) -> usize {
-    screens().lock().unwrap().iter().position(|d| d == device).unwrap_or(0)
+fn screen_index(snapshot: &Snapshot, device: &str) -> Result<usize, String> {
+    snapshot.monitors.iter().position(|m| m.device == device).ok_or_else(|| format!("monitor {device} disconnected"))
 }
 
 pub fn focus_workspace(device: &str, index: usize) -> Result<(), String> {
-    komorebic(&["focus-monitor-workspace", &screen_index(device).to_string(), &index.to_string()])
+    let screen = screen_index(&super::snapshot(), device)?;
+    komorebic(&["focus-monitor-workspace", &screen.to_string(), &index.to_string()])
 }
 
 /// komorebi moves the focused window: focus it, move it (komorebi follows it there),
@@ -215,7 +227,9 @@ pub fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), Str
     if !super::focus_window(hwnd)? {
         return Err("couldn't focus the window".into());
     }
-    super::wait_until(800, |s| s.focused_window == Some(hwnd));
+    if !super::wait_until(800, |s| s.focused_window == Some(hwnd)) {
+        return Err("komorebi didn't focus the requested window".into());
+    }
     if workspace != from {
         komorebic(&["move-to-workspace", &workspace.to_string()])?;
         let target = (device.clone(), workspace);
@@ -238,6 +252,39 @@ pub fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires a running komorebi"]
+    fn live_komorebi() {
+        let text = super::super::cli(&exe(), &["state"]).unwrap();
+        let s = parse(&serde_json::from_str(&text).unwrap(), foreground());
+        assert!(!s.monitors.is_empty());
+        assert!(s.monitors.iter().all(|m| m.device.len() > 4 && m.active < m.workspaces.len()));
+    }
+
+    #[test]
+    fn subscription_times_out_and_reads_a_real_pipe() {
+        use std::io::Write;
+        let name = format!("vijver-pipe-test-{}", std::process::id());
+        let pipe = serve(&name).unwrap();
+        assert!(!connect(&pipe, Duration::ZERO, || true));
+        let mut writer = std::fs::OpenOptions::new().write(true).open(format!(r"\\.\pipe\{name}")).unwrap();
+        assert!(connect(&pipe, Duration::from_secs(1), || true));
+        writer.write_all(b"old\nnew\n").unwrap();
+        let start = std::time::Instant::now();
+        let last = std::cell::Cell::new(false);
+        read_lines(&pipe, || !last.get() && start.elapsed() < Duration::from_secs(1), |line| last.set(line == "new"));
+        assert!(last.get());
+    }
+
+    #[test]
+    fn disconnected_monitor_never_redirects_a_command_to_screen_zero() {
+        let mut s = parse(&serde_json::json!({"monitors":{"elements":[{"name":"DISPLAY1"},{"name":"DISPLAY2"}]}}), 0);
+        let second = s.monitors[1].device.clone();
+        assert_eq!(screen_index(&s, &second), Ok(1));
+        s.monitors.pop();
+        assert!(screen_index(&s, &second).is_err());
+    }
 
     #[test]
     fn reads_komorebis_rings() {

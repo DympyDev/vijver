@@ -55,7 +55,7 @@ pub fn App() -> impl IntoElement {
         if cfg().sidebar.screens == "primary" { all.into_iter().filter(|d| d.primary).collect() } else { all }
     };
     view()
-        .child(each(screens, |d: &Display| d.id, move |d, _| sidebar(d.get_untracked(), config)))
+        .child(each(screens, screen_key, move |d, _| sidebar(d.get_untracked(), config)))
         .child(crate::popup::popups())
         .child(crate::launcher::launcher_window())
         .child(crate::toast::toasts())
@@ -64,6 +64,13 @@ pub fn App() -> impl IntoElement {
         .child(crate::settings::settings_window())
         .child(crate::overview::overview_window())
 
+}
+
+// A window's position and size are only read on creation. Ignore visible_bounds:
+// reserving the AppBar changes that work area and would recreate it endlessly.
+fn screen_key(d: &Display) -> (u64, [u32; 5]) {
+    let b = d.bounds;
+    (d.id.0, [b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0, d.scale_factor].map(f32::to_bits))
 }
 
 pub fn reserved_width(collapsed: bool) -> f32 {
@@ -105,6 +112,12 @@ fn sidebar_attributes() -> WindowAttributes {
 
 fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u64, origin: Point<Points>) -> impl IntoElement {
     let cx = SidebarCx { monitor: signal(None), hwnd: signal(None), display, origin: signal(origin) };
+    let removed = Rc::new(Cell::new(false));
+    let disposed = removed.clone();
+    cleanup(move || {
+        disposed.set(true);
+        crate::ipc::unregister(cx);
+    });
     // The wallpaper strip glass cards in this sidebar show (`card-backdrop: "wallpaper"`).
     provide_context(crate::backdrop::follow(cx.hwnd));
     // Reserve the strip as an AppBar once the window is on screen, and learn which
@@ -114,6 +127,7 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
     effect(move || {
         let visible = win.state().is_some_and(|s| s.visible);
         if visible && !attached.replace(true) {
+            let removed = removed.clone();
             let title = title.clone();
             let width = reserved_width(progress() > 0.5);
             spawn(async move {
@@ -125,6 +139,7 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
                 .await
                 .ok()
                 .flatten();
+                if removed.get() || device.is_none() { return; }
                 log::info!("sidebar on {:?}", device.as_ref().map(|d| &d.0));
                 cx.monitor.set(device.as_ref().map(|d| d.0.clone()));
                 cx.hwnd.set(device.map(|d| d.1));
@@ -378,5 +393,27 @@ pub fn set_collapsed(to: Option<bool>) {
     } else {
         set_width(false);
         animate_progress(p, 0.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moving_or_rescaling_a_monitor_rebuilds_only_its_sidebar() {
+        let mut display = Display::default();
+        display.scale_factor = 1.0;
+        let initial = screen_key(&display);
+        display.visible_bounds.origin.x = px(72.0);
+        assert_eq!(screen_key(&display), initial, "reserving an AppBar must not recreate it");
+        display.bounds.origin.x = px(-1920.0);
+        let left = screen_key(&display);
+        assert_ne!(left, initial);
+        display.scale_factor = 1.5;
+        assert_ne!(screen_key(&display), left);
+        let scaled = screen_key(&display);
+        display.bounds.size.height = px(1080.0);
+        assert_ne!(screen_key(&display), scaled);
     }
 }
