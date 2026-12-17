@@ -2,13 +2,13 @@
 //! `Path` (`HKCU\Environment`, no admin), so `vijver ipc …` and `vijver widget …` work
 //! in any new terminal. Vijver is a portable folder, so like Start with Windows this is
 //! applied at every start: a moved copy puts its own folder there and takes out the one
-//! it wrote before (remembered in `%LOCALAPPDATA%\vijver\path-entry.txt`). Off takes
+//! it wrote before (remembered in `%LOCALAPPDATA%\vijver\path-owned.txt`). Off takes
 //! its folder out again. Other entries, their order and the value's type (`REG_EXPAND_SZ`
 //! keeps `%USERPROFILE%`-style entries working) stay as they are.
 //!
 //! A debug build leaves `Path` alone: its folder is Cargo's `target\debug`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW,
@@ -21,46 +21,45 @@ fn same(a: &str, b: &str) -> bool {
     a.trim().trim_end_matches(['\\', '/']).eq_ignore_ascii_case(b.trim().trim_end_matches(['\\', '/']))
 }
 
-/// `path` (a `;`-separated list) with `dir` in it or not, as `on` says, and without
-/// `previous` (the folder an earlier copy wrote, if it's another one). None when
-/// nothing changes.
-pub fn edited(path: &str, dir: &str, previous: Option<&str>, on: bool) -> Option<String> {
-    let mut entries: Vec<&str> = path.split(';').filter(|e| !e.trim().is_empty()).collect();
-    let before = entries.len();
-    let had = entries.iter().any(|e| same(e, dir));
-    entries.retain(|e| !previous.is_some_and(|p| !same(p, dir) && same(e, p)));
-    let mut changed = entries.len() != before;
-    if on && !had {
-        entries.push(dir);
-        changed = true;
-    } else if !on && had {
-        entries.retain(|e| !same(e, dir));
-        changed = true;
+/// The changed value, if any, and whether Vijver owns the entry afterwards.
+/// Only remove one exact entry we wrote. Preserve empty fields and duplicates.
+fn edited(path: &str, dir: &str, previous: Option<&str>, on: bool) -> (Option<String>, bool) {
+    let mut entries: Vec<&str> = if path.is_empty() { vec![] } else { path.split(';').collect() };
+    if let Some(i) = previous.and_then(|p| entries.iter().rposition(|e| *e == p)) {
+        if on && entries[i] == dir {
+            return (None, true);
+        }
+        entries.remove(i);
     }
-    changed.then(|| entries.join(";"))
-}
-
-fn remembered_file() -> PathBuf {
-    crate::paths::local_dir().join("path-entry.txt")
+    let added = on && !entries.iter().any(|e| same(e, dir));
+    if added {
+        entries.push(dir);
+    }
+    let new = entries.join(";");
+    ((new != path).then_some(new), added)
 }
 
 /// The user's `Path` under `key` (`Environment`), unexpanded, and whether it's
 /// `REG_EXPAND_SZ`. None when there's none yet.
-fn read(root: HKEY, key: &str) -> Option<(String, bool)> {
+fn read(root: HKEY, key: &str) -> Result<Option<(String, bool)>, String> {
     let key = HSTRING::from(key);
     let name = HSTRING::from("Path");
     let mut kind = REG_VALUE_TYPE(0);
     let mut len = 0u32;
     // SAFETY: a size query, then a read into a buffer of that size.
     unsafe {
-        RegGetValueW(root, &key, &name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, Some(&mut kind), None, Some(&mut len)).ok().ok()?;
+        let status = RegGetValueW(root, &key, &name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, Some(&mut kind), None, Some(&mut len));
+        if status == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        status.ok().map_err(|e| e.to_string())?;
         let mut buf = vec![0u16; (len as usize).div_ceil(2) + 1];
         let mut len = (buf.len() * 2) as u32;
         RegGetValueW(root, &key, &name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, Some(&mut kind), Some(buf.as_mut_ptr().cast()), Some(&mut len))
             .ok()
-            .ok()?;
-        let text = String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]);
-        Some((text, kind == REG_EXPAND_SZ))
+            .map_err(|e| e.to_string())?;
+        let text = String::from_utf16(&buf[..(len as usize / 2).saturating_sub(1)]).map_err(|e| e.to_string())?;
+        Ok(Some((text, kind == REG_EXPAND_SZ)))
     }
 }
 
@@ -86,15 +85,29 @@ fn announce() {
     }
 }
 
-/// Put `dir` in (or take it out of) the `Path` under `key`, taking out `previous`.
-/// Whether it changed anything.
-fn apply_in(root: HKEY, key: &str, dir: &Path, previous: Option<&str>, on: bool) -> Result<bool, String> {
-    let (path, expand) = read(root, key).unwrap_or_default();
-    let dir = dir.to_string_lossy();
-    match edited(&path, &dir, previous, on) {
-        Some(new) => write(root, key, &new, expand || path.is_empty()).map(|()| true),
-        None => Ok(false),
+/// Record ownership only after actually adding an entry. Older path-entry.txt
+/// files also recorded pre-existing folders, so cannot prove ownership.
+fn apply_in(root: HKEY, key: &str, dir: &Path, marker: &Path, on: bool) -> Result<bool, String> {
+    let previous = match std::fs::read_to_string(marker) {
+        Ok(p) => Some(p),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    if !on && previous.is_none() {
+        return Ok(false);
     }
+    let dir = dir.to_str().filter(|d| !d.contains(';')).ok_or("installation folder can't be represented in PATH")?;
+    let (path, expand) = read(root, key)?.unwrap_or_else(|| (String::new(), true));
+    let (new, owned) = edited(&path, dir, previous.as_deref(), on);
+    if let Some(value) = &new {
+        write(root, key, value, expand)?;
+    }
+    if owned && previous.as_deref() != Some(dir) {
+        crate::paths::write_atomic(marker, dir.as_bytes(), true).map_err(|e| e.to_string())?;
+    } else if !owned && previous.is_some() {
+        std::fs::remove_file(marker).map_err(|e| e.to_string())?;
+    }
+    Ok(new.is_some())
 }
 
 /// Follow `[startup] path` (off the UI thread).
@@ -104,20 +117,22 @@ pub fn apply(on: bool) {
         return;
     }
     let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return };
-    let previous = std::fs::read_to_string(remembered_file()).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    match apply_in(HKEY_CURRENT_USER, ENVIRONMENT, &dir, previous.as_deref(), on) {
-        Ok(changed) => {
-            if on {
-                let _ = std::fs::create_dir_all(crate::paths::local_dir());
-                let _ = std::fs::write(remembered_file(), dir.to_string_lossy().as_bytes());
-            } else if previous.is_some() {
-                let _ = std::fs::remove_file(remembered_file());
-            }
-            if changed {
-                log::info!("path: {} {}", if on { "added" } else { "removed" }, dir.display());
-                announce();
-            }
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap();
+    if crate::config::with(|c| c.startup.path) != on {
+        return;
+    }
+    let local = crate::paths::local_dir();
+    if on && let Err(e) = std::fs::create_dir_all(&local) {
+        log::warn!("path: {e}");
+        return;
+    }
+    match apply_in(HKEY_CURRENT_USER, ENVIRONMENT, &dir, &local.join("path-owned.txt"), on) {
+        Ok(true) => {
+            log::info!("path: updated for {}", dir.display());
+            announce();
         }
+        Ok(false) => {}
         Err(e) => log::warn!("path: {e}"),
     }
 }
@@ -129,35 +144,80 @@ mod tests {
     #[test]
     fn adds_once_and_keeps_the_rest() {
         let p = r"C:\Windows;%USERPROFILE%\bin";
-        assert_eq!(edited(p, r"D:\Tools\Vijver", None, true).as_deref(), Some(r"C:\Windows;%USERPROFILE%\bin;D:\Tools\Vijver"));
-        assert_eq!(edited(r"C:\Windows;d:\tools\vijver\", r"D:\Tools\Vijver", None, true), None);
-        assert_eq!(edited("", r"D:\Vijver", None, true).as_deref(), Some(r"D:\Vijver"));
+        assert_eq!(edited(p, r"D:\Tools\Vijver", None, true), (Some(r"C:\Windows;%USERPROFILE%\bin;D:\Tools\Vijver".into()), true));
+        assert_eq!(edited(r"C:\Windows;d:\tools\vijver\", r"D:\Tools\Vijver", None, true), (None, false));
+        assert_eq!(edited("", r"D:\Vijver", None, true), (Some(r"D:\Vijver".into()), true));
     }
 
     #[test]
     fn follows_a_moved_folder_and_removes_on_off() {
         let p = r"C:\Windows;C:\Old\Vijver;C:\Other";
-        assert_eq!(edited(p, r"D:\New\Vijver", Some(r"C:\Old\Vijver"), true).as_deref(), Some(r"C:\Windows;C:\Other;D:\New\Vijver"));
-        assert_eq!(edited(r"C:\Windows;D:\Vijver;;C:\Other", r"D:\Vijver", None, false).as_deref(), Some(r"C:\Windows;C:\Other"));
-        assert_eq!(edited(r"C:\Windows", r"D:\Vijver", None, false), None);
+        assert_eq!(edited(p, r"D:\New\Vijver", Some(r"C:\Old\Vijver"), true), (Some(r"C:\Windows;C:\Other;D:\New\Vijver".into()), true));
+        assert_eq!(edited(p, r"C:\Other", Some(r"C:\Old\Vijver"), true), (Some(r"C:\Windows;C:\Other".into()), false));
+        let p = r"C:\Windows;D:\Vijver;;C:\Other";
+        assert_eq!(edited(p, r"D:\Vijver", None, false), (None, false));
+        assert_eq!(edited(p, r"D:\Vijver", Some(r"D:\Vijver"), false), (Some(r"C:\Windows;;C:\Other".into()), false));
+        assert_eq!(edited(r"C:\Tools;C:\Tools", r"C:\Tools", Some(r"C:\Tools"), false), (Some(r"C:\Tools".into()), false));
+    }
+
+    struct TestKey(String);
+
+    impl Drop for TestKey {
+        fn drop(&mut self) {
+            // SAFETY: this test creates a unique key with no subkeys.
+            unsafe {
+                let _ = windows::Win32::System::Registry::RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(self.0.as_str()));
+            }
+        }
+    }
+
+    fn test_key(temp: &Path) -> TestKey {
+        TestKey(format!(r"Software\{}", temp.file_name().unwrap().to_string_lossy()))
     }
 
     #[test]
-    fn writes_the_registry_value() {
-        // A key of its own under HKCU\Software, removed afterwards: the user's Path
-        // isn't touched.
-        let key = r"Software\VijverPathTest";
+    fn owns_only_the_registry_entry_it_added() {
+        let temp = crate::paths::TestDir::new();
+        let marker = temp.join("path-owned.txt");
+        let test = test_key(&temp);
+        let key = &test.0;
         let root = HKEY_CURRENT_USER;
+        let dir = Path::new(r"D:\Vijver");
         write(root, key, r"C:\Windows;%USERPROFILE%\bin", true).unwrap();
-        assert!(apply_in(root, key, Path::new(r"D:\Vijver"), None, true).unwrap());
-        assert_eq!(read(root, key), Some((r"C:\Windows;%USERPROFILE%\bin;D:\Vijver".to_string(), true)));
-        assert!(!apply_in(root, key, Path::new(r"D:\Vijver"), None, true).unwrap());
-        assert!(apply_in(root, key, Path::new(r"D:\Vijver"), None, false).unwrap());
-        assert_eq!(read(root, key).map(|r| r.0).as_deref(), Some(r"C:\Windows;%USERPROFILE%\bin"));
-        // SAFETY: removes the test key made above.
-        unsafe {
-            let _ = windows::Win32::System::Registry::RegDeleteTreeW(root, &HSTRING::from(key));
-            let _ = windows::Win32::System::Registry::RegDeleteKeyW(root, &HSTRING::from(key));
+        assert!(apply_in(root, key, dir, &marker, true).unwrap());
+        assert_eq!(read(root, key).unwrap(), Some((r"C:\Windows;%USERPROFILE%\bin;D:\Vijver".to_string(), true)));
+        assert!(!apply_in(root, key, dir, &marker, true).unwrap());
+        assert!(apply_in(root, key, dir, &marker, false).unwrap());
+        assert_eq!(read(root, key).unwrap().unwrap().0, r"C:\Windows;%USERPROFILE%\bin");
+        assert!(!marker.exists());
+
+        write(root, key, r"C:\Other;D:\Vijver", false).unwrap();
+        for on in [false, true, false] {
+            assert!(!apply_in(root, key, dir, &marker, on).unwrap());
+            assert!(!marker.exists());
         }
+        assert_eq!(read(root, key).unwrap(), Some((r"C:\Other;D:\Vijver".into(), false)));
+    }
+
+    #[test]
+    fn missing_path_is_created_but_failed_reads_never_overwrite_it() {
+        use windows::Win32::System::Registry::REG_DWORD;
+        let temp = crate::paths::TestDir::new();
+        let marker = temp.join("path-owned.txt");
+        let test = test_key(&temp);
+        let key = test.0.as_str();
+        let root = HKEY_CURRENT_USER;
+        let dir = Path::new(r"D:\Vijver");
+        assert_eq!(read(root, key).unwrap(), None);
+        assert!(apply_in(root, key, dir, &marker, true).unwrap());
+        assert_eq!(read(root, key).unwrap(), Some((r"D:\Vijver".into(), true)));
+        // SAFETY: an unsupported value type in this test's private key.
+        unsafe {
+            let value = 42u32.to_le_bytes();
+            RegSetKeyValueW(root, &HSTRING::from(key), &HSTRING::from("Path"), REG_DWORD.0, Some(value.as_ptr().cast()), 4).ok().unwrap();
+        }
+        assert!(apply_in(root, key, Path::new(r"D:\New"), &marker, true).is_err());
+        assert!(read(root, key).is_err());
+        assert_eq!(std::fs::read_to_string(marker).unwrap(), r"D:\Vijver");
     }
 }

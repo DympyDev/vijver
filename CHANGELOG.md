@@ -4,6 +4,12 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Fixed
+- On a fresh install, Vijver creates the settings file and widget folders before it starts watching them. Settings work from the first launch.
+- Vijver validates settings before replacing `config.toml` in one operation. If a save or reload fails, Settings shows a warning and the last working settings stay active.
+- Turning off **Add Vijver to PATH** now removes only a folder Vijver can confirm it added. If Windows can't read the existing PATH, Vijver leaves it alone.
+- A failed widget update restores the previous version. If Windows also blocks the restore, Vijver keeps the backup and tells you where to find it.
+
 ## [0.12.3] - 2026-12-09
 
 ### Fixed

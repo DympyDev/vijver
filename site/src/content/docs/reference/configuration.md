@@ -26,7 +26,9 @@ The log is `%LOCALAPPDATA%\vijver\logs\vijver.log`.
 
 ## config.toml
 
-A setting you never changed isn't written, and Vijver uses its default. A value of the wrong type (a typo) also falls back to the default.
+Vijver uses the default for any setting you leave out. If it can't read a change, for example because a value has the wrong type, it keeps the last working settings for this session. Click the warning in Settings to open `config.toml`, fix the problem and save again.
+
+If the file is already invalid when Vijver starts, the interface uses defaults and Vijver leaves your Windows startup and PATH entries alone until it can read a valid file.
 
 ```toml
 theme = "unthemed"          # a bundled theme (unthemed, light, dark, sepia, grayscale) or one of yours

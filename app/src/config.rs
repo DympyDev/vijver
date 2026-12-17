@@ -5,6 +5,7 @@ use crate::{hub, paths};
 use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -435,25 +436,45 @@ fn parse(text: &str) -> Result<Config, String> {
     Ok(cfg)
 }
 
-fn load() -> Config {
-    let path = paths::config_file();
-    match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|s| parse(&s)) {
-        Ok(cfg) => cfg,
-        Err(e) => {
-            log::warn!("config {}: {e}; using defaults", path.display());
-            Config::default()
+const INITIAL: &str = "# Vijver settings. Changes apply when you save this file.\n\
+                       # https://vijver-shell.app/reference/configuration/\n";
+
+fn prepare(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join("config.toml");
+    if !path.try_exists()? {
+        match paths::write_atomic(&path, INITIAL.as_bytes(), false) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
         }
     }
+    for folder in ["widgets", "themes", "widget-data"] {
+        std::fs::create_dir_all(dir.join(folder))?;
+    }
+    Ok(())
 }
 
 pub fn init() {
-    hub::publish("config", &load());
-    std::thread::spawn(move || {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let Ok(mut watcher) = notify::recommended_watcher(tx) else { return };
-        if watcher.watch(&paths::config_dir(), RecursiveMode::NonRecursive).is_err() {
+    let dir = paths::config_dir();
+    if let Err(e) = prepare(&dir) {
+        log::warn!("can't prepare {}: {e}", dir.display());
+    }
+    // Subscribe before reading so even a save during startup is observed.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let watcher = notify::recommended_watcher(tx).and_then(|mut w| {
+        w.watch(&dir, RecursiveMode::NonRecursive)?;
+        Ok(w)
+    });
+    reload();
+    let watcher = match watcher {
+        Ok(w) => w,
+        Err(e) => {
+            log::warn!("can't watch {}: {e}", dir.display());
             return;
         }
+    };
+    std::thread::spawn(move || {
+        let _watcher = watcher;
         while let Ok(event) = rx.recv() {
             let Ok(event) = event else { continue };
             // Widget consent (another Vijver, a debug build, may change it too).
@@ -466,7 +487,9 @@ pub fn init() {
             }
             // Editors save in several steps: settle first.
             std::thread::sleep(Duration::from_millis(120));
-            while rx.try_recv().is_ok() {}
+            if rx.try_iter().flatten().any(|e| e.paths.iter().any(|p| p.file_name().is_some_and(|n| n == "widget-consent.json"))) {
+                crate::widgets::publish_consents();
+            }
             reload();
         }
     });
@@ -476,10 +499,28 @@ pub fn init() {
 /// reload` for when a change didn't reach it, as on some network drives). Everything that
 /// depends on it follows the published config: the theme, the launcher hotkey, autostart.
 pub fn reload() {
-    let next = load();
-    if hub::get::<Config>("config").as_ref() != Some(&next) {
-        log::info!("config reloaded");
-        hub::publish("config", &next);
+    let _guard = EDIT_LOCK.lock().unwrap();
+    let result = std::fs::read_to_string(paths::config_file()).map_err(|e| e.to_string()).and_then(|s| parse(&s));
+    let _ = publish_result(result);
+}
+
+/// An unreadable or invalid file never replaces the last good snapshot. With no
+/// snapshot yet the UI has defaults, but PATH and autostart wait for a valid file.
+fn publish_result(result: Result<Config, String>) -> Result<(), String> {
+    match result {
+        Ok(next) => {
+            if hub::get::<Config>("config").as_ref() != Some(&next) {
+                log::info!("config reloaded");
+                hub::publish("config", &next);
+            }
+            hub::publish("config-error", &String::new());
+            Ok(())
+        }
+        Err(e) => {
+            log::warn!("config.toml: {e}");
+            hub::publish("config-error", &e);
+            Err(e)
+        }
     }
 }
 
@@ -502,15 +543,17 @@ static EDIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// each write the whole file and lose the other's), then publish it.
 pub fn edit(f: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<(), String>) -> Result<(), String> {
     let _guard = EDIT_LOCK.lock().unwrap();
-    let path = paths::config_file();
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    publish_result(edit_file(&paths::config_file(), f))
+}
+
+fn edit_file(path: &Path, f: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<(), String>) -> Result<Config, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
     f(&mut doc)?;
     let out = doc.to_string();
-    std::fs::write(&path, &out).map_err(|e| e.to_string())?;
-    let next = parse(&out).unwrap_or_else(|_| load());
-    hub::publish("config", &next);
-    Ok(())
+    let next = parse(&out)?;
+    paths::write_atomic(path, out.as_bytes(), true).map_err(|e| e.to_string())?;
+    Ok(next)
 }
 
 /// Set a dotted key in `doc`, keeping a trailing comment on its line.
@@ -595,6 +638,119 @@ pub fn use_profile(name: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The watcher runs for the life of the process. Give each test a private
+    // hub and APPDATA without changing the environment of any concurrent test.
+    fn in_private_process() -> bool {
+        const CHILD: &str = "VIJVER_TEST_CONFIG_DIR";
+        if let Some(dir) = std::env::var_os(CHILD) {
+            assert_eq!(Some(dir), std::env::var_os("APPDATA"));
+            assert!(!paths::config_dir().exists());
+            return true;
+        }
+        let temp = paths::TestDir::new();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .env(CHILD, temp.as_os_str())
+            .env("APPDATA", temp.as_os_str())
+            .env_remove("VIJVER_EXTRA_CARDS")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(temp.join("vijver/config.toml").is_file());
+        false
+    }
+
+    #[test]
+    fn invalid_startup_does_not_publish_default_registry_settings() {
+        if !in_private_process() {
+            return;
+        }
+        std::fs::create_dir_all(paths::config_dir()).unwrap();
+        let invalid = "theme = 123\n[startup]\npath = true\n";
+        std::fs::write(paths::config_file(), invalid).unwrap();
+        init();
+        assert_eq!(std::fs::read_to_string(paths::config_file()).unwrap(), invalid);
+        assert!(hub::get::<Config>("config").is_none());
+        assert!(hub::get::<String>("config-error").is_some_and(|e| !e.is_empty()));
+        std::fs::write(paths::config_file(), "[startup]\npath = true\n").unwrap();
+        reload();
+        assert!(current().startup.path);
+        assert_eq!(hub::get::<String>("config-error").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn first_run_watches_edits_and_preserves_last_good_settings() {
+        if !in_private_process() {
+            return;
+        }
+        let path = paths::config_file();
+        init();
+        assert!(paths::widgets_dir().is_dir());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), INITIAL);
+        assert_eq!(hub::get::<Config>("config"), Some(Config::default()));
+        set_string("theme", "sepia").unwrap();
+        prepare(&paths::config_dir()).unwrap();
+        assert_eq!(parse(&std::fs::read_to_string(&path).unwrap()).unwrap().theme, "sepia");
+
+        let wait_for = |condition: fn() -> bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !condition() {
+                assert!(std::time::Instant::now() < deadline, "config watcher timed out");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let good = "theme = 'dark'\n[startup]\nautostart = true\npath = true\n";
+        std::fs::write(&path, good).unwrap();
+        wait_for(|| current().theme == "dark");
+        let before = current();
+        assert!(before.startup.autostart && before.startup.path);
+        std::fs::write(&path, format!("{good}[feedback]\nenabled = 'bad'\n")).unwrap();
+        wait_for(|| hub::get::<String>("config-error").is_some_and(|e| !e.is_empty()));
+        assert_eq!(current(), before);
+        assert!(set_string("theme", "light").is_err());
+        assert_eq!(current(), before);
+        std::fs::write(&path, "[").unwrap();
+        reload();
+        assert_eq!(current(), before);
+        std::fs::remove_file(&path).unwrap();
+        reload();
+        assert_eq!(current(), before);
+        std::fs::write(&path, "theme = 'light'\n").unwrap();
+        wait_for(|| current().theme == "light" && hub::get::<String>("config-error").is_some_and(|e| e.is_empty()));
+    }
+
+    #[test]
+    fn validates_before_replacing_and_never_treats_a_read_error_as_empty() {
+        let dir = paths::TestDir::new();
+        let path = dir.join("config.toml");
+        let original = "theme = 'light' # keep this\n";
+        std::fs::write(&path, original).unwrap();
+        assert!(paths::write_atomic(&path, INITIAL.as_bytes(), false).is_err());
+        assert!(edit_file(&path, |doc| put(doc, "startup.path", toml_edit::value("oops"))).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        let next = edit_file(&path, |doc| put(doc, "theme", toml_edit::value("dark"))).unwrap();
+        assert_eq!(next.theme, "dark");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("# keep this"));
+        std::fs::write(&path, [0xff]).unwrap();
+        assert!(edit_file(&path, |_| panic!("edit ran after a read error")).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), [0xff]);
+    }
+
+    #[test]
+    fn blocked_atomic_replace_preserves_original_and_cleans_up() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        let dir = paths::TestDir::new();
+        let path = dir.join("config.toml");
+        let original = "theme = 'sepia'\n";
+        std::fs::write(&path, original).unwrap();
+        // Allow direct writes but prevent the final rename.
+        let _lock = std::fs::OpenOptions::new().read(true).share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0).open(&path).unwrap();
+        assert!(edit_file(&path, |doc| put(doc, "theme", toml_edit::value("light"))).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 1);
+    }
 
     #[test]
     fn links_workspaces_to_profiles() {

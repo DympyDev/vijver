@@ -21,7 +21,9 @@ Turn on **Settings → System → Start with Windows**. It registers the copy yo
 
 ## From a terminal
 
-Turn on **Settings → System → Add Vijver to PATH** to type `vijver …` in any new terminal (`vijver ipc …` to control it, `vijver widget …` to [make widgets](/build/make-a-widget/)). It adds Vijver's folder to your user `PATH` (no admin needed) and follows the folder when you move it; off takes it out again. Without it, run `.\vijver …` in Vijver's folder.
+Turn on **Settings → System → Add Vijver to PATH** to type `vijver …` in any new terminal (`vijver ipc …` to control it, `vijver widget …` to [make widgets](/build/make-a-widget/)). Without it, run `.\vijver …` in Vijver's folder.
+
+Vijver adds its folder to your user `PATH` if needed. When you move Vijver or turn the option off, it removes only entries it can confirm it added. Entries already present when you upgrade from 0.12.3 or earlier stay in place, because those versions recorded the folder even if you added it yourself.
 
 ## Notifications
 
@@ -40,6 +42,6 @@ Then allow notification access when Windows asks, or in **Settings → System �
 
 ## Uninstall
 
-1. Turn off **Settings → System → Start with Windows**, then quit Vijver: `vijver ipc app quit` in a terminal in its folder.
+1. In **Settings → System**, turn off **Start with Windows** and **Add Vijver to PATH**. Then quit Vijver by running `vijver ipc app quit` in a terminal in its folder.
 2. If you registered the package: `pwsh .\identity.ps1 -Remove` in Vijver's folder.
 3. Delete Vijver's folder, and `%APPDATA%\vijver` and `%LOCALAPPDATA%\vijver` if you don't want to keep your settings.

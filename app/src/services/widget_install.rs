@@ -270,10 +270,11 @@ pub fn inspect(zip: &Path) -> Result<Inspection, String> {
 // ---------- installing and removing ----------
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for e in std::fs::read_dir(from)?.flatten() {
+    std::fs::create_dir(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
         let target = to.join(e.file_name());
-        if e.path().is_dir() {
+        if e.file_type()?.is_dir() {
             copy_dir(&e.path(), &target)?;
         } else {
             std::fs::copy(e.path(), target)?;
@@ -282,9 +283,51 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Move a folder, copying when it has to cross drives.
-fn move_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::rename(from, to).or_else(|_| copy_dir(from, to).and_then(|_| std::fs::remove_dir_all(from)))
+/// Only same-volume renames touch the installed widget. A failed restore leaves
+/// the complete backup outside both the widget search path and startup cleanup.
+fn replace_widget(target: &Path, backup: &Path, place: impl FnOnce() -> std::io::Result<()>) -> Result<(), String> {
+    std::fs::rename(target, backup).map_err(|e| format!("couldn't move the installed version aside: {e}"))?;
+    if let Err(e) = place() {
+        if let Err(restore) = std::fs::rename(backup, target) {
+            let message = format!("Couldn't install ({e}) or restore ({restore}). The previous widget is at {}", backup.display());
+            log::error!("{message}");
+            return Err(message);
+        }
+        return Err(format!("couldn't install: {e}. Restored the previous version."));
+    }
+    if let Err(e) = std::fs::remove_dir_all(backup) {
+        log::warn!("widgets: couldn't clean up {}: {e}", backup.display());
+    }
+    Ok(())
+}
+
+fn install_into(staged: &Staged, target: &Path, replacing: bool, work: &Path) -> Result<(), String> {
+    std::fs::create_dir(work).map_err(|e| e.to_string())?;
+    let ready = work.join("new");
+    let result = (|| {
+        // Roaming and local app data may be on different drives. Finish the
+        // entire copy and check it before moving the working version aside.
+        std::fs::rename(&staged.root, &ready)
+            .or_else(|_| copy_dir(&staged.root, &ready))
+            .map_err(|e| format!("couldn't prepare the widget: {e}"))?;
+        if check(&ready)?.0 != staged.id {
+            return Err("the staged widget's id changed".into());
+        }
+        let place = || std::fs::rename(&ready, target);
+        if replacing {
+            replace_widget(target, &work.join("previous"), place)
+        } else {
+            place().map_err(|e| format!("couldn't install: {e}"))
+        }
+    })();
+    cleanup_install(work);
+    result
+}
+
+fn cleanup_install(work: &Path) {
+    let _ = std::fs::remove_dir_all(work.join("new"));
+    // Non-recursive so a retained backup always survives.
+    let _ = std::fs::remove_dir(work);
 }
 
 /// Install a staged widget (replacing its installed version); its id. Blocking.
@@ -294,22 +337,9 @@ pub fn install(token: &str) -> Result<String, String> {
     std::fs::create_dir_all(&widgets).map_err(|e| e.to_string())?;
     let old = installed_folder(&staged.id);
     let target = old.clone().unwrap_or_else(|| widgets.join(&staged.id));
-    let backup = staged.base.with_extension("previous");
-    let result = (|| {
-        if let Some(old) = &old {
-            move_dir(old, &backup).map_err(|e| format!("couldn't move the installed version aside: {e}"))?;
-        }
-        if let Err(e) = move_dir(&staged.root, &target) {
-            // Put the installed version back.
-            if old.is_some() {
-                let _ = move_dir(&backup, &target);
-            }
-            return Err(format!("couldn't install: {e}"));
-        }
-        Ok(())
-    })();
+    let work = crate::paths::config_dir().join(format!("widget-install-{}-{token}", staged.id));
+    let result = install_into(&staged, &target, old.is_some(), &work);
     let _ = std::fs::remove_dir_all(&staged.base);
-    let _ = std::fs::remove_dir_all(&backup);
     result?;
     log::info!("widgets: installed {} into {}", staged.id, target.display());
     changed();
@@ -677,6 +707,66 @@ pub fn init() {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn failed_install_restores_the_complete_old_folder() {
+        let dir = crate::paths::TestDir::new();
+        let target = dir.join("installed");
+        let backup = dir.join("previous");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("old.txt"), "working").unwrap();
+        let result = replace_widget(&target, &backup, || std::fs::rename(dir.join("missing"), &target));
+        assert!(result.is_err());
+        assert_eq!(std::fs::read_to_string(target.join("old.txt")).unwrap(), "working");
+        assert!(!backup.exists());
+    }
+
+    #[test]
+    fn blocked_restore_keeps_and_reports_the_backup_without_merging() {
+        let dir = crate::paths::TestDir::new();
+        let target = dir.join("installed");
+        let work = dir.join("transaction");
+        let backup = work.join("previous");
+        std::fs::create_dir_all(work.join("new")).unwrap();
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("old.txt"), "working").unwrap();
+        let error = replace_widget(&target, &backup, || {
+            // Something else claimed the destination after the first rename.
+            std::fs::create_dir(&target)?;
+            std::fs::write(target.join("other.txt"), "unrelated")?;
+            Err(std::io::Error::other("placement failed"))
+        }).unwrap_err();
+        cleanup_install(&work);
+        assert!(!work.join("new").exists());
+        assert!(error.contains(&backup.display().to_string()));
+        assert_eq!(std::fs::read_to_string(backup.join("old.txt")).unwrap(), "working");
+        assert_eq!(std::fs::read_to_string(target.join("other.txt")).unwrap(), "unrelated");
+        assert!(!target.join("old.txt").exists());
+    }
+
+    #[test]
+    fn prepares_before_replacing_and_cleans_up_only_on_success() {
+        let dir = crate::paths::TestDir::new();
+        let target = dir.join("installed");
+        let work = dir.join("transaction");
+        let staged = Staged { base: dir.join("staging"), root: dir.join("staging/new"), id: "sample".into() };
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("old.txt"), "working").unwrap();
+        let prepare = |id: &str| {
+            std::fs::create_dir_all(&staged.root).unwrap();
+            std::fs::write(staged.root.join("widget.json"), serde_json::json!({"id": id, "name": "Sample"}).to_string()).unwrap();
+            std::fs::write(staged.root.join("index.tsx"), "new").unwrap();
+        };
+        prepare("different");
+        assert!(install_into(&staged, &target, true, &work).is_err());
+        assert_eq!(std::fs::read_to_string(target.join("old.txt")).unwrap(), "working");
+        assert!(!work.exists());
+        prepare("sample");
+        install_into(&staged, &target, true, &work).unwrap();
+        assert!(!target.join("old.txt").exists());
+        assert_eq!(std::fs::read_to_string(target.join("index.tsx")).unwrap(), "new");
+        assert!(!work.exists());
+    }
 
     fn make_zip(path: &Path, entries: &[(&str, &[u8])]) {
         let mut z = zip::ZipWriter::new(std::fs::File::create(path).unwrap());

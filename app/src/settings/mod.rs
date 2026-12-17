@@ -692,6 +692,17 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
             .child(font(text(" › ")).opacity(0.3));
     }
     let heading = heading.child(font(text(SharedString::from(title))).flex_shrink(1.0).number_of_lines(1));
+    let error = hub::subscribe::<String>("config-error");
+    let warning = ui(move || {
+        let message = error.get().unwrap_or_default();
+        SharedString::from(format!("Couldn't apply config.toml. Click to open the file.\n{}", message.lines().next().unwrap_or("")))
+    }, 13.0)
+    .text_color(tok(|t| t.status_danger))
+    .px(px(30.0))
+    .pb(px(10.0))
+    .number_of_lines(2)
+    .on_press(|| navigate("vijver:config"))
+    .hide_if(move || error.get().is_none_or(|e| e.is_empty()));
     view()
         .w(px(if matches!(page, "theme-editor" | "sidebar") { 900.0 } else { 580.0 }))
         .max_h(px(full_height))
@@ -707,6 +718,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         // Clicks inside the modal don't reach the dim (which closes).
         .on_press(|| {})
         .child(heading)
+        .child(warning)
         .child(scroll().element_ref(&scroller).flex_shrink(1.0).child(view().pb(px(30.0)).child(content)))
         // The outline, a layer of its own under the close button (a view's own border
         // draws over its children, so it ran through the button).

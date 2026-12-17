@@ -149,8 +149,8 @@ fn main() -> impl std::process::Termination {
     // A launch that will only hand its command line to the running instance starts
     // nothing (`lwm subscribe` and the other helpers would outlive it).
     if !ipc::running() {
-        services::apps::init();
         config::init();
+        services::apps::init();
         services::first_party::adopt_claude_hooks();
         services::appmode::init();
         services::wm::init();
