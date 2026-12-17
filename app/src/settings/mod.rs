@@ -11,6 +11,7 @@
 //! Information, and the theme editor (from the theme grid).
 
 pub(crate) mod controls;
+pub(crate) mod diagnostics;
 mod derive;
 mod editor;
 mod pages;
@@ -101,6 +102,7 @@ pub fn page_name(name: &str) -> Option<&'static str> {
         "sidebar" => "sidebar",
         "system" => "system",
         "information" => "information",
+        "diagnostics" => "diagnostics",
         "updates" => "updates",
         "theme-editor" => "theme-editor",
         _ => return None,
@@ -585,7 +587,10 @@ fn sidebar_profiles() -> View {
 fn updates_badge() -> View {
     let installs = hub::subscribe::<InstallsState>("installs");
     let u = move || installs.get().map(|s| s.updates).unwrap_or_default();
-    let status = move || u().status;
+    let status = move || {
+        let updates = u();
+        if updates.check == crate::services::installs::Check::Checking { "checking".into() } else { updates.status }
+    };
     let hovered = signal(false);
     let frame = signal(0usize);
     set_interval(Duration::from_millis(500), move || {
@@ -599,6 +604,8 @@ fn updates_badge() -> View {
         SharedString::from(match status().as_str() {
             "available" if u().packages.len() > 1 => format!("{} updates available", u().packages.len()),
             "available" => "Update available".into(),
+            "checking" => "Checking app updates…".into(),
+            "check-failed" => "App update check failed".into(),
             "updating" => "Updating".into(),
             "complete" => "Update complete".into(),
             "restart" => if hovered.get() { "Click to restart".into() } else { "Restart recommended".into() },
@@ -624,7 +631,7 @@ fn updates_badge() -> View {
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .on_press(move || match status().as_str() {
             // The list first: choose which apps to update there.
-            "available" => open_page("updates"),
+            "available" | "checking" | "check-failed" => open_page("updates"),
             "complete" => crate::services::installs::updates_acknowledge(),
             "restart" => session("restart"),
             _ => {}
@@ -644,6 +651,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         "appearance" => "Appearance".into(),
         "system" => "System".into(),
         "information" => "Information".into(),
+        "diagnostics" => "Diagnostics".into(),
         "updates" => "Updates".into(),
         "sidebar" => "Sidebar".into(),
         "theme-editor" => "Theme editor".into(),
@@ -654,6 +662,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
     let parent = match page {
         "widget" => Some("Sidebar"),
         "theme-editor" => Some("Appearance"),
+        "diagnostics" => Some("Information"),
         _ => None,
     };
     let full_height = (height - 70.0).max(200.0);
@@ -665,6 +674,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         }
         "system" => pages::system(navigate).into_element(),
         "information" => pages::information().into_element(),
+        "diagnostics" => diagnostics::page().into_element(),
         "updates" => pages::app_updates(|| close(false)).into_element(),
         // Below the title (82) and above the bottom padding (30).
         "sidebar" => sidebar::sidebar_page(open_widget, full_height - 112.0).into_element(),

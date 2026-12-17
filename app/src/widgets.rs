@@ -597,7 +597,7 @@ pub fn start(s: Start, container: HWND) -> Result<(), String> {
         log::info!("widget {name}: {}", text.chars().take(500).collect::<String>());
     });
     // Live hosts, for the backend's state; the last state reaches a view that starts late.
-    if let Some(state) = BACKEND_STATE.lock().unwrap().get(&s.name).cloned() {
+    if let Some(state) = last_backend_state(&s.name) {
         let _ = host.send("backend", state);
     }
     let channel = host.clone();
@@ -674,13 +674,33 @@ unsafe extern "system" fn keyboard_tick(_: HWND, _: u32, id: usize, _: u32) {
 /// Every live widget view's host channel: (unique view key, slot instance, widget name, channel).
 type SendEvent = Box<dyn Fn(&str, Value) + Send>;
 static HOSTS: std::sync::Mutex<Vec<(String, String, String, SendEvent)>> = std::sync::Mutex::new(Vec::new());
-/// Each widget's backend's last state, for views that start after it was sent.
-static BACKEND_STATE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Value>>> = std::sync::LazyLock::new(Default::default);
+/// Scope cached state to one backend run. A stopped process's stdout reader can
+/// still be draining when its successor starts under the very same widget id.
+struct BackendState {
+    run: u64,
+    last: Option<Value>,
+}
+
+static BACKEND_STATE: std::sync::LazyLock<std::sync::Mutex<HashMap<String, BackendState>>> = std::sync::LazyLock::new(Default::default);
+
+pub fn begin_backend(name: &str, run: u64) {
+    BACKEND_STATE.lock().unwrap().insert(name.to_string(), BackendState { run, last: None });
+}
+
+pub fn forget_backend(name: &str) {
+    BACKEND_STATE.lock().unwrap().remove(name);
+}
+
+fn last_backend_state(name: &str) -> Option<Value> {
+    BACKEND_STATE.lock().unwrap().get(name)?.last.clone()
+}
 
 /// A widget backend's `{"type":"state"}`: to every view of that widget, as the
 /// `backend` event (`host.on("backend", …)`). Any thread.
-pub fn backend_state(name: &str, data: Value) {
-    BACKEND_STATE.lock().unwrap().insert(name.to_string(), data.clone());
+pub fn backend_state(name: &str, run: u64, data: Value) {
+    let mut states = BACKEND_STATE.lock().unwrap();
+    let Some(state) = states.get_mut(name).filter(|s| s.run == run) else { return };
+    state.last = Some(data.clone());
     send_to_views(name, "backend", data);
 }
 
@@ -1408,6 +1428,22 @@ pub fn installed() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_backend_messages_do_not_reach_a_replacement_widget() {
+        let name = "test-backend-state";
+        begin_backend(name, 1);
+        backend_state(name, 1, json!("first"));
+        assert_eq!(last_backend_state(name), Some(json!("first")));
+        forget_backend(name);
+        backend_state(name, 1, json!("after stop"));
+        assert_eq!(last_backend_state(name), None);
+        begin_backend(name, 2);
+        backend_state(name, 2, json!("second"));
+        backend_state(name, 1, json!("late"));
+        assert_eq!(last_backend_state(name), Some(json!("second")));
+        forget_backend(name);
+    }
 
     #[test]
     fn finds_the_default_export() {

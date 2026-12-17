@@ -787,11 +787,13 @@ pub fn system(navigate: impl Fn(&'static str) + Copy + 'static) -> View {
 /// a checkbox (all ticked at first), and Update for the ticked ones. `close` closes
 /// Settings when the update starts; its progress shows on the Installs card.
 pub fn app_updates(close: impl Fn() + Copy + 'static) -> View {
-    use crate::services::installs::{InstallsState, Package};
+    use crate::services::installs::{Check, InstallsState, Package};
     use std::collections::HashSet;
     let installs = hub::subscribe::<InstallsState>("installs");
     let packages = move || installs.get().map(|s| s.updates.packages).unwrap_or_default();
     let updating = move || installs.get().is_some_and(|s| s.updates.status == "updating");
+    let checking = move || installs.with(|s| s.as_ref().is_some_and(|s| s.updates.check == Check::Checking));
+    let error = move || installs.with(|s| s.as_ref().and_then(|s| s.updates.error()).unwrap_or_default().to_owned());
     // The ones left out: an app winget finds later starts ticked.
     let skipped = signal(HashSet::<String>::new());
     let chosen = move || {
@@ -874,11 +876,7 @@ pub fn app_updates(close: impl Fn() + Copy + 'static) -> View {
                 .h(px(32.0))
                 .flex_row()
                 .items_center()
-                .child(ui(move || SharedString::from(match packages().len() {
-                    0 => "Every app is up to date".to_string(),
-                    1 => "1 app has an update".to_string(),
-                    n => format!("{n} apps have an update"),
-                }), 13.0).font_weight(FontWeight::MEDIUM).opacity(0.6).flex_1())
+                .child(ui(move || SharedString::from(installs.get().unwrap_or_default().updates.summary()), 13.0).font_weight(FontWeight::MEDIUM).opacity(0.6).flex_1())
                 .child(
                     ui(move || SharedString::from(if all_chosen() { "Select none" } else { "Select all" }), 13.0)
                         .font_weight(FontWeight::MEDIUM)
@@ -893,6 +891,7 @@ pub fn app_updates(close: impl Fn() + Copy + 'static) -> View {
                         .hide_if(move || packages().len() < 2 || updating()),
                 ),
         )
+        .child(ui(move || SharedString::from(error()), 13.0).line_height(px(18.0)).text_color(tok(|t| t.status_danger)).hide_if(move || error().is_empty()))
         .child(each(packages, |p: &Package| p.id.clone(), move |p, _| row(p)))
         .child(
             view()
@@ -902,7 +901,7 @@ pub fn app_updates(close: impl Fn() + Copy + 'static) -> View {
                 .gap(px(10.0))
                 .child(
                     ui(
-                        move || SharedString::from(if updating() { "Updating…" } else { "One administrator prompt for the ticked apps; each shows its progress on the Installs card." }),
+                        move || SharedString::from(if updating() { "Updating…" } else if checking() || !error().is_empty() || packages().is_empty() { "" } else { "One administrator prompt for the ticked apps. Follow progress on the Installs card." }),
                         12.0,
                     )
                     .line_height(px(17.0))
@@ -911,7 +910,7 @@ pub fn app_updates(close: impl Fn() + Copy + 'static) -> View {
                 )
                 .child(pill("Check again", false, move || {
                     std::thread::spawn(|| crate::services::installs::updates_check());
-                }).hide_if(updating))
+                }).hide_if(move || updating() || checking()))
                 .child(
                     pill(
                         move || SharedString::from(match chosen().len() {
@@ -932,7 +931,7 @@ pub fn app_updates(close: impl Fn() + Copy + 'static) -> View {
                             });
                         },
                     )
-                    .hide_if(move || chosen().is_empty() || updating()),
+                    .hide_if(move || chosen().is_empty() || updating() || checking() || !error().is_empty()),
                 ),
         )
 }
@@ -977,6 +976,9 @@ pub fn information() -> View {
     }
     view()
         .gap(px(20.0))
+        .child(view().px(px(30.0)).gap(px(4.0))
+            .child(row(nav_row("Diagnostics", "Services and logs", true, || false, || super::open_page("diagnostics"))))
+            .child(row(nav_row("App updates", "winget", true, || false, || super::open_page("updates")))))
         .child(list)
         .child(updates())
         .child(

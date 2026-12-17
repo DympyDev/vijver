@@ -105,11 +105,14 @@ pub fn follow_hotkey(config: ReadSignal<Option<Config>>) {
     effect(move || {
         let wanted = wanted.get();
         if wanted.trim().is_empty() {
+            crate::hub::publish("overview-hotkey", &(String::new(), false));
             return;
         }
         let answer = register_global_shortcut(&wanted, toggle);
         spawn(async move {
-            if answer.await {
+            let registered = answer.await;
+            crate::hub::publish("overview-hotkey", &(wanted.clone(), registered));
+            if registered {
                 log::info!("overview hotkey: {wanted}");
             } else {
                 log::warn!("overview hotkey {wanted} unavailable (taken by another app, or not a keystroke)");

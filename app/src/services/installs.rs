@@ -15,7 +15,7 @@
 //!   row per package with its download progress. The batch runs in an elevated helper
 //!   (one UAC prompt), because machine-wide installers fail to upgrade otherwise.
 //!
-//! Publishes `installs` = { jobs, updates: { status, packages } }.
+//! Publishes `installs` = { jobs, updates: { status, check, packages, failures } }.
 
 use crate::hub as state;
 use serde::{Deserialize, Serialize};
@@ -52,7 +52,7 @@ pub struct Job {
     pub(crate) finished: Option<Instant>,
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Package {
     pub id: String,
@@ -64,11 +64,83 @@ pub struct Package {
 #[derive(Serialize, Clone, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Updates {
-    /// "" | "available" | "updating" | "complete" | "restart"
+    /// "" | "available" | "updating" | "complete" | "restart" | "check-failed"
     pub status: String,
+    pub check: Check,
     pub packages: Vec<Package>,
     /// The last failed upgrade of a package still listed, by its winget id.
     pub failures: std::collections::BTreeMap<String, Failure>,
+}
+
+/// A failed refresh leaves the previous packages and their failure details intact.
+#[derive(Serialize, Clone, PartialEq, Debug, Default)]
+pub enum Check {
+    #[default]
+    Idle,
+    Checking,
+    Ready,
+    Unavailable(String),
+    Failed(String),
+}
+
+impl Updates {
+    pub fn error(&self) -> Option<&str> {
+        match &self.check {
+            Check::Failed(e) | Check::Unavailable(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        match self.check {
+            Check::Idle => "No check yet".into(),
+            Check::Checking => "Checking for app updates…".into(),
+            Check::Failed(_) | Check::Unavailable(_) if !self.packages.is_empty() => "Check failed. Showing the last known list.".into(),
+            Check::Failed(_) => "Couldn't check for updates".into(),
+            Check::Unavailable(_) => "winget unavailable".into(),
+            Check::Ready => match self.packages.len() {
+                0 => "No updates found by winget".into(),
+                1 => "1 app has an update".into(),
+                n => format!("{n} apps have an update"),
+            },
+        }
+    }
+
+    fn select_batch(self, ids: &[String]) -> Result<Vec<Package>, String> {
+        if self.status == "updating" {
+            return Err("already updating".into());
+        }
+        if self.check != Check::Ready {
+            return Err("check for updates successfully before installing".into());
+        }
+        let packages: Vec<_> = self.packages.into_iter().filter(|p| ids.contains(&p.id)).collect();
+        if packages.is_empty() {
+            return Err("nothing to update".into());
+        }
+        Ok(packages)
+    }
+
+    fn finish_check(&mut self, result: Result<Vec<Package>, Check>, restart: bool) {
+        match result {
+            Ok(packages) => {
+                self.packages = packages;
+                self.failures.retain(|id, _| self.packages.iter().any(|p| &p.id == id));
+                self.check = Check::Ready;
+            }
+            Err(error) => self.check = error,
+        }
+        self.status = if restart {
+            "restart"
+        } else if self.error().is_some() {
+            "check-failed"
+        } else if !self.packages.is_empty() {
+            "available"
+        } else if self.status == "complete" {
+            "complete"
+        } else {
+            ""
+        }.into();
+    }
 }
 
 #[derive(Serialize, Clone, PartialEq, Default)]
@@ -191,10 +263,22 @@ fn visible_lines(raw: &str) -> Vec<String> {
 
 /// Parse `winget upgrade`'s table by the header's column starts (the header words
 /// are localised, the layout isn't).
-fn parse_upgrades(raw: &str) -> Vec<Package> {
+fn parse_upgrades(raw: &str) -> Result<Vec<Package>, Check> {
     let lines = visible_lines(raw);
-    let Some(rule) = lines.iter().position(|l| l.len() > 20 && l.chars().all(|c| c == '-')) else { return vec![] };
-    let Some(header) = rule.checked_sub(1).and_then(|i| lines.get(i)) else { return vec![] };
+    let malformed = || Check::Failed(format!("Couldn't read the winget update list. {}", detail(raw)));
+    let Some(rule) = lines.iter().position(|l| l.len() > 20 && l.chars().all(|c| c == '-')) else {
+        // Never interpret arbitrary text (or no output) as a successful empty check.
+        let mut empty = false;
+        for line in lines.iter().filter(|line| worth_keeping(line)) {
+            match line.trim() {
+                "No packages need an update." | "No available upgrade found." |
+                "No newer package versions are available from the configured sources." => empty = true,
+                other => return Err(Check::Failed(format!("Couldn't read the winget update list. {}", other.chars().take(240).collect::<String>()))),
+            }
+        }
+        return if empty { Ok(Vec::new()) } else { Err(malformed()) };
+    };
+    let header = rule.checked_sub(1).and_then(|i| lines.get(i)).ok_or_else(malformed)?;
     let chars: Vec<char> = header.chars().collect();
     let mut starts = vec![];
     for (i, c) in chars.iter().enumerate() {
@@ -203,7 +287,7 @@ fn parse_upgrades(raw: &str) -> Vec<Package> {
         }
     }
     if starts.len() < 4 {
-        return vec![];
+        return Err(malformed());
     }
     let cell = |row: &[char], k: usize| -> String {
         let from = starts[k].min(row.len());
@@ -220,20 +304,71 @@ fn parse_upgrades(raw: &str) -> Vec<Package> {
             break;
         }
         let p = Package { name: cell(&row, 0), id: cell(&row, 1), version: cell(&row, 2), available: cell(&row, 3) };
-        if !p.id.is_empty() && !p.id.contains(' ') {
-            out.push(p);
+        if p.name.is_empty() || p.id.is_empty() || p.id.contains([' ', '…']) || p.version.is_empty() || p.available.is_empty() {
+            return Err(malformed());
         }
+        out.push(p);
     }
-    out
+    if out.is_empty() { Err(malformed()) } else { Ok(out) }
 }
 
-fn list_upgrades() -> Option<Vec<Package>> {
-    let out = winget()
-        .args(["upgrade", "--accept-source-agreements", "--disable-interactivity"])
-        .stdout(Stdio::piped())
-        .output()
-        .ok()?;
-    Some(parse_upgrades(&String::from_utf8_lossy(&out.stdout)))
+fn detail(raw: &str) -> String {
+    visible_lines(raw).iter().rev().find(|line| worth_keeping(line))
+        .map(|line| line.trim().chars().take(240).collect()).unwrap_or_default()
+}
+
+fn check_output(code: i32, stdout: &str, stderr: &str) -> Result<Vec<Package>, Check> {
+    if code != 0 {
+        let mut reason = detail(stderr);
+        if reason.is_empty() {
+            reason = detail(stdout);
+        }
+        return Err(Check::Failed(format!("{}. {reason}", failure_message(code))));
+    }
+    if !stderr.trim().is_empty() {
+        return Err(Check::Failed(format!("winget reported an error. {}", detail(stderr))));
+    }
+    parse_upgrades(stdout)
+}
+
+fn list_upgrades() -> Result<Vec<Package>, Check> {
+    run_check(winget().args(["upgrade", "--accept-source-agreements", "--disable-interactivity"]), Duration::from_secs(120))
+}
+
+/// Bound the read-only check so a stuck source can't block all later checks.
+/// Installers run separately and are never killed by this timeout.
+fn run_check(command: &mut Command, timeout: Duration) -> Result<Vec<Package>, Check> {
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+        .map_err(|e| Check::Unavailable(format!("Couldn't run winget. Check that App Installer is installed. {e}")))?;
+    // Drain both streams while waiting. A full pipe would stall winget.
+    fn read(mut pipe: impl Read + Send + 'static) -> std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = tx.send(pipe.read_to_end(&mut bytes).map(|_| bytes));
+        });
+        rx
+    }
+    let stdout = read(child.stdout.take().unwrap());
+    let stderr = read(child.stderr.take().unwrap());
+    let deadline = Instant::now() + timeout;
+    let timed_out = || Check::Failed("The winget update check timed out. Check your connection and try again.".into());
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(result.err().map_or_else(timed_out, |e| Check::Failed(e.to_string())));
+            }
+        }
+    };
+    let output = |rx: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>| {
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).map_err(|_| timed_out())?
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).map_err(|e| Check::Failed(e.to_string()))
+    };
+    check_output(status.code().unwrap_or(-1), &output(stdout)?, &output(stderr)?)
 }
 
 /// Windows Update has installed something that needs a restart.
@@ -439,33 +574,24 @@ fn spawn_dry(plan: &std::path::Path, events: &std::path::Path) -> Result<windows
     Ok(windows::Win32::Foundation::HANDLE(child.into_raw_handle()))
 }
 
+// Serialize checks and batch startup so an older check can't overwrite a new batch.
+static OPERATION: Mutex<()> = Mutex::new(());
+
 fn check() {
+    let Ok(_operation) = OPERATION.try_lock() else { return };
     if snapshot().updates.status == "updating" {
         return;
     }
+    update(|s| s.updates.check = Check::Checking);
     let packages = list_upgrades();
     let restart = restart_pending();
-    update(|s| {
-        if s.updates.status == "updating" {
-            return;
-        }
-        if let Some(p) = packages {
-            s.updates.packages = p;
-            let listed: Vec<String> = s.updates.packages.iter().map(|p| p.id.clone()).collect();
-            s.updates.failures.retain(|id, _| listed.contains(id));
-        }
-        s.updates.status = if restart {
-            "restart".into()
-        } else if !s.updates.packages.is_empty() {
-            "available".into()
-        } else if s.updates.status == "complete" {
-            "complete".into()
-        } else {
-            String::new()
-        };
-    });
-    let s = snapshot().updates;
-    log::info!("installs: {} app upgrades available{}", s.packages.len(), if restart { ", restart pending" } else { "" });
+    update(|s| s.updates.finish_check(packages, restart));
+    let updates = snapshot().updates;
+    if let Some(e) = updates.error() {
+        log::warn!("installs: {e}");
+    } else {
+        log::info!("installs: {}", updates.summary());
+    }
 }
 
 pub fn init() {
@@ -536,18 +662,10 @@ pub fn package_ids() -> Vec<String> {
 /// Upgrade the listed packages with these ids (the ones ticked in Settings → Updates),
 /// one at a time, in the elevated worker. The others stay listed.
 pub fn updates_start(ids: Vec<String>) -> Result<(), String> {
+    let _operation = OPERATION.try_lock().map_err(|_| "another update operation is in progress")?;
     use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::WaitForSingleObject;
-    let packages = {
-        let s = snapshot();
-        if s.updates.status == "updating" {
-            return Err("already updating".into());
-        }
-        s.updates.packages.into_iter().filter(|p| ids.contains(&p.id)).collect::<Vec<_>>()
-    };
-    if packages.is_empty() {
-        return Err("nothing to update".into());
-    }
+    let packages = snapshot().updates.select_batch(&ids)?;
     let dir = std::env::temp_dir();
     let tag = std::process::id();
     let plan = dir.join(format!("vijver-update-{tag}.json"));
@@ -677,7 +795,7 @@ mod tests {
     #[test]
     fn parses_upgrade_table() {
         let raw = "   - \r   \\ \r\nName                         Id                     Version   Available Source\n------------------------------------------------------------------------------\nNode.js                      OpenJS.NodeJS.24       24.15.0   24.22.3   winget\nWindows-subsysteem voor Linux Microsoft.WSL         2.7.3.0   3.0.5     winget\n16 upgrades available.\n";
-        let p = parse_upgrades(raw);
+        let p = parse_upgrades(raw).unwrap();
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].id, "OpenJS.NodeJS.24");
         assert_eq!(p[0].available, "24.22.3");
@@ -688,9 +806,57 @@ mod tests {
     #[test]
     fn parses_crlf_output() {
         let raw = "Name          Id              Version  Available Source\r\n------------------------------------------------------\r\nApp Installer Microsoft.AppIn 1.29.379 1.29.380  winget\r\n1 upgrade available.\r\n";
-        let p = parse_upgrades(raw);
+        let p = parse_upgrades(raw).unwrap();
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].id, "Microsoft.AppIn");
+    }
+
+    #[test]
+    fn check_distinguishes_empty_failed_and_unreadable_results() {
+        let empty = "No packages need an update.\r\n";
+        assert!(check_output(0, empty, "").unwrap().is_empty());
+        for bad in ["", "Unexpected response", "Name Id Version Available\n-----------------------------\n", "-----------------------------\n"] {
+            assert!(check_output(0, bad, "").is_err());
+        }
+        let Err(Check::Failed(reason)) = check_output(1603, empty, "source failed") else { panic!() };
+        assert!(reason.contains("source failed") && reason.contains("0x643"));
+        assert!(check_output(0, empty, "source failed").is_err());
+        assert!(check_output(0, &format!("Failed to open source.\n{empty}"), "").is_err());
+    }
+
+    #[test]
+    fn missing_and_stuck_check_processes_are_reported() {
+        let folder = crate::paths::TestDir::new();
+        let mut missing = Command::new(folder.join("missing.exe"));
+        assert!(matches!(run_check(&mut missing, Duration::from_secs(1)), Err(Check::Unavailable(_))));
+        let mut slow = Command::new("powershell.exe");
+        slow.creation_flags(NO_WINDOW).args(["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 20"]);
+        let Err(Check::Failed(reason)) = run_check(&mut slow, Duration::from_millis(100)) else { panic!() };
+        assert!(reason.contains("timed out"));
+    }
+
+    #[test]
+    fn failed_refresh_preserves_packages_until_a_successful_retry() {
+        let mut u = Updates::default();
+        assert_eq!(u.summary(), "No check yet");
+        let p = Package { name: "Example".into(), id: "Test.App".into(), version: "1".into(), available: "2".into() };
+        u.finish_check(Ok(vec![p.clone()]), false);
+        let ids = std::slice::from_ref(&p.id);
+        assert_eq!(u.clone().select_batch(ids).unwrap(), std::slice::from_ref(&p));
+        u.check = Check::Checking;
+        assert!(u.clone().select_batch(ids).is_err());
+        u.failures.insert(p.id.clone(), Failure::default());
+        for error in [Check::Unavailable("not installed".into()), Check::Failed("offline".into())] {
+            u.finish_check(Err(error), false);
+            assert_eq!(u.status, "check-failed");
+            assert_eq!(u.packages, std::slice::from_ref(&p));
+            assert!(u.failures.contains_key(&p.id));
+            assert!(u.summary().contains("last known"));
+            assert!(u.clone().select_batch(ids).is_err());
+        }
+        u.finish_check(Ok(vec![]), false);
+        assert!(u.error().is_none() && u.packages.is_empty() && u.failures.is_empty());
+        assert_eq!(u.check, Check::Ready);
     }
 
     #[test]

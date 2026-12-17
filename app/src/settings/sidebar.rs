@@ -468,6 +468,7 @@ fn offer_panel(only: Option<String>) -> impl IntoElement {
 /// Remove an installed widget (to the Recycle Bin): click twice.
 fn remove_row(id: String) -> View {
     let confirm = signal(false);
+    let error = signal(String::new());
     view()
         .flex_row()
         .items_center()
@@ -480,15 +481,21 @@ fn remove_row(id: String) -> View {
                     return;
                 }
                 let id = id.clone();
-                in_background(move || {
-                    if let Err(e) = crate::services::widget_install::remove(&id) {
+                confirm.set(false);
+                error.set(String::new());
+                spawn(async move {
+                    if let Err(e) = blocking(move || crate::services::widget_install::remove(&id)).await.unwrap_or_else(|_| Err("Removal failed.".into())) {
                         log::warn!("widget remove: {e}");
+                        error.set(e);
                     }
                 });
             })
             .flex_shrink(0.0),
         )
-        .child(ui("Moves its folder to the Recycle Bin; its settings and data stay.", 12.0).flex_1().line_height(px(17.0)).opacity(0.55))
+        .child(ui("Moves its folder to the Recycle Bin; its settings and data stay.", 12.0).flex_1().line_height(px(17.0)).opacity(0.55)
+            .hide_if(move || !error.get().is_empty()))
+        .child(ui(move || SharedString::from(error.get()), 13.0).flex_1().line_height(px(18.0))
+            .text_color(tok(|t| t.status_danger)).hide_if(move || error.get().is_empty()))
 }
 
 fn size(bytes: u64) -> String {

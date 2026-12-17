@@ -1,0 +1,34 @@
+name: Windows tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    env:
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - name: Keep the NSH patches LF-terminated
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            app -> target
+            widgets/backends/vijver-claude -> target
+      - name: Test the Claude Code backend
+        working-directory: widgets/backends/vijver-claude
+        run: cargo test --locked
+      - name: Prepare patched NSH
+        run: pwsh app/scripts/nsh.ps1
+      - name: Test Vijver
+        working-directory: app
+        run: cargo test --locked

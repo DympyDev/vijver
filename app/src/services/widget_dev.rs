@@ -44,11 +44,9 @@ pub fn ids() -> Vec<String> {
     LINKS.lock().unwrap().keys().cloned().collect()
 }
 
-fn publish() {
+fn publish(id: &str) {
+    crate::services::widget_install::changed(id);
     hub::publish("dev-widgets", &DevWidgets(ids()));
-    // Cards that showed the installed widget with this id build again from the link
-    // (and back).
-    crate::services::widget_install::changed();
 }
 
 /// The widget id of a folder with a `widget.json`.
@@ -70,15 +68,12 @@ pub fn link(dir: &Path, pid: u32) -> Result<String, String> {
     }
     crate::services::widget_watch::watch_linked(dir.clone(), id.clone());
     log::info!("widget {id}: linked for development from {}", dir.display());
-    publish();
+    publish(&id);
     // The link lasts as long as the process that asked for it.
     let watched = id.clone();
     std::thread::spawn(move || {
         wait_for_exit(pid);
-        let still = LINKS.lock().unwrap().get(&watched).is_some_and(|l| l.pid == pid);
-        if still {
-            unlink_id(&watched);
-        }
+        unlink_id(&watched, |link| link.pid == pid);
     });
     Ok(id)
 }
@@ -88,17 +83,22 @@ pub fn unlink(dir: &Path) {
     let dir = dir.canonicalize().map(|d| PathBuf::from(d.to_string_lossy().trim_start_matches(r"\\?\"))).unwrap_or_else(|_| dir.to_path_buf());
     let id = LINKS.lock().unwrap().iter().find(|(_, l)| l.dir == dir).map(|(id, _)| id.clone());
     match id {
-        Some(id) => unlink_id(&id),
+        Some(id) => unlink_id(&id, |link| link.dir == dir),
         None => log::warn!("widget dev: {} isn't linked", dir.display()),
     }
 }
 
-fn unlink_id(id: &str) {
-    let Some(link) = LINKS.lock().unwrap().remove(id) else { return };
+fn unlink_id(id: &str, matches: impl FnOnce(&Link) -> bool) {
+    let mut links = LINKS.lock().unwrap();
+    if !links.get(id).is_some_and(matches) {
+        return;
+    }
+    let link = links.remove(id).unwrap();
+    drop(links);
     crate::services::widget_watch::unwatch_linked(link.dir);
     // Its backend (if any) stops with the card; what it asked for stays decided.
     log::info!("widget {id}: unlinked");
-    publish();
+    publish(id);
 }
 
 /// Blocks until process `pid` ends (at once if it isn't there).

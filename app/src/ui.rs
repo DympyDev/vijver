@@ -28,7 +28,11 @@ pub fn detached_run<R>(f: impl FnOnce() -> R) -> R {
 /// Install the theme signal (once, in the app root) and keep it following
 /// `config.toml`'s `theme` and the themes folder.
 pub fn install_theme(id: &str) -> Signal<Theme> {
-    let t = signal(theme::load(id));
+    install_theme_value(theme::load(id))
+}
+
+pub fn install_theme_value(value: Theme) -> Signal<Theme> {
+    let t = signal(value);
     THEME.with(|c| c.set(Some(t)));
     t
 }

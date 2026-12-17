@@ -4,11 +4,17 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+### Added
+- Run `vijver --safe-mode` to check the saved configuration in a separate recovery window with a bundled theme, even if the shell won't start.
+- **Settings → Information → Diagnostics** shows configuration errors, service and shortcut status, widget backend failures and update checks, with shortcuts to the settings file and log.
+
 ### Fixed
 - On a fresh install, Vijver creates the settings file and widget folders before it starts watching them. Settings work from the first launch.
 - Vijver validates settings before replacing `config.toml` in one operation. If a save or reload fails, Settings shows a warning and the last working settings stay active.
 - Turning off **Add Vijver to PATH** now removes only a folder Vijver can confirm it added. If Windows can't read the existing PATH, Vijver leaves it alone.
 - A failed widget update restores the previous version. If Windows also blocks the restore, Vijver keeps the backup and tells you where to find it.
+- Replacing a widget or switching between an installed and development copy restarts its backend. Removal warns you if Claude Code hooks still use that copy.
+- Failed winget checks show an error and keep the last known list. You can install updates again after a successful check.
 
 ## [0.12.3] - 2026-12-09
 

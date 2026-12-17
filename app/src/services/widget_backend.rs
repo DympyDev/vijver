@@ -136,13 +136,27 @@ pub fn exec(name: &str, program: &str, args: &[String]) -> Result<Value, String>
 
 type Pending = Arc<Mutex<HashMap<u64, Sender<Result<Value, String>>>>>;
 
+#[derive(Clone, PartialEq, Debug)]
+struct BackendKey {
+    dir: PathBuf,
+    program: String,
+    args: Vec<String>,
+    generation: u64,
+    revision: u64,
+}
+
+impl BackendKey {
+    fn new(name: &str, dir: PathBuf, manifest: &Value, files: &super::widget_watch::WidgetFiles) -> Option<Self> {
+        let (program, args) = backend_of(manifest)?;
+        Some(Self { dir, program, args, generation: files.of(name), revision: super::widget_install::revision(name) })
+    }
+}
+
 struct Proc {
     child: Child,
     stdin: Arc<Mutex<ChildStdin>>,
     pending: Pending,
-    /// The command line it was started with and its files' generation: a different one
-    /// restarts it.
-    key: String,
+    key: BackendKey,
     started: Instant,
     /// The settings last sent, to send changes only.
     settings: Value,
@@ -166,7 +180,7 @@ struct Supervisor {
     running: HashMap<String, Proc>,
     status: BTreeMap<String, Status>,
     /// Crashes in a row, when to try again, and for which command line.
-    crashes: HashMap<String, (u32, Instant, String)>,
+    crashes: HashMap<String, (u32, Instant, BackendKey)>,
 }
 
 static SUP: Mutex<Option<Supervisor>> = Mutex::new(None);
@@ -228,19 +242,19 @@ fn backend_problem(program: &str, args: &[String], dir: &std::path::Path) -> Opt
     None
 }
 
-fn start(name: &str, dir: &std::path::Path, manifest: &Value, key: String, on_exit: &state::Waiter) -> Result<Proc, String> {
-    let (program, args) = backend_of(manifest).ok_or("no backend")?;
-    if let Some(problem) = backend_problem(&program, &args, dir) {
+fn start(name: &str, manifest: &Value, key: BackendKey, on_exit: &state::Waiter) -> Result<Proc, String> {
+    let BackendKey { dir, program, args, .. } = &key;
+    if let Some(problem) = backend_problem(program, args, dir) {
         return Err(problem);
     }
-    let local = dir.join(&program);
+    let local = dir.join(program);
     let exe = if program.to_ascii_lowercase().ends_with(".exe") && local.is_file() {
         local
     } else {
-        on_path(&program).ok_or_else(|| format!("{program} isn't installed (not found on PATH)"))?
+        on_path(program).ok_or_else(|| format!("{program} isn't installed (not found on PATH)"))?
     };
     let mut child = Command::new(exe)
-        .args(&args)
+        .args(args)
         .current_dir(dir)
         .env("VIJVER_WIDGET_ID", crate::widgets::widget_id(name, manifest))
         .stdin(Stdio::piped())
@@ -260,6 +274,8 @@ fn start(name: &str, dir: &std::path::Path, manifest: &Value, key: String, on_ex
 
     // stdout: JSON lines.
     let (out, pend, id, exit_tx) = (child.stdout.take().ok_or("no stdout")?, pending.clone(), name.to_string(), on_exit.clone());
+    let run = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    crate::widgets::begin_backend(name, run);
     std::thread::spawn(move || {
         for line in BufReader::new(out).lines() {
             let Ok(line) = line else { break };
@@ -270,7 +286,7 @@ fn start(name: &str, dir: &std::path::Path, manifest: &Value, key: String, on_ex
                 continue;
             };
             match m["type"].as_str() {
-                Some("state") => crate::widgets::backend_state(&id, m["data"].clone()),
+                Some("state") => crate::widgets::backend_state(&id, run, m["data"].clone()),
                 Some("reply") => {
                     if let Some(tx) = m["id"].as_u64().and_then(|n| pend.lock().unwrap().remove(&n)) {
                         let _ = tx.send(match m.get("error") {
@@ -300,12 +316,18 @@ fn start(name: &str, dir: &std::path::Path, manifest: &Value, key: String, on_ex
     });
 
     let settings = settings_for(name, manifest);
-    send(&stdin, &json!({ "type": "settings", "data": settings }))?;
-    log::info!("widget {name}: backend started ({key})");
+    if let Err(e) = send(&stdin, &json!({ "type": "settings", "data": settings })) {
+        crate::widgets::forget_backend(name);
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
+    log::info!("widget {name}: backend started ({program})");
     Ok(Proc { child, stdin, pending, key, started: Instant::now(), settings })
 }
 
 fn stop(name: &str, mut p: Proc) {
+    crate::widgets::forget_backend(name);
     let _ = p.child.kill();
     let _ = p.child.wait();
     for (_, tx) in p.pending.lock().unwrap().drain() {
@@ -332,29 +354,28 @@ fn reconcile(on_exit: &state::Waiter) -> (Statuses, Option<Instant>) {
     });
     let consents = state::get::<Consents>("widget-consents").unwrap_or_default();
     let files = state::get::<super::widget_watch::WidgetFiles>("widget-files").unwrap_or_default();
-    let wanted: HashMap<String, (PathBuf, Value, String)> = names
+    let wanted: HashMap<String, (Value, BackendKey)> = names
         .into_iter()
         .filter_map(|name| {
             let (dir, manifest) = crate::widgets::locate(&name)?;
-            let (program, args) = backend_of(&manifest)?;
-            (crate::widgets::consent_of(&name, &manifest, &consents) == Consent::Granted).then(|| {
-                let command = std::iter::once(program).chain(args).collect::<Vec<_>>().join(" ");
-                let generation = files.of(&name);
-                (name, (dir, manifest, format!("{command} · files {generation}")))
-            })
+            let key = BackendKey::new(&name, dir, &manifest, &files)?;
+            (crate::widgets::consent_of(&name, &manifest, &consents) == Consent::Granted).then_some((name, (manifest, key)))
         })
         .collect();
 
     // Collect outdated/crashed processes and candidates to start under the lock, then
     // drop the lock before killing/waiting/spawning child processes.
     let mut to_stop: Vec<(String, Proc)> = Vec::new();
-    let mut to_start: Vec<(String, PathBuf, Value, String)> = Vec::new();
+    let mut to_start = Vec::new();
     {
         let mut guard = SUP.lock().unwrap();
         let sup = guard.as_mut().unwrap();
+        // A failed backend may no longer be running. Forget its backoff on
+        // replacement, unlink, or permission withdrawal as well.
+        sup.crashes.retain(|name, (_, _, k)| wanted.get(name).is_some_and(|(_, key)| k == key));
         let running_names: Vec<String> = sup.running.keys().cloned().collect();
         for name in running_names {
-            let outdated = wanted.get(&name).is_none_or(|(_, _, key)| *key != sup.running[&name].key);
+            let outdated = wanted.get(&name).is_none_or(|(_, key)| *key != sup.running[&name].key);
             if outdated {
                 if let Some(p) = sup.running.remove(&name) {
                     to_stop.push((name.clone(), p));
@@ -366,8 +387,9 @@ fn reconcile(on_exit: &state::Waiter) -> (Statuses, Option<Instant>) {
             let exited = sup.running.get_mut(&name).and_then(|p| p.child.try_wait().ok().flatten());
             if let Some(code) = exited {
                 let p = sup.running.remove(&name).unwrap();
+                crate::widgets::forget_backend(&name);
                 let quick = p.started.elapsed() < QUICK;
-                let (n, _, _) = sup.crashes.get(&name).cloned().unwrap_or((0, Instant::now(), String::new()));
+                let n = sup.crashes.get(&name).map_or(0, |c| c.0);
                 let n = if quick { n + 1 } else { 1 };
                 let error = format!("stopped with exit code {}", code.code().unwrap_or(-1));
                 log::warn!("widget {name}: backend {error}");
@@ -377,20 +399,20 @@ fn reconcile(on_exit: &state::Waiter) -> (Statuses, Option<Instant>) {
                 sup.status.insert(name.clone(), Status { status: if failed { "failed" } else { "restarting" }.into(), error, restarts: n });
             }
         }
-        for (name, (dir, manifest, key)) in &wanted {
+        for (name, (manifest, key)) in &wanted {
             if sup.running.contains_key(name) {
                 continue;
             }
-            if let Some((n, at, k)) = sup.crashes.get(name) {
-                if *k == *key && (*n >= MAX_QUICK_CRASHES || Instant::now() < *at) {
-                    continue;
-                }
+            if let Some((n, at, _)) = sup.crashes.get(name)
+                && (*n >= MAX_QUICK_CRASHES || Instant::now() < *at)
+            {
+                continue;
             }
-            to_start.push((name.clone(), dir.clone(), manifest.clone(), key.clone()));
+            to_start.push((name.clone(), manifest.clone(), key.clone()));
         }
         // Settings changes go to running backends.
         for (name, p) in sup.running.iter_mut() {
-            if let Some((_, manifest, _)) = wanted.get(name) {
+            if let Some((manifest, _)) = wanted.get(name) {
                 let now = settings_for(name, manifest);
                 if now != p.settings {
                     let _ = send(&p.stdin, &json!({ "type": "settings", "data": now }));
@@ -405,9 +427,9 @@ fn reconcile(on_exit: &state::Waiter) -> (Statuses, Option<Instant>) {
         stop(&name, p);
     }
 
-    let mut started: Vec<(String, String, Result<Proc, String>)> = Vec::new();
-    for (name, dir, manifest, key) in to_start {
-        let res = start(&name, &dir, &manifest, key.clone(), on_exit);
+    let mut started = Vec::new();
+    for (name, manifest, key) in to_start {
+        let res = start(&name, &manifest, key.clone(), on_exit);
         started.push((name, key, res));
     }
 
@@ -468,16 +490,24 @@ pub fn init() {
 
 /// Call a method on a widget's backend: its reply's result (or its error). Blocking.
 pub fn call(name: &str, method: &str, params: Value) -> Result<Value, String> {
-    allowed(name)?;
+    let (dir, manifest) = allowed(name)?;
+    let files = state::get::<super::widget_watch::WidgetFiles>("widget-files").unwrap_or_default();
+    let key = BackendKey::new(name, dir, &manifest, &files).ok_or("no backend")?;
     let (stdin, pending) = {
         let guard = SUP.lock().unwrap();
         let p = guard.as_ref().and_then(|s| s.running.get(name)).ok_or("the backend isn't running")?;
+        if p.key != key {
+            return Err("the backend is restarting".into());
+        }
         (p.stdin.clone(), p.pending.clone())
     };
     let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = channel();
     pending.lock().unwrap().insert(n, tx);
-    send(&stdin, &json!({ "type": "request", "id": n, "method": method, "params": params }))?;
+    if let Err(e) = send(&stdin, &json!({ "type": "request", "id": n, "method": method, "params": params })) {
+        pending.lock().unwrap().remove(&n);
+        return Err(e);
+    }
     match rx.recv_timeout(CALL_TIMEOUT) {
         Ok(r) => r,
         Err(_) => {
@@ -490,6 +520,65 @@ pub fn call(name: &str, method: &str, params: Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backend_tracks_install_link_unlink_and_revocation() {
+        if !crate::config::in_private_process() {
+            return;
+        }
+        use crate::services::{widget_dev, widget_install};
+        const ID: &str = "test-backend";
+        let installed = crate::paths::widgets_dir().join(ID);
+        let linked = crate::paths::config_dir().join("development");
+        // A local stand-in that waits for EOF. No user profiles or real widgets.
+        let manifest = json!({"id":ID,"name":"Test","backend":{"program":"powershell.exe",
+            "args":["-NoProfile", "-NonInteractive", "-Command", "[Console]::In.ReadToEnd() | Out-Null"]}});
+        for dir in [&installed, &linked] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("widget.json"), manifest.to_string()).unwrap();
+            std::fs::write(dir.join("index.tsx"), "").unwrap();
+        }
+        std::fs::write(crate::paths::config_file(), "[sidebar]\ncards = ['test-backend']\n").unwrap();
+        crate::config::reload();
+        crate::widgets::set_consent(ID, Some(Asks::of(&manifest).signature())).unwrap();
+        *SUP.lock().unwrap() = Some(Supervisor::default());
+        let waiter = state::Waiter::new();
+        let running = || {
+            let (statuses, _) = reconcile(&waiter);
+            assert_eq!(statuses.0[ID].status, "running", "{statuses:?}");
+            let guard = SUP.lock().unwrap();
+            let p = &guard.as_ref().unwrap().running[ID];
+            (p.child.id(), p.key.dir.clone())
+        };
+        let initial = running();
+        assert_eq!(initial.1, installed);
+        widget_install::changed("unrelated");
+        assert_eq!(running(), initial);
+        widget_install::changed(ID);
+        assert!(call(ID, "stale", Value::Null).unwrap_err().contains("restarting"));
+        let updated = running();
+        assert_ne!(updated.0, initial.0);
+        widget_dev::link(&linked, std::process::id()).unwrap();
+        let dev = running();
+        assert_eq!(dev.1, linked);
+        widget_dev::unlink(&linked);
+        assert_eq!(running().1, installed);
+        crate::widgets::set_consent(ID, None).unwrap();
+        assert!(reconcile(&waiter).0.0.is_empty());
+        assert!(SUP.lock().unwrap().as_ref().unwrap().running.is_empty());
+    }
+
+    #[test]
+    fn backend_identity_preserves_argument_boundaries_and_file_generation() {
+        let mut files = super::super::widget_watch::WidgetFiles::default();
+        let key = |args: &[&str], files: &super::super::widget_watch::WidgetFiles| {
+            BackendKey::new("x", "dir".into(), &json!({"backend":{"program":"demo","args":args}}), files).unwrap()
+        };
+        let before = key(&["a b"], &files);
+        assert_ne!(before, key(&["a", "b"], &files));
+        files.0.insert("x".into(), 1);
+        assert_ne!(before, key(&["a b"], &files));
+    }
 
     #[test]
     fn programs_must_be_listed() {

@@ -8,7 +8,7 @@ A second `vijver.exe` hands its arguments to the running one and exits, so these
 ```text
 vijver ipc sidebar toggle|expand|collapse
 vijver ipc panel calendar|battery|audio|wifi|bluetooth|notifications|installs
-vijver ipc settings toggle|close|open [appearance|sidebar|system|information|updates|theme-editor]
+vijver ipc settings toggle|close|open [appearance|sidebar|system|information|diagnostics|updates|theme-editor]
 vijver ipc launcher toggle|show|hide
 vijver ipc overview toggle|show|hide
 vijver ipc volume increase|decrease|muteOutput|muteInput
@@ -41,6 +41,14 @@ vijver ipc app quit
 | `profile` | switch the sidebar profile |
 | `config reload` | read `config.toml` again (Vijver also does when the file changes) |
 | `app quit` | quit Vijver |
+
+## Diagnostics and safe mode
+
+Open **Settings → Information → Diagnostics** or run `vijver ipc settings open diagnostics` to check the active configuration, window manager, notifications, shortcuts, widget backends and updates. You can open the log and settings folder from there.
+
+If Vijver won't start or stops responding, run `.\vijver.exe --safe-mode` in PowerShell from the folder containing Vijver. This opens a separate recovery window using the bundled theme. It reads `config.toml` without changing it or starting widgets and shell services. A running shell stays as it was.
+
+Open the file to correct any errors, save it and click **Check again**. If the file is valid, try moving a suspect custom theme or widget out of the settings folder. Close the recovery window and start Vijver normally to try your changes.
 
 ## Widget commands
 

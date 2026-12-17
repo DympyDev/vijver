@@ -11,6 +11,7 @@
 //! (widget_install.rs), with what it asks for.
 
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 /// One of Vijver's own external widgets.
 pub struct FirstParty {
@@ -52,6 +53,49 @@ pub fn install(id: &str) {
     });
 }
 
+fn claude_settings() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".claude").join("settings.json"))
+}
+
+/// Check the actual handlers, since changing Exact states is asynchronous and the
+/// backend may be offline. Never edit Claude Code's settings during removal.
+pub fn check_removal(id: &str, folder: &Path) -> Result<(), String> {
+    if id != "claude" {
+        return Ok(());
+    }
+    let path = claude_settings().ok_or("Can't locate Claude Code's settings. Check USERPROFILE.")?;
+    check_claude_hooks(&path, &folder.join("vijver-claude.exe"))
+}
+
+fn check_claude_hooks(path: &Path, exe: &Path) -> Result<(), String> {
+    use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+    use windows::core::HSTRING;
+    let text = match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("Can't check Claude Code's hooks. {e}")),
+        Ok(text) if text.trim().is_empty() => return Ok(()),
+        Ok(text) => text,
+    };
+    let settings: Value = serde_json::from_str(&text).map_err(|e| format!("Check Claude Code's settings.json. {e}"))?;
+    // The backend uses the short path when the full path contains spaces.
+    // Compare strings locally, without following arbitrary paths from settings.json.
+    let mut buf = [0u16; 1024];
+    let n = unsafe { GetShortPathNameW(&HSTRING::from(exe.as_os_str()), Some(&mut buf)) } as usize;
+    let short = (n > 0 && n < buf.len()).then(|| String::from_utf16_lossy(&buf[..n]));
+    let active = settings["hooks"].as_object().into_iter().flat_map(|events| events.values())
+        .filter_map(Value::as_array).flatten()
+        .filter_map(|group| group["hooks"].as_array()).flatten()
+        .filter_map(|h| h["command"].as_str()?.trim().strip_suffix(" hook"))
+        .any(|cmd| {
+            let target = cmd.trim_matches('"').replace('/', "\\");
+            target.eq_ignore_ascii_case(&exe.to_string_lossy()) || short.as_ref().is_some_and(|s| target.eq_ignore_ascii_case(s))
+        });
+    if active {
+        return Err("Turn off Exact states with the Claude Code widget running in the sidebar, then retry removal.".into());
+    }
+    Ok(())
+}
+
 /// Claude Code's hooks were Vijver's own before 0.6 (`vijver.exe hook` in Claude Code's
 /// settings): turn the widget's Exact states setting on once, so the widget takes them
 /// over (pointing them at its backend) instead of a first `false` leaving them stale.
@@ -60,12 +104,34 @@ pub fn adopt_claude_hooks() {
     if config.widgets.get("claude").and_then(|w| w.get("hooks")).is_some() {
         return;
     }
-    let Some(path) = std::env::var_os("USERPROFILE").map(|h| std::path::PathBuf::from(h).join(".claude").join("settings.json")) else { return };
+    let Some(path) = claude_settings() else { return };
     let legacy = std::fs::read_to_string(path).is_ok_and(|text| text.to_ascii_lowercase().contains("vijver.exe hook"));
     if legacy {
         log::info!("claude: hooks from Vijver 0.5 found; the Claude Code widget takes them over");
         if let Err(e) = crate::config::set_value("widgets.claude.hooks", toml_edit::value(true)) {
             log::warn!("claude: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removal_waits_only_for_hooks_targeting_this_copy() {
+        let dir = crate::paths::TestDir::new();
+        let file = dir.join("settings.json");
+        let exe = Path::new(r"C:\Widgets\Claude\vijver-claude.exe");
+        assert!(check_claude_hooks(&file, exe).is_ok());
+        std::fs::write(&file, "{").unwrap();
+        assert!(check_claude_hooks(&file, exe).is_err());
+        let handlers = |cmd| serde_json::json!({"hooks":{"Stop":[{"hooks":[{"command":cmd}]}]}}).to_string();
+        let saved = handlers("C:/widgets/claude/vijver-claude.exe hook");
+        std::fs::write(&file, &saved).unwrap();
+        assert!(check_claude_hooks(&file, exe).unwrap_err().contains("Exact states"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
+        std::fs::write(&file, handlers("C:/dev/vijver-claude.exe hook")).unwrap();
+        assert!(check_claude_hooks(&file, exe).is_ok());
     }
 }

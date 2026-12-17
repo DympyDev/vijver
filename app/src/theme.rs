@@ -89,7 +89,17 @@ fn read_file(id: &str) -> Option<Value> {
             }
         }
     }
+    bundled(id)
+}
+
+fn bundled(id: &str) -> Option<Value> {
     BUNDLED.iter().find(|(b, _)| *b == id).and_then(|(_, s)| serde_json::from_str(s).ok())
+}
+
+/// Recovery must ignore even a user file named unthemed.json.
+pub fn recovery_theme() -> Theme {
+    let (glass, tokens, label) = resolve_tokens(FALLBACK, bundled);
+    from_tokens(FALLBACK, label, glass, &tokens)
 }
 
 /// The theme `id` with its `extends` chain and Unthemed (the fallback) under it.
@@ -100,6 +110,10 @@ pub fn load(id: &str) -> Theme {
 
 /// (glass, complete tokens, label) of `id`: its `extends` chain over Unthemed.
 fn load_tokens(id: &str) -> (bool, Tokens, String) {
+    resolve_tokens(id, read_file)
+}
+
+fn resolve_tokens(id: &str, read_file: fn(&str) -> Option<Value>) -> (bool, Tokens, String) {
     let mut chain = Vec::new();
     let mut next = Some(id.to_string());
     while let Some(cur) = next.take() {

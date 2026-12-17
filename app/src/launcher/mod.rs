@@ -116,7 +116,9 @@ pub fn follow_hotkey(config: ReadSignal<Option<Config>>) {
         let wanted = wanted.get();
         let answer = register_global_shortcut(&wanted, toggle);
         spawn(async move {
-            if answer.await {
+            let registered = answer.await;
+            hub::publish("launcher-hotkey", &(wanted.clone(), registered));
+            if registered {
                 log::info!("launcher hotkey: {wanted}");
             } else {
                 log::warn!("launcher hotkey {wanted} unavailable (taken by another app, or not a keystroke)");

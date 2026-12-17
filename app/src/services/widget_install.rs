@@ -53,11 +53,20 @@ pub const RESERVED: [&str; 15] = [
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 static REVISION: AtomicU64 = AtomicU64::new(0);
+static INSTALLS: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+
+/// Replacing a whole folder need not generate any file events inside it.
+/// A separate revision per widget avoids restarting unrelated backends.
+pub fn revision(id: &str) -> u64 {
+    INSTALLS.lock().unwrap().get(id).copied().unwrap_or_default()
+}
 
 /// Bumped on every install, update and removal, and when a widget is linked for
 /// development (`widgets-revision`): the sidebars build their widget cards again.
-pub fn changed() {
+pub fn changed(id: &str) {
+    crate::widgets::forget_backend(id);
     let n = REVISION.fetch_add(1, AtomicOrdering::Relaxed) + 1;
+    INSTALLS.lock().unwrap().insert(id.to_owned(), n);
     state::publish("widgets-revision", &n);
     refresh_updates();
 }
@@ -342,7 +351,7 @@ pub fn install(token: &str) -> Result<String, String> {
     let _ = std::fs::remove_dir_all(&staged.base);
     result?;
     log::info!("widgets: installed {} into {}", staged.id, target.display());
-    changed();
+    changed(&staged.id);
     Ok(staged.id)
 }
 
@@ -356,6 +365,7 @@ pub fn cancel(token: &str) {
 /// settings and storage stay, in case you install it again. Blocking.
 pub fn remove(id: &str) -> Result<(), String> {
     let folder = installed_folder(id).ok_or("no such widget")?;
+    super::first_party::check_removal(id, &folder)?;
     let name = std::fs::read_to_string(folder.join("widget.json"))
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
@@ -366,12 +376,12 @@ pub fn remove(id: &str) -> Result<(), String> {
         return Err(e);
     }
     tell(format!("Removed {name}; its folder is in the Recycle Bin."));
+    changed(id);
     let consents = state::get::<crate::widgets::Consents>("widget-consents").unwrap_or_default();
     if consents.0.contains_key(id) {
         crate::widgets::set_consent(id, None)?;
     }
     log::info!("widgets: removed {id} (to the Recycle Bin)");
-    changed();
     Ok(())
 }
 

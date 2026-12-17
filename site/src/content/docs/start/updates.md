@@ -21,4 +21,6 @@ Vijver follows [semantic versioning](https://semver.org), below 1.0 for now: a m
 
 ## App updates
 
+Open **Settings → Information → App updates** to check again at any time. If winget is missing, fails or returns a list Vijver can't read, the page shows the problem. Any results from the last successful check stay visible. A new check must succeed before you can install from the list.
+
 Separate from Vijver's own updates, Vijver also finds updates for your other apps through winget. The updates badge in **Settings** opens a list of them with a checkbox each; **Update** installs the ticked ones (one administrator prompt for all of them), and their progress shows in the Installs widget: the app installing now, how far it is, and which of the batch it is. Click the card for the whole batch: what's up next, what's done, and for anything that failed, why, in words and in the installer's own last lines. The card stays until the last one is done, then a little longer (`keep_finished`, 30 seconds); an update that failed also shows its reason in this list until it succeeds.

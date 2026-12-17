@@ -636,30 +636,32 @@ pub fn use_profile(name: &str) -> Result<(), String> {
 }
 
 #[cfg(test)]
+// The watcher runs for the life of the process. Give each test a private
+// hub and APPDATA without changing the environment of any concurrent test.
+pub(crate) fn in_private_process() -> bool {
+    const CHILD: &str = "VIJVER_TEST_CONFIG_DIR";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        assert_eq!(Some(dir), std::env::var_os("APPDATA"));
+        assert!(!paths::config_dir().exists());
+        return true;
+    }
+    let temp = paths::TestDir::new();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+        .env(CHILD, temp.as_os_str())
+        .env("APPDATA", temp.as_os_str())
+        .env("LOCALAPPDATA", temp.as_os_str())
+        .env_remove("VIJVER_EXTRA_CARDS")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(temp.join("vijver/config.toml").is_file());
+    false
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    // The watcher runs for the life of the process. Give each test a private
-    // hub and APPDATA without changing the environment of any concurrent test.
-    fn in_private_process() -> bool {
-        const CHILD: &str = "VIJVER_TEST_CONFIG_DIR";
-        if let Some(dir) = std::env::var_os(CHILD) {
-            assert_eq!(Some(dir), std::env::var_os("APPDATA"));
-            assert!(!paths::config_dir().exists());
-            return true;
-        }
-        let temp = paths::TestDir::new();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-            .env(CHILD, temp.as_os_str())
-            .env("APPDATA", temp.as_os_str())
-            .env_remove("VIJVER_EXTRA_CARDS")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        assert!(temp.join("vijver/config.toml").is_file());
-        false
-    }
 
     #[test]
     fn invalid_startup_does_not_publish_default_registry_settings() {
