@@ -3,13 +3,13 @@ title: Configuration
 description: Vijver's files in %APPDATA%\vijver and every config.toml setting.
 ---
 
-Everything lives in `%APPDATA%\vijver` and applies as soon as you save. You rarely need to open these files: almost everything below can be changed in Vijver's own **Settings**, which writes each change to the same files at once, so a change made either way is the other's starting point.
+Settings live in `%APPDATA%\vijver`. Most changes apply as soon as you save. Restart Vijver to apply a language change. You rarely need to open these files: almost everything below can be changed in Vijver's own **Settings**, which writes each change to the same files at once, so a change made either way is the other's starting point.
 
 | Settings | What it changes in `config.toml` |
 |---|---|
 | **Appearance** | `theme`, `[appearance]` (following Windows light and dark); the theme editor writes `themes\<id>.json` |
 | **Sidebar** | `[sidebar]` (screens, expanded at start, the widgets in each stack, profiles), `[sidebar.workspace_profiles]`, `[sidebar.monitor_profiles]`, and each widget's `[widgets.<name>]` on its own page |
-| **System** | `window_manager`, `[launcher]` (shortcut, web search, hidden apps), `[overview]` (shortcut), `[notifications]` (toasts, ignored apps), `[feedback]`, `[startup]` |
+| **System** | `language`, `window_manager`, `[launcher]` (shortcut, web search, hidden apps), `[overview]` (shortcut), `[notifications]` (toasts, ignored apps), `[feedback]`, `[startup]` |
 | **Information** | `[updates]` |
 
 Editing the file by hand works just as well: Vijver notices the save and applies it, and Settings shows the new values.
@@ -34,6 +34,10 @@ Choose **Restore** and **Confirm restore** to replace the settings file. Vijver 
 
 **Export settings** packages the settings file, profiles and custom themes. Keep the export private because comments and widget settings can contain personal data. On the other PC, choose **Import…**, select the file and review the summary before confirming. Vijver backs up the old settings, keeps local startup and PATH choices and gives conflicting themes new names. Install missing widgets separately and review their permissions in Sidebar. Widget code, stored data and permission grants stay on the original PC.
 
+## Interface language
+
+Choose **Settings → System → Interface language** and restart Vijver. English is the default. The Dutch translation covers Settings navigation, the first-run guide and recovery controls. Other screens, technical errors and exported reports can still appear in English. **Windows** follows the Windows display language and falls back to English. Safe mode uses English if the configuration is invalid.
+
 ## config.toml
 
 Vijver checks the window manager and display choices, profile links, duplicate widgets, search URL and shortcut conflicts. Missing themes and widgets appear in Diagnostics so you can install them later.
@@ -43,6 +47,7 @@ Vijver uses the default for any setting you leave out. If it can't read a change
 If the file is already invalid when Vijver starts, the interface uses defaults and Vijver leaves your Windows startup and PATH entries alone until it can read a valid file.
 
 ```toml
+language = "en"             # "en", "nl" or "system" (applies after restart)
 theme = "unthemed"          # a bundled theme (unthemed, light, dark, sepia, grayscale) or one of yours
 window_manager = "auto"     # "auto", "leopardwm", "glazewm", "komorebi" or "windows"
 

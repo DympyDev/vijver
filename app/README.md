@@ -33,9 +33,13 @@ Sidebar page in Settings meanwhile would save them); `NSH_FPS=hidden` logs NSH's
 remove `HKCU\Software\Classes\vijver` afterwards, or start a release build, to give them back). A link opened while
 no Vijver runs starts Vijver with the normal `%APPDATA%`, not a test one.
 
-Notifications need package identity: `pwsh scripts/identity.ps1` registers the sparse package (`package/`) against
-`target\debug`, `-Release` against `target\release`, `-Remove` undoes it (needs Developer Mode; restart Vijver
-afterwards).
+For optional notifications, quit Vijver and enable Developer Mode. From `app`, run `pwsh scripts/identity.ps1` for `target\debug` or add `-Release` for `target\release`. Restart Vijver and allow notification access. Use `-Remove` to unregister this checkout's package. The script checks the build and manifest before deployment. Keep only one registered copy at a time.
+
+Run `target\debug\vijver.exe --safe-mode` for the isolated recovery window. See [Windows integration tests](../docs/windows-testing.md) for installer and accessibility coverage.
+
+## Translating the interface
+
+Add messages to the typed catalog in `src/locale.rs`. Use `Msg::Key.text()` for both visible labels and accessible names. Keep command identifiers, configuration keys and report fields stable. Language selection applies on startup. The initial Dutch translation covers navigation, onboarding and recovery controls. English remains the default and the fallback for other Windows languages.
 
 ## Layout
 

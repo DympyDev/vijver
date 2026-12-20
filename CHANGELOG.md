@@ -5,6 +5,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 ## [Unreleased]
 
 ### Added
+- Choose English, Dutch or the Windows language under **Settings → System**. The first Dutch translations cover navigation, onboarding and recovery.
+- Windows tests cover MSI upgrades and blocked downgrades, keyboard navigation, notification registration and recovery in both languages.
 - Settings keeps ten valid configuration versions and lets you save named snapshots. Restore them from Diagnostics or safe mode.
 - Export and import profiles, settings and custom themes from **Diagnostics → Backups and transfer**. Review widget permissions after import.
 - Pin a sidebar profile to each display. Long widget stacks scroll while the bottom controls stay in place.
@@ -17,6 +19,9 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 - **Settings → Information → Diagnostics** shows configuration errors, service and shortcut status, widget backend failures and update checks, with shortcuts to the settings file and log.
 
 ### Fixed
+- Notification setup checks the replacement before deployment. MSI removal attempts to clean up only its own notification registration and skips cleanup on upgrade.
+- More controls have keyboard focus and accessible names, including sidebar controls, profile selectors, number buttons and text fields.
+- Packaged instructions explain checksum verification, safe mode and removal for both distribution formats.
 - Invalid display and window manager choices, broken profile links, duplicate widgets, invalid search templates and conflicting shortcuts keep the previous working configuration.
 - Claude Code widget 1.1.2 preserves unrelated hooks and unreadable settings. It saves the previous file before each edit and reports hook problems in Diagnostics.
 - Widgets with a backend need approval once more. Changes to the backend executable or local script arguments require fresh approval. Development links have separate permissions.

@@ -18,7 +18,11 @@ What's next is in [ROADMAP.md](ROADMAP.md).
 
 ## Run it
 
-On Windows 11, choose the unsigned per-user MSI when available on the [latest release](https://github.com/DympyDev/vijver/releases/latest), or unzip the portable ZIP and start `vijver.exe`. The first launch opens a guide. Notifications need a one-time `pwsh .\identity.ps1` with Developer Mode on. See the [install guide](https://vijver-shell.app/start/install/) and [widget gallery](https://vijver-shell.app/use/widget-gallery/).
+For Windows 11 x64, download the per-user MSI or portable ZIP from the [latest release](https://github.com/DympyDev/vijver/releases/latest). Both are unsigned. Compare the SHA-256 hash with the matching `.sha256` file before installing or extracting. Start the MSI copy from Start or open `vijver.exe` in the extracted folder.
+
+Notifications are optional. Quit Vijver, enable Developer Mode, run `pwsh .\identity.ps1` in the folder containing `vijver.exe`, then restart and allow access. Before deleting a portable copy, run `pwsh .\identity.ps1 -Remove`. MSI removal through **Installed apps** attempts to unregister only its own copy.
+
+If the shell won't start, run `.\vijver.exe --safe-mode` from its folder to check settings, restore a backup or export diagnostics. See the [install and recovery guide](https://vijver-shell.app/start/install/) and [widget gallery](https://vijver-shell.app/use/widget-gallery/).
 
 ## Releases
 

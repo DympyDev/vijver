@@ -11,6 +11,7 @@ pub mod clipboard;
 pub mod first_party;
 pub mod fonts;
 pub mod icons;
+pub mod identity;
 pub mod installs;
 pub mod keyboard;
 pub mod files;

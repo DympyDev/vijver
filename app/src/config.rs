@@ -13,6 +13,7 @@ use std::time::Duration;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    pub language: crate::locale::Language,
     /// Theme id: a bundled one (unthemed, light, dark, sepia, grayscale) or a
     /// file in themes\. Used unless `[appearance] follow_windows` is on.
     pub theme: String,
@@ -391,6 +392,7 @@ impl Default for UpdatesConfig {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            language: crate::locale::Language::default(),
             theme: "unthemed".into(),
             window_manager: "auto".into(),
             appearance: AppearanceConfig::default(),

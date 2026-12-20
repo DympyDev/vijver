@@ -43,26 +43,36 @@ Copy-Item "$app\assets\fonts\OFL.txt" "$stage\licenses\fonts-ofl.txt"
 @"
 Vijver $Version
 
-A Pond-inspired desktop shell for Windows 11. Start vijver.exe; it runs from any
-folder. To start it at sign-in: Settings > System > Start with Windows.
+Windows 11 x64
 
-Unsigned build: on first launch Windows SmartScreen may say it protected your PC.
-Choose "More info", then "Run anyway".
+These downloads are unsigned. Download the MSI or ZIP from the project's GitHub
+release and compare its SHA-256 with the matching .sha256 file before use.
+Run Get-FileHash -Algorithm SHA256 on the downloaded file in PowerShell.
+Stop if the hashes differ or you are unsure of the source.
 
-From a terminal in this folder, ".\vijver ipc …" controls it and ".\vijver widget …"
-helps make widgets (.\vijver widget help). Add the folder to PATH to type "vijver"
-anywhere.
+MSI users can start Vijver from Start and update by running a newer MSI.
+Portable users can extract the ZIP to a permanent folder and run vijver.exe.
+Open Settings > System to start at sign-in or add the command line to PATH.
 
-Notifications (the card, the center and toasts) need package identity. Turn on
-Developer Mode (Settings > System > For developers), then in this folder run:
+Optional notifications
+Quit Vijver, turn on Developer Mode and run pwsh .\identity.ps1 in this folder.
+Restart Vijver and allow notification access. Other features work without it.
+Before moving a portable copy, run pwsh .\identity.ps1 -Remove, then register
+again from the new folder.
 
-    pwsh .\identity.ps1
+Recovery
+Run .\vijver.exe --safe-mode to check config.toml, restore a backup or export
+a diagnostic report. Settings and backups are in %APPDATA%\vijver.
+In the running shell, open Settings > Information > Diagnostics.
 
-and restart Vijver. Everything else works without it. Run it again after moving the
-folder, and "pwsh .\identity.ps1 -Remove" undoes it.
+Removal
+Quit Vijver. For the MSI, use Windows Settings > Apps > Installed apps.
+The uninstaller attempts to remove this copy's notification registration.
+For a portable copy, run pwsh .\identity.ps1 -Remove before deleting the folder.
+Settings, backups and widgets remain in your user profile.
 
-Configuration, themes and widgets: https://vijver-shell.app
-Licence: MIT (LICENSE.txt); bundled third-party parts in licenses\.
+Guide and troubleshooting at https://vijver-shell.app/start/install/
+See LICENSE.txt and the licenses folder for licensing information.
 "@ | Set-Content "$stage\README.txt" -Encoding utf8
 
 $zip = "$dist\$name.zip"

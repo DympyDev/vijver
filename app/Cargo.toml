@@ -57,6 +57,7 @@ features = [
   "Devices_Power",
   "Devices_Radios",
   "ApplicationModel",
+  "Management_Deployment",
   "Foundation",
   "Foundation_Collections",
   "Media_Control",

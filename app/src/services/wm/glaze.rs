@@ -264,7 +264,7 @@ mod tests {
     #[ignore = "requires a running GlazeWM"]
     fn live_glazewm() {
         let (s, _) = query().unwrap();
-        assert!(s.monitors.iter().all(|m| !m.device.is_empty() && m.active < m.workspaces.len()));
+        super::super::assert_live_snapshot(&s);
     }
 
     #[test]

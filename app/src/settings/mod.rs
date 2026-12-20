@@ -19,10 +19,13 @@ mod palette;
 mod recovery;
 #[cfg(test)]
 mod vectors;
+#[cfg(test)]
+mod keyboard_test;
 mod sidebar;
 mod welcome;
 pub mod widgets;
 
+use crate::locale::Msg;
 use std::cell::Cell;
 use std::time::Duration;
 
@@ -400,7 +403,7 @@ fn category(name: &'static str, glyph: &'static str, size: (f32, f32), half: boo
                     .rounded(px(13.0))
                     .bg(tok(|t| t.accent))
                     .child(ui("Update", 12.0).font_weight(FontWeight::MEDIUM).text_color(tok(|t| t.on_accent)))
-                    .hide_if(move || name != "Information" || !updates.get().is_some_and(|s| s.status == "available" && s.latest.is_some())),
+                    .hide_if(move || glyph != "settings-information" || !updates.get().is_some_and(|s| s.status == "available" && s.latest.is_some())),
             ),
         reveal,
     )
@@ -432,6 +435,8 @@ fn session_button(name: &'static str, glyph: &'static str, color: fn(&crate::the
                     .transition_colors()
                     .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
                     .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                    .role(AccessibilityRole::Button).label(name).focusable(true)
+                    .focus_visible(|s| s.border_2().border_color(tok(|t| t.accent)))
                     .on_press(move || session(action))
                     .child(
                         view()
@@ -498,6 +503,8 @@ fn profiles() -> View {
                 })
                 .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
                 .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+                .role(AccessibilityRole::Button).label(name).focusable(true)
+                .focus_visible(|s| s.border_2().border_color(tok(|t| t.accent)))
                 .on_press(move || {
                     std::thread::spawn(move || {
                         if let Err(e) = crate::services::power::power_set_profile(id.to_string()) {
@@ -558,6 +565,8 @@ fn sidebar_profiles() -> View {
             })
             .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
             .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+            .role(AccessibilityRole::Button).label(format!("{} · {name}", Msg::Sidebar.text())).focusable(true)
+            .focus_visible(|s| s.border_2().border_color(tok(|t| t.accent)))
             .on_press(move || {
                 let to = to.clone();
                 std::thread::spawn(move || {
@@ -648,6 +657,8 @@ fn updates_badge() -> View {
         .hide_if(move || status().is_empty())
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
+        .role(AccessibilityRole::Button).focusable(move || status() != "updating")
+        .focus_visible(|s| s.border_2().border_color(tok(|t| t.accent)))
         .on_press(move || match status().as_str() {
             // The list first: choose which apps to update there.
             "available" | "checking" | "check-failed" => open_page("updates"),
@@ -667,24 +678,24 @@ fn updates_badge() -> View {
 fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
     let widget = WIDGET.with(|w| w.borrow().clone());
     let title: String = match page {
-        "appearance" => "Appearance".into(),
-        "system" => "System".into(),
-        "information" => "Information".into(),
-        "welcome" => "Welcome to Vijver".into(),
-        "diagnostics" => "Diagnostics".into(),
-        "recovery" => "Backups and transfer".into(),
+        "appearance" => Msg::Appearance.text().into(),
+        "system" => Msg::System.text().into(),
+        "information" => Msg::Information.text().into(),
+        "welcome" => Msg::Welcome.text().into(),
+        "diagnostics" => Msg::Diagnostics.text().into(),
+        "recovery" => Msg::Recovery.text().into(),
         "updates" => "Updates".into(),
-        "sidebar" => "Sidebar".into(),
+        "sidebar" => Msg::Sidebar.text().into(),
         "theme-editor" => "Theme editor".into(),
         "widget" => sidebar::widget_title(&widget),
         other => other.into(),
     };
     // A sub-page names the page it came from, which goes back to it.
     let parent = match page {
-        "widget" => Some("Sidebar"),
-        "theme-editor" => Some("Appearance"),
-        "diagnostics" => Some("Information"),
-        "recovery" => Some("Diagnostics"),
+        "widget" => Some(Msg::Sidebar.text()),
+        "theme-editor" => Some(Msg::Appearance.text()),
+        "diagnostics" => Some(Msg::Information.text()),
+        "recovery" => Some(Msg::Diagnostics.text()),
         _ => None,
     };
     let full_height = (height - 70.0).max(200.0);
@@ -780,7 +791,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
                 .border_1()
                 .border_color(tok(|t| t.panel_outline))
                 .hover(|s| s.bg(tok(|t| t.accent)))
-                .role(AccessibilityRole::Button).label(if parent.is_some() { "Back" } else { "Close page" })
+                .role(AccessibilityRole::Button).label(if parent.is_some() { Msg::Back.text() } else { Msg::ClosePage.text() })
                 .focusable(true).focus_visible(|s| s.border_2().border_color(tok(|t| t.accent)))
                 .on_press(back)
                 // What it does, as Escape and a click outside do too: a sub-page goes back
@@ -791,6 +802,10 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
                     icon("close", 20.0, tok(|t| t.panel_text))
                 }),
         )
+}
+
+fn bind_back() {
+    on_key_with("escape", KeyOptions { when: When::Always, ..Default::default() }, move |_| back());
 }
 
 fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
@@ -822,20 +837,20 @@ fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
             });
         }
     });
-    on_key_with("escape", KeyOptions { when: When::Always, ..Default::default() }, move |_| back());
+    bind_back();
 
     let categories = view()
         .w(px(675.0))
         .h(px(538.0))
         // Appearance and Sidebar share the first square, one above the other.
-        .child(view().absolute().left(px(0.0)).top(px(0.0)).child(category("Appearance", "session-appearance", (48.0, 48.0), true, shown(0), || open_page("appearance"))))
-        .child(view().absolute().left(px(0.0)).top(px(137.0)).child(category("Sidebar", "session-sidebar", (48.0, 48.0), true, shown(8), || open_page("sidebar"))))
+        .child(view().absolute().left(px(0.0)).top(px(0.0)).child(category(Msg::Appearance.text(), "session-appearance", (48.0, 48.0), true, shown(0), || open_page("appearance"))))
+        .child(view().absolute().left(px(0.0)).top(px(137.0)).child(category(Msg::Sidebar.text(), "session-sidebar", (48.0, 48.0), true, shown(8), || open_page("sidebar"))))
         .child(view().absolute().left(px(274.0)).top(px(0.0)).child(category("Bluetooth", "settings-bluetooth", (30.0, 48.0), false, shown(1), move || {
             close(false);
             crate::popup::toggle("bluetooth", cx);
         })))
-        .child(view().absolute().left(px(0.0)).top(px(274.0)).child(category("System", "session-system", (42.0, 36.0), false, shown(2), || open_page("system"))))
-        .child(view().absolute().left(px(274.0)).top(px(274.0)).child(category("Information", "settings-information", (48.0, 48.0), false, shown(3), || open_page("information"))))
+        .child(view().absolute().left(px(0.0)).top(px(274.0)).child(category(Msg::System.text(), "session-system", (42.0, 36.0), false, shown(2), || open_page("system"))))
+        .child(view().absolute().left(px(274.0)).top(px(274.0)).child(category(Msg::Information.text(), "settings-information", (48.0, 48.0), false, shown(3), || open_page("information"))))
         .child(view().absolute().left(px(548.0)).top(px(0.0)).child(session_button("Lock screen", "session-lock", |t| t.el.session_lock, false, shown(4), "lock")))
         .child(view().absolute().left(px(548.0)).top(px(137.0)).child(session_button("Sleep", "session-sleep", |t| t.el.session_sleep, false, shown(5), "sleep")))
         .child(view().absolute().left(px(548.0)).top(px(274.0)).child(session_button("Restart", "session-restart", |t| t.el.session_restart, false, shown(6), "restart")))

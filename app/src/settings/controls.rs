@@ -114,7 +114,11 @@ pub fn stepper(value: impl Fn() -> f64 + 'static, min: f64, max: f64, step: f64,
     let shown_value = value.clone();
     let button = move |glyph: &'static str, delta: f64| {
         let (value, value2, on_set) = (value.clone(), value.clone(), on_set.clone());
+        let available = move || (min - 1e-9..=max + 1e-9).contains(&(value() + delta));
         view()
+            .role(AccessibilityRole::Button).label(if delta < 0.0 { "Decrease" } else { "Increase" })
+            .focusable(available.clone()).disabled({ let available = available.clone(); move || !available() })
+            .focus_visible(|s| s.border_2().border_color(tok(|t| t.accent)))
             .w(px(28.0))
             .h(px(28.0))
             .rounded(px(14.0))
@@ -122,10 +126,7 @@ pub fn stepper(value: impl Fn() -> f64 + 'static, min: f64, max: f64, step: f64,
             .justify_center()
             .bg(tok(|t| fade(t.panel_text, 0.08)))
             .hover(|s| s.bg(tok(|t| fade(t.panel_text, 0.14))))
-            .opacity(move || {
-                let next = value() + delta;
-                if next < min - 1e-9 || next > max + 1e-9 { 0.35f32 } else { 1.0 }
-            })
+            .opacity(move || if available() { 1.0f32 } else { 0.35 })
             .on_press(move || {
                 let next = (value2() + delta).clamp(min, max);
                 if (next - value2()).abs() > 1e-9 {
@@ -165,13 +166,15 @@ pub fn stepper(value: impl Fn() -> f64 + 'static, min: f64, max: f64, step: f64,
 
 /// A text field that applies on Enter (Pond's Field): `value` fills it.
 pub fn field(value: impl Fn() -> String + 'static, placeholder: impl Into<String>, on_enter: impl Fn(String) + 'static) -> View {
+    let placeholder = placeholder.into();
     view().w_full().h(px(44.0)).rounded(move || px(row_radius())).bg(tok(|t| fade(t.panel_text, 0.08))).child(
         input()
             .absolute()
             .inset_0()
             .px(px(14.0))
             .default_value(value())
-            .placeholder(placeholder.into())
+            .label(placeholder.clone())
+            .placeholder(placeholder)
             .placeholder_color(move || Hsla::from(fade(theme().text, 0.4)))
             .caret_color(move || Hsla::from(theme().accent))
             .font_family(move || SharedString::from(theme().font))

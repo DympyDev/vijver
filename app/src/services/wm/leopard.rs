@@ -210,9 +210,7 @@ fn live_leopardwm() {
     initial_snapshot().unwrap();
     let s = model().lock().unwrap().snapshot();
     let screens = super::windows::monitors();
-    assert!(!s.monitors.is_empty());
-    assert!(s.monitors.iter().all(|m| screens.contains(&m.device) && m.active < m.workspaces.len()));
-    assert!(s.active_on(&s.focused_monitor).is_some());
+    super::assert_live_snapshot(&s);
     eprintln!("LeopardWM on {} of {} Windows monitor(s)", s.monitors.len(), screens.len());
 }
 

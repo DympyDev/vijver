@@ -275,6 +275,8 @@ fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
             _ => ((4.0, 4.0), (4.0, 4.0), (4.0, 4.0), (4.0, 4.0)),
         };
         view()
+            .role(AccessibilityRole::Button).label(["Network", "Sound", "Settings", "Collapse or expand sidebar"][slot])
+            .focusable(true).focus_visible(|s| s.border_2().border_color(tok(|t| t.accent)))
             // 38/36/36/38 fill the 148 px row exactly; growing from 36 avoids a
             // rounding wrap.
             .w(move || px(if collapsed() { 40.0 } else { 36.0 }))

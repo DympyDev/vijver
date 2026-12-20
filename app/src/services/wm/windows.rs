@@ -291,8 +291,11 @@ mod tests {
     fn live_windows_desktops() {
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
         let s = snapshot(&manager().unwrap(), &mut HashMap::new(), &mut 0);
-        assert!(!s.monitors.is_empty());
-        assert!(s.monitors.iter().all(|m| !m.device.is_empty() && m.active < m.workspaces.len()));
+        super::super::assert_live_snapshot(&s);
+        // Recreate the COM connection as the Explorer recovery path does.
+        let reconnected = snapshot(&manager().unwrap(), &mut HashMap::new(), &mut 0);
+        super::super::assert_live_snapshot(&reconnected);
+        assert_eq!(s.monitors.len(), reconnected.monitors.len());
         eprintln!("Windows desktops on {} monitor(s)", s.monitors.len());
         unsafe { windows::Win32::System::Com::CoUninitialize() };
     }

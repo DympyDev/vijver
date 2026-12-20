@@ -1,34 +1,35 @@
 //! A single, dismissible setup guide. Opening it never grants permissions.
 
+use crate::locale::Msg;
 use super::controls::{heading, nav_row, pill, row, ui};
 use crate::{config::Config, hub, services::wm::WorkspacesState};
 use nsh_core::prelude::*;
 
 fn shortcuts(c: &Config) -> String {
-    let key = |s: &str| if s.trim().is_empty() { "disabled".to_owned() } else { s.to_owned() };
-    format!("Launcher · {}\nWorkspace overview · {}", key(&c.launcher.hotkey), key(&c.overview.hotkey))
+    let key = |s: &str| if s.trim().is_empty() { Msg::Disabled.text().to_owned() } else { s.to_owned() };
+    format!("{} · {}\n{} · {}", Msg::Launcher.text(), key(&c.launcher.hotkey), Msg::Overview.text(), key(&c.overview.hotkey))
 }
 
 pub fn page() -> View {
     let config = hub::subscribe::<Config>("config");
     let workspaces = hub::subscribe::<WorkspacesState>("workspaces");
     let manager = move || SharedString::from(workspaces.with(|state| match state {
-        Some(w) if w.available => format!("{} connected", w.manager_name),
-        Some(w) => format!("{} unavailable", w.manager_name),
-        None => "Detecting window manager…".to_string(),
+        Some(w) if w.available => format!("{} {}", w.manager_name, Msg::Connected.text()),
+        Some(w) => format!("{} {}", w.manager_name, Msg::Unavailable.text()),
+        None => Msg::Detecting.text().to_string(),
     }));
     view().px(px(30.0)).gap(px(8.0))
-        .child(ui("The sidebar reserves the left edge of your screen. The gear opens Settings. Press Esc to go back.", 15.0).line_height(px(22.0)))
-        .child(heading("Your desktop"))
+        .child(ui(Msg::Intro.text(), 15.0).line_height(px(22.0)))
+        .child(heading(Msg::Desktop.text()))
         .child(ui(move || SharedString::from(shortcuts(&config.get().unwrap_or_default())), 15.0).line_height(px(23.0)))
-        .child(row(nav_row("System", manager, true, || false, || super::open_page("system"))))
-        .child(row(nav_row("Windows taskbar", "Optional auto-hide", true, || false, || super::navigate("ms-settings:taskbar"))))
-        .child(heading("Permissions"))
-        .child(ui("Notifications need Windows package identity and your permission. Diagnostics shows the setup steps and any shortcut conflicts.", 14.0).line_height(px(21.0)))
-        .child(row(nav_row("Diagnostics", "Check connections", true, || false, || super::open_page("diagnostics"))))
-        .child(ui("Choose widgets and screens in Sidebar. Review permissions before allowing a widget to run programs on your PC.", 14.0).line_height(px(21.0)))
-        .child(row(nav_row("Sidebar", "Choose widgets", true, || false, || super::open_page("sidebar"))))
-        .child(view().flex_row().mt(px(12.0)).child(pill("Get started", true, || super::close(true))))
+        .child(row(nav_row(Msg::System.text(), manager, true, || false, || super::open_page("system"))))
+        .child(row(nav_row(Msg::Taskbar.text(), Msg::AutoHide.text(), true, || false, || super::navigate("ms-settings:taskbar"))))
+        .child(heading(Msg::Permissions.text()))
+        .child(ui(Msg::NotificationsHelp.text(), 14.0).line_height(px(21.0)))
+        .child(row(nav_row(Msg::Diagnostics.text(), Msg::CheckConnections.text(), true, || false, || super::open_page("diagnostics"))))
+        .child(ui(Msg::ChooseHelp.text(), 14.0).line_height(px(21.0)))
+        .child(row(nav_row(Msg::Sidebar.text(), Msg::ChooseWidgets.text(), true, || false, || super::open_page("sidebar"))))
+        .child(view().flex_row().mt(px(12.0)).child(pill(Msg::Start.text(), true, || super::close(true))))
 }
 
 #[cfg(test)]

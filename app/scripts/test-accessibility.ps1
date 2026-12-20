@@ -1,6 +1,6 @@
 # Run in pwsh on Windows with a built executable. The hidden, separate
 # recovery root never starts the shell or competes for global shortcuts.
-param([Parameter(Mandatory)][string]$Exe)
+param([Parameter(Mandatory)][string]$Exe, [switch]$Dutch)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $exePath = (Resolve-Path -LiteralPath $Exe).Path
@@ -9,7 +9,14 @@ $root = Join-Path ([System.IO.Path]::GetTempPath()) ('vijver-smoke-' + [guid]::N
 $folder = Join-Path $root 'vijver'
 $null = New-Item -ItemType Directory -Path $folder
 $file = Join-Path $folder 'config.toml'
-[System.IO.File]::WriteAllText($file,'theme = 123')
+$initial = if ($Dutch) { "language = 'nl'" } else { 'theme = 123' }
+$dialog = if ($Dutch) { 'Vijver veilige modus' } else { 'Vijver safe mode' }
+$labels = if ($Dutch) {
+  @('Opnieuw controleren','Open config.toml','Instellingenmap','Logboek openen','Sluiten','Diagnoserapport exporteren','Lijst vernieuwen','Herstellen','Herstel bevestigen','Annuleren')
+} else {
+  @('Check again','Open config.toml','Settings folder','Open log','Close','Export diagnostic report','Refresh list','Restore','Confirm restore','Cancel')
+}
+[System.IO.File]::WriteAllText($file,$initial)
 $p = $null
 try {
   $env:APPDATA = $root
@@ -38,7 +45,7 @@ try {
       if ($owner -eq $p.Id) {
          $title=[System.Text.StringBuilder]::new(200)
          $null=[Smoke.Recovery]::GetWindowText($hwnd,$title,200)
-         if ($title.ToString() -ne 'Vijver safe mode') {$owner=[uint32]0}
+         if ($title.ToString() -ne $dialog) {$owner=[uint32]0}
       }
     } while ($owner -ne $p.Id)
     if ($owner -eq $p.Id) {break}
@@ -47,19 +54,19 @@ try {
   $p.Refresh()
   $r=[IntPtr]::Zero
   if ($owner -ne $p.Id -or $hwnd -eq 0 -or ![Smoke.Recovery]::SendMessageTimeout($hwnd,0,0,0,2,2000,[ref]$r)) {throw "No responsive recovery window (owner $owner, hwnd $hwnd, expected $($p.Id))"}
-  if ([System.IO.File]::ReadAllText($file) -ne 'theme = 123' -or (Get-ChildItem -LiteralPath $folder).Count -ne 1) {throw 'Recovery modified the configuration folder'}
+  if ([System.IO.File]::ReadAllText($file) -ne $initial -or (Get-ChildItem -LiteralPath $folder).Count -ne 1) {throw 'Recovery modified the configuration folder'}
   $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
   $buttons = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,
       [System.Windows.Automation.ControlType]::Button))
   $names = @($buttons | ForEach-Object { $_.Current.Name })
-  foreach ($name in @('Check again','Open config.toml','Settings folder','Open log','Close','Export diagnostic report','Refresh list')) {
+  foreach ($name in $labels[0..6]) {
     if ($names -notcontains $name) { throw "Missing accessible button $name. Found $names" }
   }
-  $check = $buttons | Where-Object { $_.Current.Name -eq 'Check again' } | Select-Object -First 1
+  $check = $buttons | Where-Object { $_.Current.Name -eq $labels[0] } | Select-Object -First 1
   $invoke = $check.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
   $invoke.Invoke()
-  $export = $buttons | Where-Object { $_.Current.Name -eq 'Export diagnostic report' } | Select-Object -First 1
+  $export = $buttons | Where-Object { $_.Current.Name -eq $labels[5] } | Select-Object -First 1
   $export.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   $exports = Join-Path $folder 'exports'
   for ($i=0; $i -lt 30; $i++) {
@@ -69,8 +76,9 @@ try {
   }
   if ($reports.Count -ne 1) {throw 'Expected one safe-mode report'}
   $report = [System.IO.File]::ReadAllText($reports[0].FullName)
-  if ($report -notmatch 'valid · false' -or $report -match 'theme = 123|Widget backends' -or $report.Contains($root)) {throw 'Unexpected safe-mode report contents'}
-  if ([System.IO.File]::ReadAllText($file) -ne 'theme = 123') {throw 'Export changed the settings file'}
+  $expected = if ($Dutch) { 'valid · true' } else { 'valid · false' }
+  if ($report -notmatch $expected -or $report -match 'theme = 123|Widget backends' -or $report.Contains($root)) {throw 'Unexpected safe-mode report contents'}
+  if ([System.IO.File]::ReadAllText($file) -ne $initial) {throw 'Export changed the settings file'}
   [System.IO.File]::Delete($reports[0].FullName)
   [System.IO.Directory]::Delete($exports)
   $backups = Join-Path $folder 'backups'
@@ -89,17 +97,21 @@ try {
     }
     throw "Missing $Label"
   }
-  Invoke-RecoveryButton 'Refresh list'
-  Invoke-RecoveryButton 'Restore'
+  Invoke-RecoveryButton $labels[6]
+  Invoke-RecoveryButton $labels[7]
+  Invoke-RecoveryButton $labels[7]
+  Invoke-RecoveryButton $labels[9] # Cancel must leave the settings untouched
+  Invoke-RecoveryButton $labels[7]
   Start-Sleep -Milliseconds 250
-  if ([System.IO.File]::ReadAllText($file) -ne 'theme = 123') {throw 'Restore ran before confirmation'}
-  Invoke-RecoveryButton 'Confirm restore'
+  if ([System.IO.File]::ReadAllText($file) -ne $initial) {throw 'Restore ran before confirmation'}
+  Invoke-RecoveryButton $labels[8]
   for ($i=0; $i -lt 30; $i++) {
     Start-Sleep -Milliseconds 100
     if ([System.IO.File]::ReadAllText($file) -eq $valid) { break }
   }
-  $old = @(Get-ChildItem -LiteralPath $backups -File -Filter 'unreadable-*.bak')
-  if ([System.IO.File]::ReadAllText($file) -ne $valid -or $old.Count -ne 1 -or [System.IO.File]::ReadAllText($old[0].FullName) -ne 'theme = 123') {
+  $pattern = if ($Dutch) { 'auto-*.toml' } else { 'unreadable-*.bak' }
+  $old = @(Get-ChildItem -LiteralPath $backups -File -Filter $pattern | Where-Object { [IO.File]::ReadAllText($_.FullName) -eq $initial })
+  if ([System.IO.File]::ReadAllText($file) -ne $valid -or $old.Count -ne 1 -or [System.IO.File]::ReadAllText($old[0].FullName) -ne $initial) {
     throw 'Restore failed to keep the original file'
   }
   Write-Output 'Recovery controls are accessible. Report export preserved the file and confirmed restore backed it up.'
@@ -108,7 +120,7 @@ try {
 } finally {
   $env:APPDATA, $env:LOCALAPPDATA, $env:USERPROFILE = $saved
   if ($p -and !$p.HasExited) {$p.Kill(); $p.WaitForExit()}
-  if ([System.IO.File]::ReadAllText($file) -in @('theme = 123',"theme = 'dark'")) {[System.IO.File]::Delete($file)}
+  if ([System.IO.File]::ReadAllText($file) -in @($initial,"theme = 'dark'")) {[System.IO.File]::Delete($file)}
   $backupDir = Join-Path $folder 'backups'
   if (Test-Path -LiteralPath $backupDir) {
     foreach ($entry in Get-ChildItem -LiteralPath $backupDir -File) {

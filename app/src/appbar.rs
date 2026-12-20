@@ -156,6 +156,11 @@ pub fn set_covered(hwnd: HWND, settings: Option<bool>) {
     reposition(hwnd);
 }
 
+fn reservation(monitor: RECT, logical: f64, dpi: u32) -> RECT {
+    let width = (logical * dpi.max(96) as f64 / 96.0).round() as i32;
+    RECT { right: monitor.left + width, ..monitor }
+}
+
 fn reposition(hwnd: HWND) {
     let Some((logical, fullscreen)) =
         BARS.lock().unwrap().as_ref().and_then(|b| b.get(&key(hwnd)).map(|b| (b.logical_width, b.settings.unwrap_or(b.fullscreen))))
@@ -163,11 +168,9 @@ fn reposition(hwnd: HWND) {
         return;
     };
     unsafe {
-        let dpi = GetDpiForWindow(hwnd).max(96);
-        let width = (logical * dpi as f64 / 96.0).round() as i32;
-        let monitor = crate::win::monitor_rect(hwnd);
         let mut abd = data(hwnd);
-        abd.rc = RECT { left: monitor.left, top: monitor.top, right: monitor.left + width, bottom: monitor.bottom };
+        abd.rc = reservation(crate::win::monitor_rect(hwnd), logical, GetDpiForWindow(hwnd));
+        let width = abd.rc.right - abd.rc.left;
         SHAppBarMessage(ABM_QUERYPOS, &mut abd);
         abd.rc.right = abd.rc.left + width;
         SHAppBarMessage(ABM_SETPOS, &mut abd);
@@ -287,6 +290,20 @@ pub fn is_fullscreen_on(device: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reservations_rescale_after_resume_and_display_reconnection() {
+        let left = RECT { left: -1920, top: -200, right: 0, bottom: 880 };
+        let primary = RECT { left: 0, top: 0, right: 2560, bottom: 1440 };
+        for collapsed in [false, true] {
+            let width = crate::app::reserved_width(collapsed) as f64;
+            for (screen, dpi, scale) in [(left, 144, 1.5), (primary, 96, 1.0), (primary, 0, 1.0), (left, 192, 2.0)] {
+                let r = reservation(screen, width, dpi);
+                assert_eq!((r.left, r.top, r.bottom), (screen.left, screen.top, screen.bottom));
+                assert_eq!(r.right - r.left, (width * scale).round() as i32);
+            }
+        }
+    }
 
     #[test]
     fn handles_explorer_recreation_and_resume_only() {

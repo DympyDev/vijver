@@ -1,5 +1,6 @@
 //! Live diagnostics in Settings and a standalone recovery window.
 
+use crate::locale::Msg;
 use super::controls::{heading, nav_row, pill, row, ui};
 use crate::services::{self, installs, notifications, self_update, widget_backend, wm};
 use crate::ui::*;
@@ -76,8 +77,8 @@ fn files() -> View {
         .gap(px(8.0))
         .child(view().flex_row().flex_wrap().gap(px(8.0))
             .child(pill("Open config.toml", false, move || open(paths::config_file())))
-            .child(pill("Settings folder", false, move || open(paths::config_dir())))
-            .child(pill("Open log", false, move || open(paths::log_file()))))
+            .child(pill(Msg::SettingsFolder.text(), false, move || open(paths::config_dir())))
+            .child(pill(Msg::OpenLog.text(), false, move || open(paths::log_file()))))
         .child(ui(move || SharedString::from(error.get()), 13.0).text_color(tok(|t| t.status_danger)).hide_if(move || error.get().is_empty()))
 }
 
@@ -134,17 +135,17 @@ fn report(safe: bool) -> String {
 fn report_button(safe: bool) -> View {
     let result = signal(String::new());
     view().gap(px(5.0))
-        .child(view().flex_row().child(pill("Export diagnostic report", false, move || {
+        .child(view().flex_row().child(pill(Msg::ExportReport.text(), false, move || {
             spawn(async move {
                 let saved = blocking(move || config::recovery::export_file("diagnostics", "txt", report(safe).as_bytes())).await;
                 result.set(match saved {
-                    Ok(Ok(path)) => format!("Saved {}", path.display()),
+                    Ok(Ok(path)) => format!("{} {}", Msg::Saved.text(), path.display()),
                     Ok(Err(e)) => e,
                     Err(_) => "Couldn't export the report.".into(),
                 });
             });
         })))
-        .child(ui("Includes version, status and counts. Excludes logs, file paths and personal settings.", 12.0).opacity(0.7).line_height(px(18.0)))
+        .child(ui(Msg::ReportInfo.text(), 12.0).opacity(0.7).line_height(px(18.0)))
         .child(ui(move || SharedString::from(result.get()), 13.0).line_height(px(19.0)).hide_if(move || result.get().is_empty()))
 }
 
@@ -262,7 +263,7 @@ pub fn page() -> View {
         }))
         .child(report_button(false))
         .child(heading("Recovery"))
-        .child(row(nav_row("Backups and transfer", "Restore or import", true, || false, || super::open_page("recovery"))))
+        .child(row(nav_row(Msg::Recovery.text(), "Restore or import", true, || false, || super::open_page("recovery"))))
         .child(ui("If the shell won't start, run vijver --safe-mode from its folder.", 13.0).line_height(px(19.0)))
         .child(files())
 }
@@ -279,15 +280,15 @@ pub(super) fn inspect_config() -> Status {
     } else {
         saved.theme
     };
-    let widgets = if external.is_empty() { "none".into() } else { external.join(", ") };
-    Ok(format!("Valid configuration\nSaved theme · {themes}\nExternal widgets · {widgets}"))
+    let widgets = if external.is_empty() { Msg::NoWidgets.text().into() } else { external.join(", ") };
+    Ok(format!("{}\n{} · {themes}\n{} · {widgets}", Msg::Valid.text(), Msg::SavedTheme.text(), Msg::ExternalWidgets.text()))
 }
 
 #[component]
 pub fn Recovery() -> impl IntoElement {
     register_fonts();
     install_theme_value(crate::theme::recovery_theme());
-    let status = signal(Ok("Reading config.toml…".to_string()));
+    let status = signal(Ok(Msg::Reading.text().to_string()));
     let refresh = move || {
         spawn(async move {
             status.set(blocking(inspect_config).await.unwrap_or_else(|_| Err("Configuration check failed.".into())));
@@ -296,14 +297,14 @@ pub fn Recovery() -> impl IntoElement {
     refresh();
     view().flex_1().bg(tok(|t| t.panel_fill))
         .child(scroll().flex_1().child(view().p(px(28.0)).gap(px(16.0))
-            .child(ui("Vijver safe mode", 30.0).font_weight(FontWeight::MEDIUM))
-            .child(ui("This window uses the bundled theme. Widgets and shell services stay off. Your settings only change if you confirm a restore.", 14.0).line_height(px(21.0)))
-            .child(item("Saved configuration", move || status.get()))
+            .child(ui(Msg::SafeMode.text(), 30.0).font_weight(FontWeight::MEDIUM))
+            .child(ui(Msg::SafeIntro.text(), 14.0).line_height(px(21.0)))
+            .child(item(Msg::SavedConfig.text(), move || status.get()))
             .child(files())
-            .child(ui("Fix any errors in config.toml. To isolate a theme or widget, move its file or folder out of the settings folder. Close this window and start Vijver normally to try again.", 13.0).line_height(px(20.0)))
+            .child(ui(Msg::SafeHelp.text(), 13.0).line_height(px(20.0)))
             .child(view().flex_row().gap(px(8.0))
-                .child(pill("Check again", true, refresh))
-                .child(pill("Close", false, || { nsh_core::element::desktop::quit(); })))
+                .child(pill(Msg::CheckAgain.text(), true, refresh))
+                .child(pill(Msg::Close.text(), false, || { nsh_core::element::desktop::quit(); })))
             .child(report_button(true))
             .child(super::recovery::controls(Some(status)))))
 }
@@ -314,7 +315,7 @@ pub fn run_recovery() -> std::process::ExitCode {
         platform::AppSource::Rust(platform::Root::of::<Recovery>()),
         platform::AppOptions {
             app_id: "dev.vijver.recovery".into(),
-            title: "Vijver safe mode".into(),
+            title: Msg::SafeMode.text().into(),
             size: (580, 510),
             ..Default::default()
         },

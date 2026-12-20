@@ -7,15 +7,21 @@ Vijver needs Windows 11. A tiling window manager is optional: Vijver uses Leopar
 
 ## Download and run
 
-For a per-user installation, download the **Windows x64 MSI** from a [stable release](https://github.com/DympyDev/vijver/releases/latest) that offers one. Run it, then open Vijver from Start. It installs to `%LOCALAPPDATA%\Programs\Vijver Desktop`. Windows lists it under **Settings → Apps → Installed apps**.
+For a per-user installation, download the **Windows x64 MSI** from a [stable release](https://github.com/DympyDev/vijver/releases/latest) that offers one. Verify the download as described below, then run it and open Vijver from Start. It installs to `%LOCALAPPDATA%\Programs\Vijver Desktop`. Windows lists it under **Settings → Apps → Installed apps**.
 
 For a portable copy or a prerelease, use the ZIP.
 
 1. Download `vijver-<version>-windows-x64.zip` from the [latest release](https://github.com/DympyDev/vijver/releases/latest). Next to it is a `.sha256` file with its checksum.
-2. Unzip it anywhere you like to keep it, for example `%LOCALAPPDATA%\Programs\Vijver`.
+2. Verify the download, then unzip it anywhere you like to keep it, for example `%LOCALAPPDATA%\Programs\Vijver`.
 3. Start `vijver.exe`. It's one self-contained exe that runs from any folder.
 
-Both downloads are unsigned. Check that you downloaded the file from the project’s release page and compare its SHA-256 hash with the accompanying checksum.
+Both downloads are unsigned. Check that you downloaded the file from the project’s release page and compare its SHA-256 hash with the accompanying checksum. In PowerShell, replace the example filename with your MSI or ZIP name.
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\vijver-0.12.3-windows-x64.zip
+```
+
+Compare the hash with the first value in the matching `.sha256` file. Stop if they differ or you are unsure of the source.
 
 ## Getting started
 
@@ -35,13 +41,17 @@ Vijver adds its folder to your user `PATH` if needed. When you move Vijver or tu
 
 ## Notifications
 
-Reading notifications requires *package identity*. Vijver ships a small sparse package for that. Turn on Developer Mode in Windows Settings, run this once in the folder containing `vijver.exe`, and restart Vijver.
+Reading notifications requires *package identity*. Vijver ships a small sparse package for that. Quit Vijver, turn on Developer Mode in Windows Settings, run this once in the folder containing `vijver.exe`, and restart Vijver.
 
 ```powershell
 pwsh .\identity.ps1
 ```
 
-Then allow notification access when Windows asks, or in **Settings → System → Notification access**. `pwsh .\identity.ps1 -Remove` undoes it. Everything else works without it.
+Then allow notification access when Windows asks, or in **Settings → System → Notification access**. `pwsh .\identity.ps1 -Remove` unregisters this folder’s package. Everything else works without it. If you move a portable copy, unregister it before moving the folder, then repeat setup from the new location. If Windows reports a conflicting registration, check the old copy before removing it.
+
+## Recovery
+
+Open **Settings → Information → Diagnostics** to check service status. If the shell won’t start, open PowerShell in the folder containing `vijver.exe` and run `.\vijver.exe --safe-mode`. This opens a separate recovery window with widgets disabled. You can check the settings file, export a diagnostic report or confirm a [backup restore](/reference/configuration/#backups-and-transfer). Close the recovery window and start Vijver normally.
 
 ## Where Vijver keeps things
 
@@ -50,7 +60,7 @@ Then allow notification access when Windows asks, or in **Settings → System �
 
 ## Uninstall
 
-**MSI installation** — Quit Vijver. If you registered the optional notification package, run `pwsh .\identity.ps1 -Remove` from the installation directory. Select Vijver in **Windows Settings → Apps → Installed apps** and choose **Uninstall**. Your settings and widgets stay in place.
+**MSI installation** — Quit Vijver. Select Vijver in **Windows Settings → Apps → Installed apps** and choose **Uninstall**. The uninstaller attempts to remove the notification registration only if both the executable and package belong to this installation. Upgrades skip this cleanup. Your settings and widgets stay in place.
 
 **Portable installation**
 

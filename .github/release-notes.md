@@ -4,10 +4,14 @@ Vijver requires Windows 11. Stable releases include a per-user MSI with a Start 
 
 **These downloads are unsigned.** Compare the SHA-256 of your download with its accompanying checksum.
 
-**Notifications** need package identity. Turn on Developer Mode, run `pwsh .\identity.ps1` in the folder containing `vijver.exe`, and restart Vijver.
+**Notifications** need package identity. Quit Vijver, turn on Developer Mode, run `pwsh .\identity.ps1` in the folder containing `vijver.exe`, and restart Vijver.
 
 **Settings → Information** checks for updates. For MSI installations, run the new MSI. Portable installations can update in place.
 
-**Window managers:** Vijver's minimap works with LeopardWM, GlazeWM or komorebi, and with Windows' own virtual desktops when none of them runs.
+For recovery, run `.\vijver.exe --safe-mode` from the application folder. Check the configuration, restore a backup or export a diagnostic report.
 
-**Docs:** [vijver-shell.app](https://vijver-shell.app) has the guides: install, the sidebar and launcher, widgets, themes, configuration and the command line.
+Remove an installed copy through **Installed apps**. MSI removal attempts to unregister its own notification package. Before deleting a portable copy, run `pwsh .\identity.ps1 -Remove` in its folder. Your settings and widgets stay in your profile.
+
+Vijver’s minimap works with LeopardWM, GlazeWM or komorebi, and with Windows' own virtual desktops when none of them runs.
+
+See the [installation and recovery guide](https://vijver-shell.app/start/install/) for detailed instructions.

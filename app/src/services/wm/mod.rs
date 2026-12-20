@@ -203,6 +203,22 @@ pub struct WorkspaceSnap {
     pub windows: Vec<(isize, bool)>,
 }
 
+/// All live adapters must agree with the connected Windows display names,
+/// including after a reconnect. Never switch desktops to exercise this.
+#[cfg(test)]
+fn assert_live_snapshot(snapshot: &Snapshot) {
+    let screens = windows::monitors();
+    let mut seen = HashSet::new();
+    assert!(!snapshot.monitors.is_empty());
+    for screen in &snapshot.monitors {
+        assert!(screens.contains(&screen.device), "Disconnected monitor {}", screen.device);
+        assert!(seen.insert(screen.device.to_ascii_lowercase()), "Duplicate monitor {}", screen.device);
+        assert!(screen.active < screen.workspaces.len());
+        assert_eq!(snapshot.active_on(&screen.device), Some(screen.active));
+    }
+    assert!(snapshot.active_on(&snapshot.focused_monitor).is_some());
+}
+
 impl Snapshot {
     /// Where a window is: its screen and workspace.
     pub fn location_of(&self, hwnd: isize) -> Option<(String, usize)> {

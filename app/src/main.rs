@@ -13,6 +13,7 @@ mod icons;
 mod ipc;
 mod launcher;
 mod logging;
+mod locale;
 mod osd;
 mod overview;
 mod paths;
@@ -101,12 +102,21 @@ fn main() -> impl std::process::Termination {
             settings::remove_autostart();
             services::cli_path::uninstall();
             services::theme_install::unregister_links();
+            // The MSI deliberately skips this on a major upgrade.
+            if let Err(e) = services::identity::remove_owned() {
+                eprintln!("Couldn't remove notification identity. {e}");
+                return std::process::ExitCode::FAILURE;
+            }
         }
         return std::process::ExitCode::SUCCESS;
     }
     // A separate native root, even if the shell is hung. No service startup,
     // instance forwarding, log rotation, widget engines or registry changes.
     if args.get(1).map(String::as_str) == Some("--safe-mode") {
+        // Keep recovery independent from services and configuration watchers.
+        let language = std::fs::read_to_string(paths::config_file()).ok()
+            .and_then(|text| config::validate(&text).ok()).map(|cfg| cfg.language).unwrap_or_default();
+        locale::init(language);
         return settings::diagnostics::run_recovery();
     }
     if let Some(kind @ ("update-worker" | "update-worker-dry")) = args.get(1).map(String::as_str)
@@ -174,6 +184,7 @@ fn main() -> impl std::process::Termination {
     // nothing (`lwm subscribe` and the other helpers would outlive it).
     if !ipc::running() {
         config::init();
+        locale::init(config::current().language);
         services::apps::init();
         services::first_party::adopt_claude_hooks();
         services::appmode::init();

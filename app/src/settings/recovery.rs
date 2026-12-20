@@ -1,5 +1,6 @@
 //! Backup controls shared by Settings and the isolated recovery window.
 
+use crate::locale::Msg;
 use super::controls::{heading, pill, ui};
 use crate::config::recovery::{self, Backup, Bundle};
 use crate::{hub, paths, services};
@@ -44,7 +45,7 @@ impl Actions {
     fn run(self, action: impl FnOnce() -> Result<String, String> + Send + 'static) {
         if self.busy.get_untracked() { return; }
         self.busy.set(true);
-        self.message.set("Working…".into());
+        self.message.set(Msg::Working.text().into());
         spawn(async move {
             let safe = self.refresh.is_some();
             let result = blocking(move || {
@@ -103,11 +104,11 @@ fn transfer(actions: Actions) -> View {
                         actions.run(move || recovery::import(&data));
                     }
                 }))
-                .child(pill("Cancel", false, move || bundle.set(None)))))
+                .child(pill(Msg::Cancel.text(), false, move || bundle.set(None)))))
         .child(heading("Named snapshot"))
         .child(view().flex_row().gap(px(8.0))
             .child(view().flex_1().h(px(36.0)).rounded(px(9.0)).bg(tok(|t| fade(t.panel_text, 0.08)))
-                .child(input().absolute().inset_0().px(px(12.0)).placeholder("Snapshot name")
+                .child(input().absolute().inset_0().px(px(12.0)).label("Snapshot name").placeholder("Snapshot name")
                     .on_change(move |v: &str| label.set(v.into()))
                     .placeholder_color(move || Hsla::from(fade(theme().text, 0.55)))
                     .caret_color(move || Hsla::from(theme().accent))
@@ -132,38 +133,45 @@ pub fn controls(refresh: Option<Signal<Result<String, String>>>) -> View {
     actions.run(|| Ok(String::new()));
     let mut body = view().gap(px(8.0));
     if live { body = body.px(px(30.0)).child(transfer(actions)); }
-    body.child(heading("Restore settings"))
-        .child(ui("Vijver keeps the ten latest valid settings files, including the current one. Named snapshots stay until you remove them. Choose a previous version below.", 13.0).line_height(px(19.0)))
+    body.child(heading(Msg::RestoreSettings.text()))
+        .child(ui(Msg::RestoreHelp.text(), 13.0).line_height(px(19.0)))
         .child(ui(move || SharedString::from(warning.get().unwrap_or_default()), 13.0)
             .text_color(tok(|t| t.status_danger)).hide_if(move || warning.get().is_none_or(|s| s.is_empty())))
         .child(ui(move || SharedString::from(actions.message.get()), 13.0).line_height(px(19.0))
             .hide_if(move || actions.message.get().is_empty()))
         .child(view().flex_row().gap(px(8.0))
-            .child(pill("Refresh list", false, move || {
+            .child(pill(Msg::Refresh.text(), false, move || {
                 confirmed.set(None);
                 actions.run(|| Ok(String::new()));
             }))
-            .child(pill("Open backups", false, move || {
+            .child(pill(Msg::OpenBackups.text(), false, move || {
                 let dir = paths::config_dir().join("backups");
                 if let Err(e) = services::open_uri(&dir.to_string_lossy()) { actions.message.set(e); }
             }).hide_if(move || actions.backups.with(Vec::is_empty))))
-        .child(ui("No earlier valid settings found.", 13.0).opacity(0.7)
+        .child(ui(Msg::Empty.text(), 13.0).opacity(0.7)
             .hide_if(move || actions.busy.get() || !actions.backups.with(Vec::is_empty)))
         .child(each(move || actions.backups.get(), |b: &Backup| b.path.clone(), move |entry, _| {
             let selected = move || confirmed.with(|path| entry.with(|b| path.as_ref() == Some(&b.path)));
             view().p(px(10.0)).rounded(px(10.0)).bg(tok(|t| fade(t.panel_text, 0.06)))
                 .child(view().flex_row().items_center().gap(px(6.0))
                     .child(ui(move || SharedString::from(entry.get().label), 13.0).flex_1().line_height(px(19.0)))
-                    .child(pill(move || SharedString::from(if selected() { "Confirm restore" } else { "Restore" }), false, move || {
-                        if actions.busy.get_untracked() { return; }
-                        let backup = entry.get_untracked();
-                        if confirmed.get_untracked().as_ref() == Some(&backup.path) {
-                            confirmed.set(None);
-                            actions.run(move || recovery::restore(&backup, live));
-                        } else {
-                            confirmed.set(Some(backup.path));
+                    // A queued double click or repeated UI Automation Invoke
+                    // must never turn selection into confirmation.
+                    .child(pill(Msg::Restore.text(), false, move || {
+                        if !actions.busy.get_untracked() {
+                            confirmed.set(Some(entry.get_untracked().path));
                         }
                     })))
-                .child(ui("Replace config.toml and keep a copy of the current file?", 13.0).hide_if(move || !selected()))
+                .child(view().gap(px(6.0)).hide_if(move || !selected())
+                    .child(ui(Msg::ConfirmHelp.text(), 13.0))
+                    .child(view().flex_row().gap(px(6.0))
+                        .child(pill(Msg::ConfirmRestore.text(), true, move || {
+                            let backup = entry.get_untracked();
+                            if !actions.busy.get_untracked() && confirmed.get_untracked().as_ref() == Some(&backup.path) {
+                                confirmed.set(None);
+                                actions.run(move || recovery::restore(&backup, live));
+                            }
+                        }))
+                        .child(pill(Msg::Cancel.text(), false, move || confirmed.set(None)))))
         }))
 }

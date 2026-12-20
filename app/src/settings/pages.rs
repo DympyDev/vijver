@@ -3,6 +3,7 @@
 use nsh_core::prelude::*;
 
 use super::controls::*;
+use crate::locale::Msg;
 use crate::config::Config;
 use crate::hub;
 use crate::services::brightness::BrightnessState;
@@ -732,6 +733,11 @@ pub fn system(navigate: impl Fn(&'static str) + Copy + 'static) -> View {
             "vijver in any terminal",
             toggle(move || c().startup.path, || false, 0.12, move |on| set_config("startup.path", toml_edit::value(on))).label("Add Vijver to PATH"),
         )))
+        .child(row(control_row(Msg::LanguageLabel.text(), Msg::RestartHint.text(), choice(
+            vec![("en".into(), "English".into()), ("nl".into(), "Nederlands".into()), ("system".into(), "Windows".into())],
+            move || c().language.id().into(),
+            |v| set_config("language", toml_edit::value(v)),
+        ))))
         .child(window_manager)
         .child(edit_row(
             "Launcher shortcut",
@@ -977,8 +983,8 @@ pub fn information() -> View {
     view()
         .gap(px(20.0))
         .child(view().px(px(30.0)).gap(px(4.0))
-            .child(row(nav_row("Getting started", "Setup guide", true, || false, || super::open_page("welcome"))))
-            .child(row(nav_row("Diagnostics", "Services and logs", true, || false, || super::open_page("diagnostics"))))
+            .child(row(nav_row(Msg::GettingStarted.text(), "Setup guide", true, || false, || super::open_page("welcome"))))
+            .child(row(nav_row(Msg::Diagnostics.text(), "Services and logs", true, || false, || super::open_page("diagnostics"))))
             .child(row(nav_row("App updates", "winget", true, || false, || super::open_page("updates")))))
         .child(list)
         .child(updates())

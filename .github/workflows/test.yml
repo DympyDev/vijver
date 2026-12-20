@@ -35,7 +35,17 @@ jobs:
       - name: Exercise the documented default binary
         working-directory: app
         run: cargo run --locked -- widget help
-      - name: Install and remove the test build
+      - name: Check notification registration and cleanup
+        run: pwsh -NoProfile -File app/scripts/test-identity.ps1
+      - name: Check Settings keyboard navigation and recovery in both languages
+        run: |
+          pwsh -NoProfile -File app/scripts/test-keyboard.ps1
+          if ($LASTEXITCODE) { throw 'Settings keyboard checks failed' }
+          pwsh -NoProfile -File app/scripts/test-accessibility.ps1 -Exe app/target/debug/vijver.exe
+          if ($LASTEXITCODE) { throw 'English recovery checks failed' }
+          pwsh -NoProfile -File app/scripts/test-accessibility.ps1 -Exe app/target/debug/vijver.exe -Dutch
+          if ($LASTEXITCODE) { throw 'Dutch recovery checks failed' }
+      - name: Exercise install, upgrade, blocked downgrade and removal
         run: |
           cargo build --locked --manifest-path app/Cargo.toml
           if ($LASTEXITCODE) { throw 'Could not build the installer payload' }
@@ -44,4 +54,6 @@ jobs:
           if ($LASTEXITCODE) { throw 'Could not install WiX' }
           ./app/scripts/package.ps1 -Version 0.0.1 -TestBuild
           ./app/scripts/installer.ps1 -Version 0.0.1 -Dist app/target/test-package -Wix "$env:RUNNER_TEMP/wix/wix.exe"
-          ./app/scripts/test-installer.ps1 -Msi app/target/test-package/vijver-0.0.1-windows-x64.msi -Install
+          ./app/scripts/package.ps1 -Version 0.0.2 -TestBuild
+          ./app/scripts/installer.ps1 -Version 0.0.2 -Dist app/target/test-package -Wix "$env:RUNNER_TEMP/wix/wix.exe"
+          ./app/scripts/test-installer.ps1 -Msi app/target/test-package/vijver-0.0.2-windows-x64.msi -PreviousMsi app/target/test-package/vijver-0.0.1-windows-x64.msi -Install

@@ -258,8 +258,7 @@ mod tests {
     fn live_komorebi() {
         let text = super::super::cli(&exe(), &["state"]).unwrap();
         let s = parse(&serde_json::from_str(&text).unwrap(), foreground());
-        assert!(!s.monitors.is_empty());
-        assert!(s.monitors.iter().all(|m| m.device.len() > 4 && m.active < m.workspaces.len()));
+        super::super::assert_live_snapshot(&s);
     }
 
     #[test]
