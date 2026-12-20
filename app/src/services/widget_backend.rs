@@ -457,10 +457,8 @@ fn reconcile(on_exit: &state::Waiter) -> (Statuses, Option<Instant>) {
     let dev = super::widget_dev::ids();
     // Skip built-in cards so we never hit the filesystem for them.
     let names: Vec<String> = crate::config::with(|c| {
-        c.sidebar
-            .cards
+        c.sidebar.visible_names()
             .iter()
-            .chain(&c.sidebar.bottom)
             .chain(&dev)
             .filter(|n| !crate::cards::is_builtin(n))
             .cloned()
@@ -582,7 +580,7 @@ fn reconcile(on_exit: &state::Waiter) -> (Statuses, Option<Instant>) {
 pub fn init() {
     *SUP.lock().unwrap() = Some(Supervisor::default());
     std::thread::spawn(move || {
-        let waiter = state::wake_on(&["config", "widget-consents", "widget-files", "dev-widgets", "widgets-revision"]);
+        let waiter = state::wake_on(&["config", "sidebar-devices", "widget-consents", "widget-files", "dev-widgets", "widgets-revision"]);
         let mut last: Option<Statuses> = None;
         loop {
             let seen = waiter.seq();
@@ -671,7 +669,13 @@ mod tests {
             let p = &guard.as_ref().unwrap().running[ID];
             (p.child.id(), p.key.dir.clone())
         };
+        let first = running();
+        super::super::widget_watch::restart(ID).unwrap();
         let initial = running();
+        assert_ne!(first.0, initial.0);
+        let files = state::get::<super::super::widget_watch::WidgetFiles>("widget-files").unwrap();
+        assert_eq!(files.of(ID), 1);
+        assert_eq!(files.of("unrelated"), 0);
         assert_eq!(initial.1, installed);
         widget_install::changed("unrelated");
         assert_eq!(running(), initial);
@@ -687,6 +691,7 @@ mod tests {
         widget_dev::unlink(&linked);
         assert_eq!(running().1, installed);
         crate::widgets::set_consent(ID, None).unwrap();
+        assert!(super::super::widget_watch::restart(ID).is_err());
         assert!(reconcile(&waiter).0.0.is_empty());
         assert!(SUP.lock().unwrap().as_ref().unwrap().running.is_empty());
     }

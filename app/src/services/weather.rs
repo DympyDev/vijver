@@ -168,7 +168,7 @@ fn forecast(place: &Place, imperial: bool) -> Result<(Current, Vec<Hour>, Vec<Da
 
 fn read_settings() -> (bool, String, &'static str) {
     config::with(|c| {
-        let shown = c.sidebar.shows("weather");
+        let shown = c.sidebar.visible_names().contains("weather");
         let table = c.widgets.get("weather");
         let get = |key: &str| table.and_then(|t| t.get(key)).and_then(|v| v.as_str()).unwrap_or("").trim();
         let place = get("place").to_string();
@@ -183,7 +183,7 @@ fn now_ms() -> i64 {
 
 pub fn init() {
     std::thread::spawn(move || {
-        let waiter = state::wake_on(&["config"]);
+        let waiter = state::wake_on(&["config", "sidebar-devices"]);
         let mut state = WeatherState::default();
         let publish = |s: &WeatherState, last: &mut WeatherState| {
             if s != last {

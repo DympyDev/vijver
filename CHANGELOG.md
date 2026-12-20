@@ -5,6 +5,10 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 ## [Unreleased]
 
 ### Added
+- Settings keeps ten valid configuration versions and lets you save named snapshots. Restore them from Diagnostics or safe mode.
+- Export and import profiles, settings and custom themes from **Diagnostics → Backups and transfer**. Review widget permissions after import.
+- Pin a sidebar profile to each display. Long widget stacks scroll while the bottom controls stay in place.
+- Diagnostics shows missing assets and individual widget health. Restart a widget or export a report containing version information, service status and counts.
 - Stable releases include an unsigned per-user Windows installer alongside the portable ZIP. Remove the installed copy from Windows Settings or update it with the next MSI.
 - The first launch opens a setup guide. Reopen it from **Settings → Information → Getting started**.
 - Search **Settings → Sidebar** for downloadable widgets or open the [widget gallery](https://vijver-shell.app/use/widget-gallery/). Downloads check widget IDs, versions and any supplied SHA-256 checksum.
@@ -13,6 +17,7 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 - **Settings → Information → Diagnostics** shows configuration errors, service and shortcut status, widget backend failures and update checks, with shortcuts to the settings file and log.
 
 ### Fixed
+- Invalid display and window manager choices, broken profile links, duplicate widgets, invalid search templates and conflicting shortcuts keep the previous working configuration.
 - Claude Code widget 1.1.2 preserves unrelated hooks and unreadable settings. It saves the previous file before each edit and reports hook problems in Diagnostics.
 - Widgets with a backend need approval once more. Changes to the backend executable or local script arguments require fresh approval. Development links have separate permissions.
 - A stalled widget helper can restart without blocking the other widgets.

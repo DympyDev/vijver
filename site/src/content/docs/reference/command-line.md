@@ -44,9 +44,9 @@ vijver ipc app quit
 
 ## Diagnostics and safe mode
 
-Open **Settings → Information → Diagnostics** or run `vijver ipc settings open diagnostics` to check the active configuration, window manager, notifications, shortcuts, widget backends and updates. You can open the log and settings folder from there.
+Open **Settings → Information → Diagnostics** or run `vijver ipc settings open diagnostics` to check the active configuration, window manager, notifications, shortcuts, widget backends and updates. You can open the log and settings folder from there. **Export diagnostic report** saves version information, service status and counts in `%APPDATA%\vijver\exports`. It omits logs, paths, widget names and raw settings.
 
-If Vijver won't start or stops responding, run `.\vijver.exe --safe-mode` in PowerShell from the folder containing Vijver. This opens a separate recovery window using the bundled theme. It reads `config.toml` without changing it or starting widgets and shell services. A running shell stays as it was.
+If Vijver won't start or stops responding, run `.\vijver.exe --safe-mode` in PowerShell from the folder containing Vijver. This opens a separate recovery window using the bundled theme. It checks `config.toml` without starting widgets or shell services. You can export a limited diagnostic report or select a [backup](/reference/configuration/#backups-and-transfer) and confirm a restore. Only a confirmed restore changes the settings file. A running shell will pick up the change.
 
 Open the file to correct any errors, save it and click **Check again**. If the file is valid, try moving a suspect custom theme or widget out of the settings folder. Close the recovery window and start Vijver normally to try your changes.
 

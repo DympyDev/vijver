@@ -1,6 +1,8 @@
 //! `config.toml` (`%APPDATA%\vijver`): read, watched, and written (keeping comments)
 //! where Vijver changes a setting.
 
+pub mod recovery;
+
 use crate::{hub, paths};
 use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
@@ -54,6 +56,8 @@ pub struct SidebarConfig {
     /// active one, `[sidebar.workspace_profiles]`: a workspace's number as the minimap
     /// shows it ("1") or its name, to a profile's name.
     pub workspace_profiles: BTreeMap<String, String>,
+    /// Windows monitor device name → pinned profile. Unpinned screens follow the active one.
+    pub monitor_profiles: BTreeMap<String, String>,
 }
 
 /// A sidebar profile: which widgets show, in which stack and order, and which fold
@@ -70,6 +74,38 @@ impl SidebarConfig {
     /// The widget is in the sidebar, in either stack.
     pub fn shows(&self, name: &str) -> bool {
         self.cards.iter().chain(&self.bottom).any(|c| c == name)
+    }
+
+    pub fn pinned(&self, device: &str) -> Option<&String> {
+        self.monitor_profiles.iter().find(|(d, _)| d.eq_ignore_ascii_case(device)).map(|(_, p)| p)
+    }
+
+    pub fn pin(&self, device: &str, profile: Option<&str>) -> Option<Self> {
+        if device.is_empty() || profile.is_some_and(|p| !self.profile_names().iter().any(|name| name == p)) { return None; }
+        let mut next = self.clone();
+        next.monitor_profiles.retain(|d, _| !d.eq_ignore_ascii_case(device));
+        if let Some(name) = profile { next.monitor_profiles.insert(device.into(), name.into()); }
+        Some(next)
+    }
+
+    pub fn layout_for(&self, device: &str) -> Layout {
+        self.pinned(device).filter(|p| **p != self.profile).and_then(|p| self.profiles.get(p))
+            .cloned().unwrap_or_else(|| self.layout())
+    }
+
+    /// Keep a shared backend running while any attached sidebar needs it.
+    fn names_for(&self, devices: &[String]) -> std::collections::BTreeSet<String> {
+        devices.iter().flat_map(|device| {
+            let layout = self.layout_for(device);
+            layout.cards.into_iter().chain(layout.bottom)
+        }).collect()
+    }
+
+    pub fn visible_names(&self) -> std::collections::BTreeSet<String> {
+        let devices = hub::get::<Vec<String>>("sidebar-devices").unwrap_or_else(|| {
+            if self.monitor_profiles.is_empty() { vec![String::new()] } else { Vec::new() }
+        });
+        self.names_for(&devices)
     }
 
     /// The layout in use.
@@ -149,7 +185,7 @@ impl SidebarConfig {
         if s.profile == old {
             s.profile = new.to_string();
         }
-        for p in s.workspace_profiles.values_mut().filter(|p| *p == old) {
+        for p in s.workspace_profiles.values_mut().chain(s.monitor_profiles.values_mut()).filter(|p| *p == old) {
             *p = new.to_string();
         }
         Some(s)
@@ -171,6 +207,7 @@ impl SidebarConfig {
         };
         s.profiles.remove(name);
         s.workspace_profiles.retain(|_, p| p != name);
+        s.monitor_profiles.retain(|_, p| p != name);
         Some(s)
     }
 
@@ -380,6 +417,7 @@ impl Default for SidebarConfig {
             profile: "Default".into(),
             profiles: BTreeMap::new(),
             workspace_profiles: BTreeMap::new(),
+            monitor_profiles: BTreeMap::new(),
         }
     }
 }
@@ -404,7 +442,7 @@ pub fn current() -> Config {
 
 /// Whether `name` is currently shown in either sidebar stack (without cloning `Config`).
 pub fn sidebar_shows(name: &str) -> bool {
-    with(|c| c.sidebar.shows(name))
+    with(|c| c.sidebar.visible_names().contains(name))
 }
 
 /// A number from `[widgets.<widget>]`; `default` must match the widget's own.
@@ -430,8 +468,67 @@ fn apply_extra_cards(cfg: &mut Config) {
     }
 }
 
+/// Validate saved data identically on startup, reload, edit, import and recovery.
+/// Missing optional assets are diagnosed separately so users can reinstall them.
+pub fn validate(text: &str) -> Result<Config, String> {
+    let c: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+    if c.window_manager != "auto" && crate::services::wm::Kind::from_id(&c.window_manager).is_none() {
+        return Err("window_manager must be auto, windows, leopardwm, glazewm or komorebi.".into());
+    }
+    let s = &c.sidebar;
+    if !matches!(s.screens.as_str(), "all" | "primary") {
+        return Err("sidebar.screens must be all or primary.".into());
+    }
+    let safe_name = |n: &str| !n.trim().is_empty() && n != "." && n != ".." && !n.contains(['/', '\\', ':', '\0']);
+    for (key, id) in [("theme", &c.theme), ("appearance.light", &c.appearance.light), ("appearance.dark", &c.appearance.dark)] {
+        if !safe_name(id) { return Err(format!("{key} must name a theme, without a path.")); }
+    }
+    let names = s.profile_names();
+    let mut seen = std::collections::BTreeSet::new();
+    for name in &names {
+        if name.trim().is_empty() || !seen.insert(name.to_ascii_lowercase()) {
+            return Err("Sidebar profile names must be nonempty and unique.".into());
+        }
+    }
+    for (key, links) in [("workspace_profiles", &s.workspace_profiles), ("monitor_profiles", &s.monitor_profiles)] {
+        let mut keys = std::collections::BTreeSet::new();
+        for (target, profile) in links {
+            if target.trim().is_empty() || !keys.insert(target.trim().to_ascii_lowercase()) || !names.contains(profile) {
+                return Err(format!("Check sidebar.{key}. Each target must be unique and refer to an existing profile ({target} → {profile})."));
+            }
+        }
+    }
+    for (profile, layout) in s.profiles.iter().chain(std::iter::once((&s.profile, &s.layout()))) {
+        let mut cards = std::collections::BTreeSet::new();
+        for id in layout.cards.iter().chain(&layout.bottom) {
+            if !safe_name(id) || !cards.insert(id.to_ascii_lowercase()) {
+                return Err(format!("Check profile {profile}. Widget names must be unique and contain no paths ({id})."));
+            }
+        }
+    }
+    let url = &c.launcher.search_url;
+    if !url.contains("{query}") || url.contains(char::is_whitespace) || url.contains('\\')
+        || !url.split_once("://").is_some_and(|(_, tail)| {
+            let host = tail.split(['/', '?', '#']).next().unwrap_or_default();
+            !host.is_empty() && !host.contains("{query}")
+        })
+        || !url::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host()) {
+        return Err("launcher.search_url must be an HTTP or HTTPS address containing {query} after the host.".into());
+    }
+    // Use the same parser as the Windows global shortcut registration,
+    // including equivalent modifiers (e.g. Win and Super).
+    let shortcut = |key: &str, value: &str| {
+        nsh_core::keymap::Keystroke::parse_with(value, false).map_err(|e| format!("{key}: {e}"))
+    };
+    let launch = shortcut("launcher.hotkey", &c.launcher.hotkey)?;
+    if !c.overview.hotkey.is_empty() && shortcut("overview.hotkey", &c.overview.hotkey)? == launch {
+        return Err("Choose distinct launcher and overview shortcuts, or leave the overview shortcut empty.".into());
+    }
+    Ok(c)
+}
+
 fn parse(text: &str) -> Result<Config, String> {
-    let mut cfg: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+    let mut cfg = validate(text)?;
     apply_extra_cards(&mut cfg);
     Ok(cfg)
 }
@@ -510,7 +607,11 @@ pub fn init() {
 /// depends on it follows the published config: the theme, the launcher hotkey, autostart.
 pub fn reload() {
     let _guard = EDIT_LOCK.lock().unwrap();
-    let result = std::fs::read_to_string(paths::config_file()).map_err(|e| e.to_string()).and_then(|s| parse(&s));
+    let result = std::fs::read_to_string(paths::config_file()).map_err(|e| e.to_string()).and_then(|text| {
+        let next = parse(&text)?;
+        recovery::remember(&paths::config_dir(), &text);
+        Ok(next)
+    });
     let _ = publish_result(result);
 }
 
@@ -563,13 +664,18 @@ fn edit_file(path: &Path, f: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<
     let out = doc.to_string();
     let next = parse(&out)?;
     if out != text {
+        let folder = path.parent().ok_or("Missing settings directory")?;
         paths::write_atomic(path, out.as_bytes(), true).map_err(|e| e.to_string())?;
+        // Keep the old bytes in memory through the swap so a blocked write
+        // changes neither history nor the user's file.
+        if validate(&text).is_ok() { recovery::remember(folder, &text); }
+        recovery::remember(folder, &out);
     }
     Ok(next)
 }
 
 /// Set a dotted key in `doc`, keeping a trailing comment on its line.
-fn put(doc: &mut toml_edit::DocumentMut, key: &str, value: toml_edit::Item) -> Result<(), String> {
+pub(crate) fn put(doc: &mut toml_edit::DocumentMut, key: &str, value: toml_edit::Item) -> Result<(), String> {
     let parts: Vec<&str> = key.split('.').collect();
     let (last, tables) = parts.split_last().ok_or("empty key")?;
     let mut table = doc.as_table_mut();
@@ -622,6 +728,15 @@ pub fn change_profiles(f: impl FnOnce(&SidebarConfig) -> Option<SidebarConfig>) 
         }
         let sidebar = doc["sidebar"].as_table_mut().ok_or("sidebar is not a table")?;
         sidebar.insert("profiles", toml_edit::Item::Table(all));
+        if s.monitor_profiles.is_empty() {
+            sidebar.remove("monitor_profiles");
+        } else {
+            let mut pins = toml_edit::Table::new();
+            for (device, profile) in &s.monitor_profiles {
+                pins.insert(device, toml_edit::value(profile.as_str()));
+            }
+            sidebar.insert("monitor_profiles", toml_edit::Item::Table(pins));
+        }
         if s.workspace_profiles.is_empty() {
             sidebar.remove("workspace_profiles");
         } else {
@@ -772,6 +887,54 @@ mod tests {
         let sidebar = current().sidebar;
         assert_eq!(sidebar.profile_names().len(), 6);
         assert_eq!(sidebar.cards, ["clock"]);
+    }
+
+    #[test]
+    fn rejects_invalid_semantics_and_retains_last_good_state() {
+        if !in_private_process() { return; }
+        prepare(&paths::config_dir()).unwrap();
+        reload();
+        let good = current();
+        for bad in ["window_manager='typo'", "[sidebar]\nscreens='left'", "theme='../x'",
+            "[sidebar]\ncards=['clock']\nbottom=['clock']", "[sidebar.profiles.Work]\ncards=['../widget']",
+            "[sidebar.monitor_profiles]\nleft='Oops'", "[sidebar.workspace_profiles]\n'1'='Unknown'",
+            "[launcher]\nsearch_url='bad'", "[launcher]\nsearch_url='https://?q={query}'",
+            "[launcher]\nsearch_url='https://example.com:invalid/{query}'", "[launcher]\nhotkey='Ctrl+Ctrl+A'",
+            "[overview]\nhotkey='Space+Alt'", "[overview]\nhotkey='Option+Space'"] {
+            std::fs::write(paths::config_file(), bad).unwrap();
+            reload();
+            assert_eq!(current(), good, "{bad}");
+            assert!(!hub::get::<String>("config-error").unwrap().is_empty(), "{bad}");
+        }
+        std::fs::write(paths::config_file(), INITIAL).unwrap();
+        reload();
+        assert!(set_string("launcher.hotkey", "NoSuchKey").is_err());
+        assert_eq!(std::fs::read_to_string(paths::config_file()).unwrap(), INITIAL);
+        assert_eq!(current(), good);
+        assert!(validate("theme='missing-but-installable'\n[overview]\nhotkey=''").is_ok());
+    }
+
+    #[test]
+    fn pinned_screens_keep_their_own_stacks_and_follow_profile_edits() {
+        if !in_private_process() { return; }
+        prepare(&paths::config_dir()).unwrap();
+        reload();
+        let left = r"\\.\DISPLAY1";
+        change_profiles(|s| Some(s.created(Some("Work")))).unwrap();
+        change_profiles(|s| s.pin(left, Some("Work"))).unwrap();
+        set_value("sidebar.cards", strings(&["weather".into()])).unwrap();
+        assert_eq!(current().sidebar.layout_for(left).cards, ["weather"]);
+        use_profile("Default").unwrap();
+        reload();
+        let s = current().sidebar;
+        assert!(s.layout_for("right").cards.contains(&"clock".into()));
+        assert_eq!(s.layout_for(&left.to_lowercase()).cards, ["weather"]);
+        assert!(s.names_for(&[left.into(), "right".into()]).contains("weather"));
+        assert!(!s.names_for(&["right".into()]).contains("weather"));
+        let renamed = s.renamed("Work", "Focus").unwrap();
+        assert_eq!(renamed.pinned(left).unwrap(), "Focus");
+        assert!(renamed.deleted("Focus").unwrap().pinned(left).is_none());
+        assert_eq!(s.pin(left, None).unwrap().layout_for(left), s.layout());
     }
 
     #[test]

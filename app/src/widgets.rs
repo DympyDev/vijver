@@ -200,10 +200,49 @@ pub fn publish_consents() {
     crate::hub::publish("widget-consents", &Consents(all));
 }
 
+static CONSENT_EDIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Imported settings may activate installed helpers with different arguments or
+/// settings. Withdraw the affected grants before publishing the new layout.
+pub fn with_import_permissions<T>(cfg: &crate::config::Config, commit: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let _guard = CONSENT_EDIT.lock().unwrap();
+    let path = consent_path();
+    let before = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return commit(),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut grants: Consents = Consents(serde_json::from_slice(&before).map_err(|e| e.to_string())?);
+    let sidebar = &cfg.sidebar;
+    let names = sidebar.cards.iter().chain(&sidebar.bottom)
+        .chain(sidebar.profiles.values().flat_map(|l| l.cards.iter().chain(&l.bottom)))
+        .chain(cfg.widgets.keys());
+    let original = grants.0.len();
+    for name in names {
+        grants.0.remove(name);
+        if inside_folder(name) && let Some(manifest) = manifest_of(name) {
+            grants.0.remove(&widget_id(name, &manifest));
+            grants.0.remove(&consent_key(name, &manifest));
+        }
+    }
+    if grants.0.len() == original { return commit(); }
+    let bytes = serde_json::to_vec_pretty(&grants.0).map_err(|e| e.to_string())?;
+    crate::paths::write_atomic(&path, &bytes, true).map_err(|e| e.to_string())?;
+    crate::hub::publish("widget-consents", &grants);
+    let result = commit();
+    if let Err(reason) = &result {
+        if std::fs::read(&path).ok().as_ref() == Some(&bytes) {
+            crate::paths::write_atomic(&path, &before, true)
+                .map_err(|e| format!("{reason}. Couldn't restore widget permissions. {e}"))?;
+        }
+        publish_consents();
+    }
+    result
+}
+
 /// Allow a widget's current permissions (`Some(signature)`) or withdraw them.
 pub fn set_consent(id: &str, allow: Option<String>) -> Result<(), String> {
-    static EDIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = EDIT.lock().unwrap();
+    let _guard = CONSENT_EDIT.lock().unwrap();
     let mut all: std::collections::BTreeMap<String, String> = match std::fs::read_to_string(consent_path()) {
         Ok(text) => serde_json::from_str(&text).map_err(|e| e.to_string())?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),

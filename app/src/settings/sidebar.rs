@@ -62,13 +62,15 @@ fn set_stacks(c: &Config, all: &[Info], top: Vec<String>, bottom: Vec<String>) {
     if bottom != old_bottom {
         writes.push(("sidebar.bottom", [bottom, unknown(&c.sidebar.bottom)].concat()));
     }
-    // One after the other on one thread: each write reads config.toml and writes it
-    // whole, so two at once lose one (a widget moved between stacks vanished).
+    // Moving a widget must not publish half a layout (missing or duplicate cards).
     std::thread::spawn(move || {
-        for (key, list) in writes {
-            if let Err(e) = crate::config::set_value(key, widgets::strings_item(&list)) {
-                log::warn!("settings: {key}: {e}");
+        if let Err(e) = crate::config::edit(|doc| {
+            for (key, list) in writes {
+                crate::config::put(doc, key, widgets::strings_item(&list))?;
             }
+            Ok(())
+        }) {
+            log::warn!("sidebar: {e}");
         }
     });
 }
@@ -852,6 +854,8 @@ pub fn sidebar_page(open_widget: impl Fn(String) + Copy + 'static, height: f32) 
 
     // Left: the sidebar as it is. Right: what can go in it. Each column scrolls on its own.
     let column = |content: View| scroll().flex_1().h_full().child(content.pb(px(10.0)));
+    let device = super::state().get_untracked().and_then(|o| o.cx.monitor.get_untracked()).unwrap_or_default();
+    let pin = monitor_pin(device, c);
     let configured = view()
         .gap(px(6.0))
         .child(heading("Sidebar").mt(px(0.0)))
@@ -861,6 +865,7 @@ pub fn sidebar_page(open_widget: impl Fn(String) + Copy + 'static, height: f32) 
             choice(vec![("all".into(), "Every screen".into()), ("primary".into(), "Main screen".into())], screens, |v| save_value("sidebar.screens", toml_edit::value(v))),
         )))
         .child(row(control_row("Expanded at start", "", toggle(move || c().sidebar.expanded, || false, 0.12, |on| save_value("sidebar.expanded", toml_edit::value(on))).label("Expanded at start"))))
+        .child(pin)
         .child(heading("Top"))
         .child(stack_list(false))
         .child(heading("Bottom"))
@@ -899,6 +904,29 @@ pub fn sidebar_page(open_widget: impl Fn(String) + Copy + 'static, height: f32) 
         .gap(px(12.0))
         .child(profile_bar(c))
         .child(view().flex_1().flex_row().gap(px(24.0)).child(column(configured)).child(column(to_add)))
+}
+
+/// Pin the profile being edited to the screen that opened Settings.
+fn monitor_pin(device: String, c: impl Fn() -> Config + Copy + 'static) -> View {
+    if device.is_empty() { return view(); }
+    let display = device.trim_start_matches(r"\\.\").to_owned();
+    let current = {
+        let device = device.clone();
+        computed(move || c().sidebar.pinned(&device).cloned())
+    };
+    let pin = device.clone();
+    view().gap(px(6.0)).p(px(12.0)).rounded(px(10.0)).bg(tok(|t| fade(t.panel_text, 0.06)))
+        .child(ui(move || SharedString::from(format!("{} · {}", display,
+            current.get().map_or_else(|| "Follows active profile".into(), |p| format!("Pinned to {p}")))), 14.0))
+        .child(view().flex_row().flex_wrap().gap(px(6.0))
+            .child(pill("Pin selected profile", false, move || {
+                let (device, profile) = (pin.clone(), c().sidebar.profile);
+                change_profiles(move |s| s.pin(&device, Some(&profile)));
+            }).hide_if(move || current.get().as_ref() == Some(&c().sidebar.profile)))
+            .child(pill("Follow active profile", false, move || {
+                let device = device.clone();
+                change_profiles(move |s| s.pin(&device, None));
+            }).hide_if(move || current.get().is_none())))
 }
 
 fn change_profiles(f: impl FnOnce(&crate::config::SidebarConfig) -> Option<crate::config::SidebarConfig> + Send + 'static) {

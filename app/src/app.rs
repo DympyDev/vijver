@@ -29,11 +29,16 @@ pub fn App() -> impl IntoElement {
     // `set` skips the update when nothing changed).
     let accent = hub::subscribe::<crate::services::appmode::AccentPalette>("windows-accent");
     let last_accent = std::cell::RefCell::new(accent.get_untracked());
+    // An import can supply a missing theme without changing the configured id.
+    let themes = hub::subscribe::<u64>("themes-revision");
+    let last_revision = Cell::new(themes.get_untracked());
     effect(move || {
         let id = active();
         let now = accent.get();
         let accent_changed = *last_accent.borrow() != now;
-        if theme.get_untracked().id != id || accent_changed {
+        let revision = themes.get();
+        let themes_changed = last_revision.replace(revision) != revision;
+        if theme.get_untracked().id != id || accent_changed || themes_changed {
             *last_accent.borrow_mut() = now;
             log::info!("theme: {id}");
             let next = crate::theme::load(&id);
@@ -155,7 +160,11 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
         }
     });
 
-    let hide_collapsed = computed(move || config.with(|c| c.as_ref().map(|c| c.sidebar.hide_collapsed.clone()).unwrap_or_default()));
+    let layout = computed(move || {
+        let device = cx.monitor.get().unwrap_or_default();
+        config.with(|c| c.as_ref().map(|c| c.sidebar.layout_for(&device)).unwrap_or_else(|| Config::default().sidebar.layout()))
+    });
+    let hide_collapsed = computed(move || layout.with(|l| l.hide_collapsed.clone()));
     let collapsed = computed(move || progress() >= 0.56);
     let shown = move |name: &str| !(collapsed.get() && hide_collapsed.with(|h| h.iter().any(|x| x == name)));
     // A widget installed, updated or removed, or its files edited: only third-party
@@ -165,17 +174,14 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
     // Widgets linked for development (`vijver widget dev`) head the top stack, unless
     // a stack shows them already.
     let dev_widgets = hub::subscribe::<crate::services::widget_dev::DevWidgets>("dev-widgets");
-    let stack = move |names: fn(&Config) -> Vec<String>, with_dev: bool| {
+    let stack = move |with_dev: bool| {
         view().pointer_events(PointerEvents::BoxNone).mt(px(-CARD_GAP)).child(each(
             move || {
                 let revision = widgets_revision.get().unwrap_or(0);
                 let files = widget_files.get().unwrap_or_default();
-                let (mut list, shown_set) = config.with(|c| match c {
-                    Some(c) => (names(c), (c.sidebar.cards.clone(), c.sidebar.bottom.clone())),
-                    None => {
-                        let d = Config::default();
-                        (names(&d), (d.sidebar.cards, d.sidebar.bottom))
-                    }
+                let (mut list, shown_set) = layout.with(|l| {
+                    let names = if with_dev { &l.cards } else { &l.bottom };
+                    (names.clone(), (l.cards.clone(), l.bottom.clone()))
                 });
                 if with_dev {
                     let in_sidebar = |n: &String| shown_set.0.contains(n) || shown_set.1.contains(n);
@@ -208,28 +214,37 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
         ))
     };
 
+    // Only the space left by the controls scrolls. A flexible spacer keeps
+    // short layouts bottom-aligned without shrinking tall cards to fit.
+    let viewport = signal(0.0f32);
+    let top = signal(0.0f32);
+    let bottom = signal(0.0f32);
+    let stacks = view().pointer_events(PointerEvents::BoxNone).flex_shrink(0.0)
+        .child(view().pointer_events(PointerEvents::BoxNone).flex_shrink(0.0)
+            .on_layout(move |b: &Bounds<Points>| top.set(b.size.height.0))
+            .child(stack(true))
+            .child(card().hide_if(move || crate::osd::inline_on(cx.monitor.get().as_deref()) != Some("keyboard")).child(crate::osd::keyboard())))
+        .child(view().pointer_events(PointerEvents::BoxNone)
+            .h(move || px(stack_gap(viewport.get(), top.get(), bottom.get()))))
+        .child(view().pointer_events(PointerEvents::BoxNone).flex_shrink(0.0)
+            .on_layout(move |b: &Bounds<Points>| bottom.set(b.size.height.0))
+            .child(stack(false))
+            .child(crate::screenshot::preview(cx))
+            .child(card().hide_if(move || crate::osd::inline_on(cx.monitor.get().as_deref()) != Some("brightness")).child(crate::osd::brightness())));
     view()
         .pointer_events(PointerEvents::BoxNone)
         .flex_1()
         .pl(px(OUTER_MARGIN))
         .py(px(OUTER_MARGIN))
-        .justify_between()
-        .child(
-            view()
-                .pointer_events(PointerEvents::BoxNone)
-                .child(stack(|c| c.sidebar.cards.clone(), true))
-                // Pond KeyboardFeedback: the layouts at the end of the top stack.
-                .child(card().hide_if(move || crate::osd::inline_on(cx.monitor.get().as_deref()) != Some("keyboard")).child(crate::osd::keyboard())),
-        )
-        .child(
-            view()
-                .pointer_events(PointerEvents::BoxNone)
-                .child(stack(|c| c.sidebar.bottom.clone(), false))
-                .child(crate::screenshot::preview(cx))
-                // Pond BrightnessFeedback: above the controls.
-                .child(card().hide_if(move || crate::osd::inline_on(cx.monitor.get().as_deref()) != Some("brightness")).child(crate::osd::brightness()))
-                .child(controls(cx)),
-        )
+        .child(scroll().flex_1().min_h(px(0.0)).pointer_events(PointerEvents::BoxNone)
+            .on_layout(move |b: &Bounds<Points>| viewport.set(b.size.height.0))
+            .child(stacks))
+        .child(view().pointer_events(PointerEvents::BoxNone).flex_shrink(0.0).child(controls(cx)))
+}
+
+fn stack_gap(viewport: f32, top: f32, bottom: f32) -> f32 {
+    let minimum = if top > 0.0 && bottom > 0.0 { CARD_GAP } else { 0.0 };
+    (viewport - top.max(0.0) - bottom.max(0.0)).max(minimum)
 }
 
 /// Pond's BottomControls.qml: Wi-Fi (its icon the connection state) and Sound open
@@ -399,6 +414,14 @@ pub fn set_collapsed(to: Option<bool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_stacks_align_and_tall_stacks_scroll_without_shrinking() {
+        assert_eq!(stack_gap(600.0, 100.0, 200.0), 300.0);
+        assert_eq!(stack_gap(300.0, 200.0, 180.0), CARD_GAP);
+        assert_eq!(stack_gap(100.0, 0.0, 200.0), 0.0);
+        assert_eq!(stack_gap(0.0, 0.0, 0.0), 0.0);
+    }
 
     #[test]
     fn moving_or_rescaling_a_monitor_rebuilds_only_its_sidebar() {

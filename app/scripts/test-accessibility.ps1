@@ -53,18 +53,68 @@ try {
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,
       [System.Windows.Automation.ControlType]::Button))
   $names = @($buttons | ForEach-Object { $_.Current.Name })
-  foreach ($name in @('Check again','Open config.toml','Settings folder','Open log','Close')) {
+  foreach ($name in @('Check again','Open config.toml','Settings folder','Open log','Close','Export diagnostic report','Refresh list')) {
     if ($names -notcontains $name) { throw "Missing accessible button $name. Found $names" }
   }
   $check = $buttons | Where-Object { $_.Current.Name -eq 'Check again' } | Select-Object -First 1
   $invoke = $check.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
   $invoke.Invoke()
-  Write-Output 'Recovery buttons have names, and UI Automation can invoke Check again.'
+  $export = $buttons | Where-Object { $_.Current.Name -eq 'Export diagnostic report' } | Select-Object -First 1
+  $export.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $exports = Join-Path $folder 'exports'
+  for ($i=0; $i -lt 30; $i++) {
+    Start-Sleep -Milliseconds 100
+    $reports = @(Get-ChildItem -LiteralPath $exports -Filter 'vijver-diagnostics-*.txt' -File -ErrorAction SilentlyContinue)
+    if ($reports.Count) { break }
+  }
+  if ($reports.Count -ne 1) {throw 'Expected one safe-mode report'}
+  $report = [System.IO.File]::ReadAllText($reports[0].FullName)
+  if ($report -notmatch 'valid · false' -or $report -match 'theme = 123|Widget backends' -or $report.Contains($root)) {throw 'Unexpected safe-mode report contents'}
+  if ([System.IO.File]::ReadAllText($file) -ne 'theme = 123') {throw 'Export changed the settings file'}
+  [System.IO.File]::Delete($reports[0].FullName)
+  [System.IO.Directory]::Delete($exports)
+  $backups = Join-Path $folder 'backups'
+  $null = New-Item -ItemType Directory -Path $backups
+  $valid = "theme = 'dark'"
+  [System.IO.File]::WriteAllText((Join-Path $backups 'saved-1-Smoke.toml'), $valid)
+  function Invoke-RecoveryButton([string]$Label) {
+    $match = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Label)
+    for ($i=0; $i -lt 30; $i++) {
+      $button = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $match)
+      if ($button) {
+        $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        return
+      }
+      Start-Sleep -Milliseconds 100
+    }
+    throw "Missing $Label"
+  }
+  Invoke-RecoveryButton 'Refresh list'
+  Invoke-RecoveryButton 'Restore'
+  Start-Sleep -Milliseconds 250
+  if ([System.IO.File]::ReadAllText($file) -ne 'theme = 123') {throw 'Restore ran before confirmation'}
+  Invoke-RecoveryButton 'Confirm restore'
+  for ($i=0; $i -lt 30; $i++) {
+    Start-Sleep -Milliseconds 100
+    if ([System.IO.File]::ReadAllText($file) -eq $valid) { break }
+  }
+  $old = @(Get-ChildItem -LiteralPath $backups -File -Filter 'unreadable-*.bak')
+  if ([System.IO.File]::ReadAllText($file) -ne $valid -or $old.Count -ne 1 -or [System.IO.File]::ReadAllText($old[0].FullName) -ne 'theme = 123') {
+    throw 'Restore failed to keep the original file'
+  }
+  Write-Output 'Recovery controls are accessible. Report export preserved the file and confirmed restore backed it up.'
   if (![Smoke.Recovery]::SendMessageTimeout($hwnd,16,0,0,2,2000,[ref]$r) -or !$p.WaitForExit(6000)) {throw 'Did not close normally'}
   if ($p.ExitCode) { throw "Recovery exited with $($p.ExitCode)" }
 } finally {
   $env:APPDATA, $env:LOCALAPPDATA, $env:USERPROFILE = $saved
   if ($p -and !$p.HasExited) {$p.Kill(); $p.WaitForExit()}
-  if ([System.IO.File]::ReadAllText($file) -eq 'theme = 123') {[System.IO.File]::Delete($file)}
+  if ([System.IO.File]::ReadAllText($file) -in @('theme = 123',"theme = 'dark'")) {[System.IO.File]::Delete($file)}
+  $backupDir = Join-Path $folder 'backups'
+  if (Test-Path -LiteralPath $backupDir) {
+    foreach ($entry in Get-ChildItem -LiteralPath $backupDir -File) {
+      if ($entry.Name -match '^(saved-1-Smoke\.toml|unreadable-\d+\.bak|auto-\d+\.toml)$') {[System.IO.File]::Delete($entry.FullName)}
+    }
+    if (!(Get-ChildItem -LiteralPath $backupDir -Force)) {[System.IO.Directory]::Delete($backupDir)}
+  }
   foreach ($d in @($folder,$root)) { if (!(Get-ChildItem -LiteralPath $d -Force)) {[System.IO.Directory]::Delete($d)} }
 }

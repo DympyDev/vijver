@@ -98,6 +98,34 @@ pub fn unwatch_linked(dir: PathBuf) {
     }
 }
 
+/// Manual restarts use the same per-widget generation as live edits. This
+/// rebuilds all its cards and resets the supervisor's crash backoff without
+/// altering any grant, saved preferences, or other running helper.
+fn bump(names: BTreeSet<String>) {
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap();
+    let mut files = hub::get::<WidgetFiles>("widget-files").unwrap_or_default();
+    for name in names {
+        crate::widgets::forget_backend(&name);
+        *files.0.entry(name).or_default() += 1;
+    }
+    hub::publish("widget-files", &files);
+}
+
+pub fn restart(name: &str) -> Result<(), String> {
+    if crate::cards::is_builtin(name) || !crate::widgets::inside_folder(name)
+        || (!crate::config::sidebar_shows(name) && super::widget_dev::dir_of(name).is_none()) {
+        return Err("The widget is no longer active.".into());
+    }
+    let (_, manifest) = crate::widgets::locate(name).ok_or("Widget not installed.")?;
+    let grants = hub::get::<crate::widgets::Consents>("widget-consents").unwrap_or_default();
+    if crate::widgets::consent_of(name, &manifest, &grants) == crate::widgets::Consent::Pending {
+        return Err("Review the widget's permissions in Sidebar first.".into());
+    }
+    bump(BTreeSet::from([name.to_owned()]));
+    Ok(())
+}
+
 pub fn init(roots: Vec<PathBuf>) {
     hub::publish("widget-files", &WidgetFiles::default());
     let (tx, rx) = std::sync::mpsc::channel::<Msg>();
@@ -151,12 +179,7 @@ pub fn init(roots: Vec<PathBuf>) {
                 }
                 Ok(Msg::Fs(Err(_))) => {}
                 Err(RecvTimeoutError::Timeout) if !changed.is_empty() => {
-                    let mut files = hub::get::<WidgetFiles>("widget-files").unwrap_or_default();
-                    for name in std::mem::take(&mut changed) {
-                        log::info!("widget {name}: files changed, reloading");
-                        *files.0.entry(name).or_default() += 1;
-                    }
-                    hub::publish("widget-files", &files);
+                    bump(std::mem::take(&mut changed));
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,

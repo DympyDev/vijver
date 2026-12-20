@@ -463,6 +463,14 @@ pub fn cancel_offer() {
 
 /// Windows' file dialog for a .zip; None when cancelled. Blocking (its own thread: COM).
 pub fn pick_zip() -> Result<Option<PathBuf>, String> {
+    pick_file(false)
+}
+
+pub fn pick_settings() -> Result<Option<PathBuf>, String> {
+    pick_file(true)
+}
+
+fn pick_file(settings: bool) -> Result<Option<PathBuf>, String> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
@@ -473,8 +481,13 @@ pub fn pick_zip() -> Result<Option<PathBuf>, String> {
         let inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let result = (|| -> windows::core::Result<Option<PathBuf>> {
             let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-            dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Widget (*.zip)"), pszSpec: w!("*.zip") }])?;
-            dialog.SetTitle(w!("Install a widget"))?;
+            let (label, pattern, title) = if settings {
+                (w!("Vijver settings (*.vijver)"), w!("*.vijver"), w!("Import Vijver settings"))
+            } else {
+                (w!("Widget (*.zip)"), w!("*.zip"), w!("Install a widget"))
+            };
+            dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: label, pszSpec: pattern }])?;
+            dialog.SetTitle(title)?;
             dialog.SetOptions(dialog.GetOptions()? | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM)?;
             if let Err(e) = dialog.Show(None) {
                 // ERROR_CANCELLED: closed without a file.

@@ -57,6 +57,11 @@ thread_local! {
     static SIDEBARS: RefCell<Vec<SidebarCx>> = const { RefCell::new(Vec::new()) };
 }
 
+fn publish_screens() {
+    let devices: Vec<String> = SIDEBARS.with(|list| list.borrow().iter().filter_map(|cx| cx.monitor.get_untracked()).collect());
+    crate::hub::publish("sidebar-devices", &devices);
+}
+
 /// A sidebar is up (attached as an AppBar, its screen known).
 pub fn register(cx: SidebarCx) {
     SIDEBARS.with(|s| {
@@ -64,6 +69,7 @@ pub fn register(cx: SidebarCx) {
         s.retain(|c| c.display != cx.display);
         s.push(cx);
     });
+    publish_screens();
     crate::services::self_update::sidebar_ready();
     if crate::config::take_welcome() && STARTUP_LINK.lock().unwrap().is_none() {
         crate::settings::open(cx, "welcome");
@@ -73,6 +79,7 @@ pub fn register(cx: SidebarCx) {
 /// A reconnected display can have the same id but a new sidebar.
 pub fn unregister(cx: SidebarCx) {
     SIDEBARS.with(|s| s.borrow_mut().retain(|bar| bar.hwnd != cx.hwnd));
+    publish_screens();
     crate::settings::sidebar_removed(cx);
 }
 

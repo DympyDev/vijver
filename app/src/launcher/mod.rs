@@ -802,7 +802,7 @@ fn launcher() -> impl IntoElement {
         let (exe, pinned) = match &p.item.action {
             Action::App(id) => {
                 let exe = targets.get().get(id).cloned().flatten();
-                let shown = config.get().is_some_and(|c| c.sidebar.cards.iter().chain(&c.sidebar.bottom).any(|n| n == "shortcuts"));
+                let shown = config.get().is_some_and(|c| c.sidebar.visible_names().contains("shortcuts"));
                 let pinned = shown.then(|| config.get().is_some_and(|c| shortcut_pins(&c).contains(id)));
                 (exe, pinned)
             }

@@ -16,6 +16,7 @@ mod derive;
 mod editor;
 mod pages;
 mod palette;
+mod recovery;
 #[cfg(test)]
 mod vectors;
 mod sidebar;
@@ -114,6 +115,7 @@ pub fn page_name(name: &str) -> Option<&'static str> {
         "information" => "information",
         "welcome" => "welcome",
         "diagnostics" => "diagnostics",
+        "recovery" => "recovery",
         "updates" => "updates",
         "theme-editor" => "theme-editor",
         _ => return None,
@@ -670,6 +672,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         "information" => "Information".into(),
         "welcome" => "Welcome to Vijver".into(),
         "diagnostics" => "Diagnostics".into(),
+        "recovery" => "Backups and transfer".into(),
         "updates" => "Updates".into(),
         "sidebar" => "Sidebar".into(),
         "theme-editor" => "Theme editor".into(),
@@ -681,6 +684,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         "widget" => Some("Sidebar"),
         "theme-editor" => Some("Appearance"),
         "diagnostics" => Some("Information"),
+        "recovery" => Some("Diagnostics"),
         _ => None,
     };
     let full_height = (height - 70.0).max(200.0);
@@ -694,6 +698,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
         "information" => pages::information().into_element(),
         "welcome" => welcome::page().into_element(),
         "diagnostics" => diagnostics::page().into_element(),
+        "recovery" => recovery::controls(None).into_element(),
         "updates" => pages::app_updates(|| close(false)).into_element(),
         // Below the title (82) and above the bottom padding (30).
         "sidebar" => sidebar::sidebar_page(open_widget, full_height - 112.0).into_element(),

@@ -47,10 +47,8 @@ pub fn toasts() -> impl IntoElement {
     let state = hub::subscribe::<NotificationsState>("notifications");
     let config = hub::subscribe::<crate::config::Config>("config");
     let collapsed = computed(move || progress() >= 0.56);
-    let has_card = computed(move || config.with(|c| c.as_ref().is_none_or(|c| c.sidebar.shows("notifications"))));
     let current = move || {
         let collapsed = collapsed.get();
-        let card = has_card.get();
         let (id, device, item) = state.with(|s| {
             let s = s.as_ref()?;
             let id = s.transient?;
@@ -59,6 +57,10 @@ pub fn toasts() -> impl IntoElement {
             Some((id, device, item))
         })?;
         let _ = id;
+        let card = config.with(|c| c.as_ref().is_none_or(|c| {
+            let layout = c.sidebar.layout_for(&device);
+            layout.cards.iter().chain(&layout.bottom).any(|n| n == "notifications")
+        }));
         // With the center closed and no fullscreen app.
         if (!collapsed && card) || crate::popup::current().is_some_and(|o| o.name == "notifications") || crate::appbar::is_fullscreen_on(&device) {
             return None;

@@ -137,7 +137,7 @@ fn shown() -> bool {
 
 pub fn init() {
     std::thread::spawn(move || {
-        let waiter = state::wake_on(&["config"]);
+        let waiter = state::wake_on(&["config", "sidebar-devices"]);
         let mut gpu: Option<Option<Gpu>> = None; // opened on first use
         let mut last: Option<(Instant, (u64, u64), Option<(u64, u64)>)> = None;
         loop {

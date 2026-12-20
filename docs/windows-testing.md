@@ -11,7 +11,7 @@ cargo test --locked --bin vijver -- --ignored live_komorebi --nocapture
 
 ## Displays and accessibility
 
-From the repository root, run `pwsh app/scripts/test-accessibility.ps1 -Exe app/target/debug/vijver.exe` after building. It uses an isolated profile, starts only the recovery window, checks the five named buttons through Windows UI Automation, invokes **Check again** and closes the window.
+From the repository root, run `pwsh app/scripts/test-accessibility.ps1 -Exe app/target/debug/vijver.exe` after building. It uses an isolated profile, starts only the recovery window, checks the recovery buttons through Windows UI Automation, invokes **Check again**, exports a diagnostic report and verifies that the invalid settings file remains untouched until a confirmed restore saves the original and replaces it with a valid snapshot.
 
 For manual checks on a test desktop, try the following.
 
@@ -19,6 +19,9 @@ For manual checks on a test desktop, try the following.
 2. Switch between **Every screen** and **Main screen**, change the primary display and resume from sleep. Check that maximized windows respect the new reserved area.
 3. Use **Tab**, **Shift+Tab**, **Enter**, **Space** and **Esc** through Getting started, System and Diagnostics. Check that focus stays visible and Narrator announces the button names and switch states.
 4. With the manager set to **Auto**, start and quit a tiling manager on a disposable desktop. Verify the manager and availability in Diagnostics and the current workspaces on each display. Test moving a window only with a disposable window.
+5. Pin a different profile on each display. Switch workspace, disconnect one screen, then unpin the other. Check the visible widgets and verify a shared helper stays alive while one display still needs it.
+6. On the smaller display, add enough cards to overflow both stacks. Scroll to the last card at each scale and verify the controls stay clickable. Collapse the sidebar and switch to a short layout. The bottom stack should sit just above the controls.
+7. Save a snapshot, export settings and reimport them on a disposable account. Check local startup choices, conflicting theme names and the fresh widget permission prompt. Restart one approved widget in Diagnostics and check other helpers retain their process IDs.
 
 ## Installer
 

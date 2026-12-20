@@ -20,6 +20,10 @@ hide_after = 0
 
 In Settings, the arrows move a widget through both stacks (down from the last top widget goes to the bottom stack), and Place on its page switches it directly. A widget listed in both `cards` and `bottom` shows in the top stack.
 
+When both stacks need more room than the display provides, scroll the widgets to reach the lower cards. The controls at the bottom stay in place.
+
+In **Settings → Information → Diagnostics**, check the status of each active external widget. **Restart** reloads that widget across displays and restarts its helper if it has one. If it needs permission, review it in Sidebar first.
+
 ## Profiles
 
 A profile is a sidebar layout: which widgets show, in which stack and order, and which fold away while collapsed. Widget settings (the weather place, the clock's hours…) are shared by every profile. Make them at the top of **Settings → Sidebar**: *New* copies the profile in use, *Rename* and *Delete* change it, and the page edits whichever is in use.
@@ -35,6 +39,13 @@ cards = ["clock", "docker", "claude"]
 cards = ["clock", "media", "weather"]
 bottom = []
 hide_collapsed = []
+```
+
+**Pin a profile to one display.** Open **Settings → Sidebar** on that display, select a profile and choose **Pin selected profile**. Other displays follow the active profile unless pinned. Select the pinned profile again to edit its layout, or choose **Follow active profile** to remove the pin. Pins take precedence over workspace changes. Windows can assign a new device name when you reconnect a screen.
+
+```toml
+[sidebar.monitor_profiles]
+'\\.\DISPLAY2' = "Work"
 ```
 
 **Profiles per workspace.** Under the profile bar, *Workspaces* links workspaces to the profile in use: their numbers as the minimap shows them, or their names, separated by commas (Enter saves). Switching to a linked workspace on the screen you're working on brings its profile into use, with any window manager. A workspace without a link keeps the profile in use, and a profile you pick by hand stays until you move to another workspace or screen. A workspace links to one profile at a time; linking it to another moves it.

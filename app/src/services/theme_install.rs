@@ -224,7 +224,7 @@ pub fn remove(id: &str) -> Result<(), String> {
 }
 
 /// The themes folder changed: the grid and the history read it again.
-fn changed() {
+pub(crate) fn changed() {
     let next = hub::get::<u64>("themes-revision").unwrap_or(0) + 1;
     hub::publish("themes-revision", &next);
 }

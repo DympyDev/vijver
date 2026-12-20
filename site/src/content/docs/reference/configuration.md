@@ -8,7 +8,7 @@ Everything lives in `%APPDATA%\vijver` and applies as soon as you save. You rare
 | Settings | What it changes in `config.toml` |
 |---|---|
 | **Appearance** | `theme`, `[appearance]` (following Windows light and dark); the theme editor writes `themes\<id>.json` |
-| **Sidebar** | `[sidebar]` (screens, expanded at start, the widgets in each stack, profiles), `[sidebar.workspace_profiles]`, and each widget's `[widgets.<name>]` on its own page |
+| **Sidebar** | `[sidebar]` (screens, expanded at start, the widgets in each stack, profiles), `[sidebar.workspace_profiles]`, `[sidebar.monitor_profiles]`, and each widget's `[widgets.<name>]` on its own page |
 | **System** | `window_manager`, `[launcher]` (shortcut, web search, hidden apps), `[overview]` (shortcut), `[notifications]` (toasts, ignored apps), `[feedback]`, `[startup]` |
 | **Information** | `[updates]` |
 
@@ -17,6 +17,8 @@ Editing the file by hand works just as well: Vijver notices the save and applies
 | File | What |
 |---|---|
 | `config.toml` | everything below (created with comments on first run) |
+| `backups\` | automatic settings history, named snapshots and copies of unreadable settings saved before a restore |
+| `exports\` | exported settings (`.vijver`) and diagnostic reports (`.txt`) |
 | `themes\*.json` | your own themes ([Theme tokens](/reference/theme-tokens/)) |
 | `widgets\<folder>\` | third-party widgets ([Widget API](/build/widget-api/)); `widget-consent.json` holds what you allowed them, `widget-data\` their storage |
 | `launcher-history.json` | launch counts used to rank the launcher (safe to delete) |
@@ -24,7 +26,17 @@ Editing the file by hand works just as well: Vijver notices the save and applies
 
 The log is `%LOCALAPPDATA%\vijver\logs\vijver.log`.
 
+## Backups and transfer
+
+Open **Settings → Information → Diagnostics → Backups and transfer**. Vijver keeps the ten most recent valid versions of `config.toml`, including the current one. Use **Save snapshot** to keep a named copy until you delete its file. Both types preserve comments. They cover the settings file only.
+
+Choose **Restore** and **Confirm restore** to replace the settings file. Vijver first saves the previous file, even if it is unreadable. You can also restore from [safe mode](/reference/command-line/#diagnostics-and-safe-mode).
+
+**Export settings** packages the settings file, profiles and custom themes. Keep the export private because comments and widget settings can contain personal data. On the other PC, choose **Import…**, select the file and review the summary before confirming. Vijver backs up the old settings, keeps local startup and PATH choices and gives conflicting themes new names. Install missing widgets separately and review their permissions in Sidebar. Widget code, stored data and permission grants stay on the original PC.
+
 ## config.toml
+
+Vijver checks the window manager and display choices, profile links, duplicate widgets, search URL and shortcut conflicts. Missing themes and widgets appear in Diagnostics so you can install them later.
 
 Vijver uses the default for any setting you leave out. If it can't read a change, for example because a value has the wrong type, it keeps the last working settings for this session. Click the warning in Settings to open `config.toml`, fix the problem and save again.
 
@@ -74,6 +86,6 @@ prerelease = false          # also offer pre-releases
 | Table | Where it's explained |
 |---|---|
 | `[widgets.<name>]` | each widget's settings: [Widgets → Settings](/use/widgets/#settings) |
-| `[sidebar.profiles.<name>]`, `[sidebar.workspace_profiles]` | [Widgets → Profiles](/use/widgets/#profiles) |
+| `[sidebar.profiles.<name>]`, `[sidebar.workspace_profiles]`, `[sidebar.monitor_profiles]` | [Widgets → Profiles](/use/widgets/#profiles) |
 | `[appearance]` | [Themes](/use/themes/#following-windows-light-and-dark) |
 | `[updates]` | [Updates](/start/updates/) |
