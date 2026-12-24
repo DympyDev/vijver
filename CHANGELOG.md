@@ -18,6 +18,9 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 - Run `vijver --safe-mode` to check the saved configuration in a separate recovery window with a bundled theme, even if the shell won't start.
 - **Settings → Information → Diagnostics** shows configuration errors, service and shortcut status, widget backend failures and update checks, with shortcuts to the settings file and log.
 
+### Changed
+- Updated NSH from 0.9.0 to 0.11.0 and adapted sidebar widget text input to its new Windows focus handling.
+
 ### Fixed
 - Notification setup checks the replacement before deployment. MSI removal attempts to clean up only its own notification registration and skips cleanup on upgrade.
 - More controls have keyboard focus and accessible names, including sidebar controls, profile selectors, number buttons and text fields.
