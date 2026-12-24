@@ -648,7 +648,9 @@ mod tests {
         use crate::services::{widget_dev, widget_install};
         const ID: &str = "test-backend";
         let installed = crate::paths::widgets_dir().join(ID);
-        let linked = crate::paths::config_dir().join("development");
+        // Exercise an alias even on volumes without Windows 8.3 short names.
+        // The installed widget creates the widgets directory before we use it.
+        let linked = crate::paths::widgets_dir().join("..").join("development");
         // A local stand-in that waits for EOF. No user profiles or real widgets.
         let manifest = json!({"id":ID,"name":"Test","backend":{"program":"powershell.exe",
             "args":["-NoProfile", "-NonInteractive", "-Command", "[Console]::In.ReadToEnd() | Out-Null"]}});
@@ -687,7 +689,8 @@ mod tests {
         assert!(reconcile(&waiter).0.0.is_empty(), "a dev link cannot inherit installed consent");
         crate::widgets::set_consent(&crate::widgets::consent_key(ID, &manifest), Some(approval_in(&linked, &manifest).unwrap())).unwrap();
         let dev = running();
-        assert_eq!(dev.1, linked);
+        // Linking resolves aliases, including RUNNER~1 in the CI runner's temp path.
+        assert_eq!(dev.1.canonicalize().unwrap(), linked.canonicalize().unwrap());
         widget_dev::unlink(&linked);
         assert_eq!(running().1, installed);
         crate::widgets::set_consent(ID, None).unwrap();
