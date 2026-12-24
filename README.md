@@ -28,15 +28,19 @@ If the shell won't start, run `.\vijver.exe --safe-mode` from its folder to chec
 
 Stable builds also package the same files as a per-user MSI with a Start menu shortcut. Windows Installer handles removal and upgrades. To build locally after packing the ZIP, install WiX 5.0.2 with `dotnet tool install wix --version 5.0.2 --tool-path app/target/wix`, then run `pwsh app/scripts/installer.ps1 -Version <version> -Wix app/target/wix/wix.exe`. See [Windows integration tests](docs/windows-testing.md) for verification.
 
-Versions follow [semantic versioning](https://semver.org), below 1.0 for now: a minor version (0.2.0) brings features and may change config or behaviour, a patch version (0.2.1) only fixes, and a `-` makes a pre-release (`0.3.0-beta.1`). What changed goes under *Unreleased* in [CHANGELOG.md](CHANGELOG.md) as it's made. To cut a release:
+Add a [changeset](versioning/README.md) with each user-facing change. Run these commands from the repository root with Node.js 24 and npm. Building Vijver itself still uses Rust.
 
 ```powershell
-pwsh app/scripts/release.ps1 0.2.0   # version in Cargo.toml, Cargo.lock and the package manifest, CHANGELOG, commit, tag v0.2.0
-git push
-git push origin v0.2.0
+npm ci --prefix versioning --ignore-scripts
+npm --prefix versioning run changeset
+npm --prefix versioning run preview
 ```
 
-The script pushes nothing. The pushed tag starts `.github/workflows/release.yml` on GitHub's Windows runners: it checks the tag against `app/Cargo.toml`, runs the tests, builds the release exe and packs it with `app/scripts/package.ps1` into `vijver-<version>-windows-x64.zip` (the exe, the sparse package and `identity.ps1`, a read-me and the licences) plus a `.sha256`. The release's notes are the version's CHANGELOG section followed by `.github/release-notes.md`. Run by hand (Actions → Release → Run workflow), it builds without releasing and keeps the zip as a workflow artifact. `pwsh app/scripts/package.ps1` packs a local release build the same way, into `dist\`. How Vijver updates itself from these releases: [Updates](https://vijver-shell.app/start/updates/).
+Commit the new Markdown file in `versioning/.changeset/` with the change. Choose a version bump and one of **Added**, **Changed** or **Fixed**. Pull requests show a release preview in the **Release** workflow summary.
+
+A push or merge to `main` combines all pending changesets into one stable release. GitHub Actions updates the [changelog](CHANGELOG.md) and version files, runs the Windows tests, builds the ZIP, MSI and widgets, then commits, tags and publishes the tested build. With no pending changesets it skips the release. Major versions require explicit approval. After a release, run `git pull --ff-only` on a clean local `main` to pick up the release commit.
+
+For a test build, choose **Actions → Release → Run workflow** and leave the approval field empty. See [release setup and recovery](versioning/README.md) and [in-app updates](https://vijver-shell.app/start/updates/).
 
 ## Build
 

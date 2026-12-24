@@ -1,8 +1,6 @@
 # Changelog
 
-What changed in each release of Vijver. Versions follow [semantic versioning](https://semver.org): below 1.0, a minor version (0.2.0) brings features and may change config or behaviour, and a patch version (0.2.1) only fixes. A release is cut with `app/scripts/release.ps1` (see the README's Releases section), which turns *Unreleased* into the new version; its section becomes the GitHub release's notes.
-
-## [Unreleased]
+What changed in each release of Vijver. See [pending changesets](versioning/.changeset/) and the [release guide](versioning/README.md). Before 1.0, minor versions can change configuration or behaviour. Patch versions contain fixes.
 
 ## [0.13.0] - 2026-12-24
 

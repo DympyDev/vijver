@@ -1,0 +1,18 @@
+{
+  "name": "vijver",
+  "version": "0.13.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "changeset": "node scripts/changeset.mjs",
+    "preview": "node scripts/release.mjs preview",
+    "check": "node scripts/sync-version.mjs --check",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@changesets/get-release-plan": "5.0.3"
+  }
+}

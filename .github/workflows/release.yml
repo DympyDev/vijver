@@ -1,52 +1,97 @@
-# Builds Vijver on Windows and publishes it as a GitHub release when a version tag is
-# pushed (v0.2.0, or v0.2.0-beta.1 for a pre-release); the tag must match the version
-# in app/Cargo.toml. Run by hand (Actions > Release > Run workflow) it builds and
-# keeps the zip as a workflow artifact, without a release.
-#
-#   git tag v0.1.0
-#   git push origin v0.1.0
-#
-# Builds are unsigned for now (Windows SmartScreen warns on first launch); the release
-# notes say so.
-
 name: Release
 
 on:
+  pull_request:
+    branches: [main]
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      approve_major:
+        description: "Leave blank for a test build. To publish a pending major on main, enter its exact version."
+        type: string
+        required: false
 
 permissions:
-  contents: write
+  contents: read
+
+# Never cancel a publisher. New pushes still include any changesets left by a stale build.
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && !inputs.approve_major && github.run_id || github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      publish: ${{ steps.plan.outputs.publish }}
+      version: ${{ steps.plan.outputs.version }}
+      pending: ${{ steps.plan.outputs.pending }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+        working-directory: versioning
+      - run: npm test
+        working-directory: versioning
+      - name: Check changesets and preview the release
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: npm --prefix versioning run preview
+      - name: Prepare release files
+        if: github.event_name != 'pull_request'
+        id: plan
+        env:
+          APPROVE_MAJOR: ${{ inputs.approve_major }}
+        run: node versioning/scripts/release.mjs ci
+      - uses: actions/upload-artifact@v7
+        if: steps.plan.outputs.pending == 'true'
+        with:
+          name: release-plan
+          path: dist/plan/
+          if-no-files-found: error
+          overwrite: true
+
+  build:
+    needs: plan
+    if: github.event_name != 'pull_request' && needs.plan.outputs.build == 'true'
     runs-on: windows-latest
     defaults:
       run:
         shell: pwsh
     env:
-      # QuickJS's bindings need libclang; the Windows runners ship LLVM.
+      VERSION: ${{ needs.plan.outputs.version }}
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
       CARGO_TERM_COLOR: always
     steps:
-      # LF as committed (Git on the runners converts to CRLF by default), so the NSH
-      # patches apply to the NSH crate as they do locally.
-      - name: Line endings
+      - name: Keep NSH and release patches LF-terminated
         run: git config --global core.autocrlf false
-
       - uses: actions/checkout@v7
-
-      - name: Version
-        id: version
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        if: needs.plan.outputs.pending == 'true'
+        with:
+          name: release-plan
+          path: dist/plan
+      - name: Apply the proposed release
+        if: needs.plan.outputs.pending == 'true'
+        run: git apply --index dist/plan/release.patch
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Verify the version before building
         run: |
-          $version = (Select-String -Path app/Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
-          if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            $tag = $env:GITHUB_REF_NAME
-            if ($tag -ne "v$version") { throw "Tag $tag doesn't match app/Cargo.toml's version $version (expected v$version)." }
-          }
-          "version=$version" >> $env:GITHUB_OUTPUT
-          "prerelease=$(if ($version -match '-') { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+          node versioning/scripts/sync-version.mjs --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-Content versioning/package.json -Raw | ConvertFrom-Json).version -ne $env:VERSION) { throw 'Unexpected build version' }
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -77,52 +122,59 @@ jobs:
         run: pwsh -NoProfile -File app/scripts/test-identity.ps1
 
       - name: Package
-        run: pwsh app/scripts/package.ps1 -Version ${{ steps.version.outputs.version }}
+        run: pwsh app/scripts/package.ps1 -Version $env:VERSION
 
       - name: Build and test the stable Windows installer
-        if: steps.version.outputs.prerelease == 'false'
         run: |
           $env:DOTNET_ROLL_FORWARD = 'Major'
           dotnet tool install wix --version 5.0.2 --tool-path "$env:RUNNER_TEMP/wix"
           if ($LASTEXITCODE) { throw 'Could not install WiX' }
-          $version = '${{ steps.version.outputs.version }}'
+          $version = $env:VERSION
           ./app/scripts/installer.ps1 -Version $version -Wix "$env:RUNNER_TEMP/wix/wix.exe"
           ./app/scripts/test-installer.ps1 -Msi "dist/vijver-$version-windows-x64.msi" -Install
 
-      - name: Keep the installer
-        if: github.ref_type != 'tag' && steps.version.outputs.prerelease == 'false'
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-installer
-          path: |
-            dist/*.msi
-            dist/*.msi.sha256
-
-      # Vijver's own widgets (widgets/): dist/widgets/<id>.zip and <id>.json.
       - name: Widgets
         run: pwsh widgets/build.ps1
-
-      # The zip itself (archive: false), not zipped again in an artifact zip; GitHub
-      # shows its SHA-256 digest on the run's page.
-      - name: Keep the build
-        if: github.ref_type != 'tag'
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
-          path: dist/vijver-${{ steps.version.outputs.version }}-windows-x64.zip
-          archive: false
+          name: windows-release
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+            dist/*.msi
+            dist/*.msi.sha256
+            dist/widgets/*.zip
+            dist/widgets/*.json
 
-      # The notes: this version's section of CHANGELOG.md, then the install text.
-      - name: Publish the release
-        if: github.ref_type == 'tag'
+  publish:
+    needs: [plan, build]
+    if: github.ref == 'refs/heads/main' && needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-plan
+          path: dist/plan
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-release
+          path: dist
+      - name: Verify artifacts, commit, tag and publish
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          $version = '${{ steps.version.outputs.version }}'
-          $changelog = Get-Content CHANGELOG.md -Raw
-          $m = [regex]::Match($changelog, '(?s)## \[' + [regex]::Escape($version) + '\][^\n]*\n(.*?)(?=\n## \[|\z)')
-          if (-not $m.Success) { throw "CHANGELOG.md has no section for $version (release.ps1 makes it)." }
-          $m.Groups[1].Value.Trim() + "`n`n" + (Get-Content .github/release-notes.md -Raw) | Set-Content dist/notes.md
-          $flags = @()
-          if ('${{ steps.version.outputs.prerelease }}' -eq 'true') { $flags += '--prerelease' }
-          gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist/*.zip, dist/*.zip.sha256, dist/*.msi, dist/*.msi.sha256, dist/widgets/*).FullName `
-            --title "Vijver $version" --notes-file dist/notes.md @flags
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          node versioning/scripts/publish.mjs "$VERSION"
