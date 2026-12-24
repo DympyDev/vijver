@@ -4,42 +4,43 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+**After upgrading**, open **Settings → Sidebar** to review and reapprove any widgets that run a backend. Vijver asks again if the backend executable or local script arguments change. Development copies have separate permissions.
+
 ### Added
-- Choose English, Dutch or the Windows language under **Settings → System**. The first Dutch translations cover navigation, onboarding and recovery.
-- Windows tests cover MSI upgrades and blocked downgrades, keyboard navigation, notification registration and recovery in both languages.
-- Settings keeps ten valid configuration versions and lets you save named snapshots. Restore them from Diagnostics or safe mode.
-- Export and import profiles, settings and custom themes from **Diagnostics → Backups and transfer**. Review widget permissions after import.
+- Install Vijver for your Windows account with the new MSI, or keep using the portable ZIP. The installer adds a Start menu shortcut. Run the next MSI to upgrade or remove Vijver through **Installed apps**. Both downloads are unsigned.
+- A setup guide opens on first launch. Reopen it from **Settings → Information → Getting started**.
 - Pin a sidebar profile to each display. Long widget stacks scroll while the bottom controls stay in place.
-- Diagnostics shows missing assets and individual widget health. Restart a widget or export a report containing version information, service status and counts.
-- Stable releases include an unsigned per-user Windows installer alongside the portable ZIP. Remove the installed copy from Windows Settings or update it with the next MSI.
-- The first launch opens a setup guide. Reopen it from **Settings → Information → Getting started**.
-- Search **Settings → Sidebar** for downloadable widgets or open the [widget gallery](https://vijver-shell.app/use/widget-gallery/). Downloads check widget IDs, versions and any supplied SHA-256 checksum.
-- Settings buttons have visible keyboard focus. Switches report their state to screen readers.
-- Run `vijver --safe-mode` to check the saved configuration in a separate recovery window with a bundled theme, even if the shell won't start.
-- **Settings → Information → Diagnostics** shows configuration errors, service and shortcut status, widget backend failures and update checks, with shortcuts to the settings file and log.
+- Search **Settings → Sidebar** for downloadable widgets or browse the [widget gallery](https://vijver-shell.app/use/widget-gallery/). Vijver checks the widget ID, version and any supplied SHA-256 checksum.
+- Choose English, Dutch or the Windows language under **Settings → System**. The first Dutch translations cover navigation, setup and recovery.
+
+### Diagnostics and recovery
+- Open **Settings → Information → Diagnostics** to check configuration errors, missing assets, services, shortcuts, widget health and update checks. Restart a widget, open the settings file or log, or export a diagnostic report.
+- Under **Backups and transfer**, restore one of the ten most recent valid versions of `config.toml` or save a named snapshot. Vijver backs up the current file before restoring, even if it can't read the settings.
+- Export and import profiles, settings and custom themes. Install missing widgets separately and review their permissions after import. Startup and PATH choices stay local.
+- If the shell won't start, run `vijver --safe-mode` to check your configuration, restore a backup or export a report in a separate recovery window.
 
 ### Changed
-- Updated NSH from 0.9.0 to 0.11.0 and adapted sidebar widget text input to its new Windows focus handling.
+- Settings buttons and sidebar controls show keyboard focus. Switches report their state to screen readers, and more controls have accessible names, including profile selectors, number buttons and text fields.
+- Updated NSH from 0.9.0 to 0.11.0 and adapted text input in sidebar widgets to its new Windows focus handling.
+- Packaged instructions cover checksum verification, safe mode and removal for both distribution formats.
 
 ### Fixed
-- Notification setup checks the replacement before deployment. MSI removal attempts to clean up only its own notification registration and skips cleanup on upgrade.
-- More controls have keyboard focus and accessible names, including sidebar controls, profile selectors, number buttons and text fields.
-- Packaged instructions explain checksum verification, safe mode and removal for both distribution formats.
-- Invalid display and window manager choices, broken profile links, duplicate widgets, invalid search templates and conflicting shortcuts keep the previous working configuration.
-- Claude Code widget 1.1.2 preserves unrelated hooks and unreadable settings. It saves the previous file before each edit and reports hook problems in Diagnostics.
-- Widgets with a backend need approval once more. Changes to the backend executable or local script arguments require fresh approval. Development links have separate permissions.
-- A stalled widget helper can restart without blocking the other widgets.
-- App updates recognize more localized winget messages. Incomplete results keep the previous list. A stalled installation stops the batch.
+- Settings work from the first launch. Vijver creates the settings file and widget folders before it starts watching them.
+- Vijver validates settings before replacing `config.toml` in one operation. If a save or reload fails, Settings warns you and keeps the last working configuration. Checks include display and window manager choices, profile links, duplicate widgets, search templates and conflicting shortcuts.
+- The sidebar reclaims its space after Explorer restarts. Moving, rescaling or disconnecting displays updates the sidebar and workspace targets.
+- Windows desktop connections retry after failures. Rapid workspace switches apply profiles in order, and old window manager connections can no longer overwrite the active workspace list.
+- Choosing a theme in the launcher updates the active Windows light or dark mode.
+- A stalled widget helper can restart without blocking other widgets. Replacing a widget or switching between installed and development copies restarts its backend.
+- If a widget update fails, Vijver restores the previous version. If Windows blocks the restore, Vijver keeps the backup and tells you where to find it.
+- Claude Code widget 1.1.2 preserves unrelated hooks and unreadable settings, backs up the file before editing and reports hook problems in Diagnostics. Removal warns you if hooks still use that copy.
+- Vijver recognizes more localized winget messages. Failed or incomplete checks keep the last known list. Failed checks show an error until a successful check lets you install updates again. A stalled installation stops the batch.
 - Portable updates keep the previous version until the new sidebar starts. If startup fails, Vijver tries to restore and restart the previous version.
-- The sidebar reclaims its space after Explorer restarts. Windows desktop connections retry after failures, and rapid workspace changes apply profiles in order.
-- Moving, rescaling or disconnecting displays updates the sidebar and workspace targets. Old window manager connections can no longer replace the active manager’s workspace list.
-- Choosing a theme in the launcher updates the active Windows light or dark mode. Running `cargo run` starts Vijver by default.
-- On a fresh install, Vijver creates the settings file and widget folders before it starts watching them. Settings work from the first launch.
-- Vijver validates settings before replacing `config.toml` in one operation. If a save or reload fails, Settings shows a warning and the last working settings stay active.
-- Turning off **Add Vijver to PATH** now removes only a folder Vijver can confirm it added. If Windows can't read the existing PATH, Vijver leaves it alone.
-- A failed widget update restores the previous version. If Windows also blocks the restore, Vijver keeps the backup and tells you where to find it.
-- Replacing a widget or switching between an installed and development copy restarts its backend. Removal warns you if Claude Code hooks still use that copy.
-- Failed winget checks show an error and keep the last known list. You can install updates again after a successful check.
+- Notification setup checks the replacement before deployment. MSI removal attempts to unregister only its own notification package and skips cleanup during upgrades.
+- Turning off **Add Vijver to PATH** removes only a folder Vijver can confirm it added. If Windows can't read the existing PATH, Vijver leaves it alone.
+
+### Development
+- `cargo run` starts Vijver by default.
+- Windows tests cover MSI upgrades and blocked downgrades, keyboard navigation, notification registration and recovery in both languages.
 
 ## [0.12.3] - 2026-12-09
 
