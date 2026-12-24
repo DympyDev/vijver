@@ -2,6 +2,11 @@
 
 What changed in each release of Vijver. See [pending changesets](versioning/.changeset/) and the [release guide](versioning/README.md). Before 1.0, minor versions can change configuration or behaviour. Patch versions contain fixes.
 
+## [0.13.1] - 2026-12-24
+
+### Fixed
+- Fixed a Windows release test that treated short and long paths to the same widget folder as different directories. See the [0.13.0 changes and upgrade instructions](https://github.com/DympyDev/vijver/blob/v0.13.0/CHANGELOG.md#0130---2026-12-24) for the features included in this build.
+
 ## [0.13.0] - 2026-12-24
 
 **After upgrading**, open **Settings → Sidebar** to review and reapprove any widgets that run a backend. Vijver asks again if the backend executable or local script arguments change. Development copies have separate permissions.
