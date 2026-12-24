@@ -4,6 +4,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-24
+
 **After upgrading**, open **Settings → Sidebar** to review and reapprove any widgets that run a backend. Vijver asks again if the backend executable or local script arguments change. Development copies have separate permissions.
 
 ### Added
