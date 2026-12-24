@@ -33,7 +33,11 @@ The checks below still need an interactive test desktop.
 
 ## Notification identity
 
-Run `pwsh app/scripts/test-identity.ps1`. Its mock deployments never touch installed packages. The live identity test above only reads the current user's registrations. For an end-to-end test use a disposable Developer Mode account. Register from an installed copy, upgrade and check that registration remains. Uninstall and verify the registration is gone. Repeat after registering from a different portable folder and verify that MSI removal leaves the portable registration intact.
+Run `pwsh app/scripts/test-identity.ps1`. It simulates deployment, a missing portable folder, registration failure and the guarded MSI restart. The live identity test above only reads the current user's registrations.
+
+For an end-to-end test use a disposable Developer Mode account. Register from a portable copy, quit it, install the MSI and launch from Start. Verify one restart, the installed manifest and external paths, existing settings and widget data, and notification access. Check that the next launch skips migration. With a legacy PATH entry, cancel cleanup in Diagnostics, then confirm and verify that only the reviewed entry disappears. Repeat without a registration and verify that notifications stay opt-in.
+
+Upgrade the MSI and check that registration remains. Uninstall and verify the registration is gone. Repeat after registering from a different portable folder and uninstall without launching the MSI copy again. Verify that MSI removal leaves the portable registration intact.
 
 ## Installer
 

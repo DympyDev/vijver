@@ -23,6 +23,13 @@ Get-FileHash -Algorithm SHA256 .\vijver-0.12.3-windows-x64.zip
 
 Compare the hash with the first value in the matching `.sha256` file. Stop if they differ or you are unsure of the source.
 
+## Switch from portable to MSI
+
+1. Quit the portable copy. Leave its notification registration in place and skip the old folder's `identity.ps1 -Remove` command.
+2. Install the MSI under the same Windows account and open Vijver from Start. Both copies use the same settings, profiles, themes, widgets and widget data in `%APPDATA%\vijver`. You can leave those files where they are.
+3. If Windows has an older notification registration, Vijver tries to move it to the installed copy and restarts once. Allow access if Windows asks again. Check **Settings → Information → Diagnostics** for any problems. If registration failed, check Developer Mode and follow the [notification setup steps](#notifications) from the MSI folder.
+4. When upgrading to 0.13.0, review and reapprove widgets that run a backend in **Settings → Sidebar**.
+
 ## Getting started
 
 Vijver opens a guide the first time it creates `config.toml`. Check your launcher and overview shortcuts, the detected window manager and notification access. Taskbar auto-hide is optional. Press **Esc** to go back. Reopen the guide from **Settings → Information → Getting started** or with `vijver ipc settings open welcome`.
@@ -37,7 +44,7 @@ Turn on **Settings → System → Start with Windows**. It registers the copy yo
 
 Turn on **Settings → System → Add Vijver to PATH** to type `vijver …` in any new terminal (`vijver ipc …` to control it, `vijver widget …` to [make widgets](/build/make-a-widget/)). Without it, run `.\vijver …` in Vijver's folder.
 
-Vijver adds its folder to your user `PATH` if needed. When you move Vijver or turn the option off, it removes only entries it can confirm it added. Entries already present when you upgrade from 0.12.3 or earlier stay in place, because those versions recorded the folder even if you added it yourself.
+Vijver adds its folder to your user `PATH` if needed. When you move Vijver or turn the option off, it automatically removes only entries it can confirm it added. Versions through 0.12.3 recorded the folder even if you added it yourself. After switching to MSI, check **Settings → Information → Diagnostics** for that old entry. If other programs still need the folder, leave it in place. Otherwise, choose **Remove old PATH entry**, confirm and open a new terminal. The files stay on disk.
 
 ## Notifications
 

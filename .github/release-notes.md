@@ -4,7 +4,9 @@ Vijver requires Windows 11. Stable releases include a per-user MSI with a Start 
 
 **These downloads are unsigned.** Compare the SHA-256 of your download with its accompanying checksum.
 
-**Notifications** need package identity. Quit Vijver, turn on Developer Mode, run `pwsh .\identity.ps1` in the folder containing `vijver.exe`, and restart Vijver.
+**Switching from portable to MSI?** Quit the portable copy, leave its notification registration in place, install the MSI under the same Windows account and open Vijver from Start. Vijver reuses your settings and widgets. It tries to move an existing notification registration automatically and may restart once. Check **Settings → Information → Diagnostics** for any problems and review the old portable PATH entry there.
+
+**Setting up notifications for the first time?** Quit Vijver, turn on Developer Mode, run `pwsh .\identity.ps1` in the folder containing `vijver.exe`, and restart Vijver. Allow notification access if Windows asks.
 
 Use **Settings → Information** to check for and install updates. Vijver verifies the download and restarts. MSI installations receive stable releases through Windows Installer. You can also run a newer MSI manually.
 

@@ -10,6 +10,7 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 
 ### Added
 - Install Vijver for your Windows account with the new MSI, or keep using the portable ZIP. The installer adds a Start menu shortcut and supports removal through **Installed apps**. Both downloads are unsigned.
+- Switch from portable to MSI by quitting the portable copy, installing the MSI and opening Vijver from Start. Vijver reuses your settings, profiles, themes, widgets and widget data. If notifications were registered elsewhere, Vijver tries to move the registration and restarts once. Windows may ask for access again. **Settings → Information → Diagnostics** shows migration problems and lets you review an old portable PATH entry before removing it.
 - Update either edition from **Settings → Information**. For MSI installations, Vijver downloads the next stable MSI, checks its SHA-256 and package identity, closes for Windows Installer and restarts automatically. You can still run the MSI manually.
 - A setup guide opens on first launch. Reopen it from **Settings → Information → Getting started**.
 - Pin a sidebar profile to each display. Long widget stacks scroll while the bottom controls stay in place.

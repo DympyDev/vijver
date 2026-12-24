@@ -183,6 +183,9 @@ fn main() -> impl std::process::Termination {
     // A launch that will only hand its command line to the running instance starts
     // nothing (`lwm subscribe` and the other helpers would outlive it).
     if !ipc::running() {
+        if services::identity::migrate(&args) {
+            return std::process::ExitCode::SUCCESS;
+        }
         config::init();
         locale::init(config::current().language);
         services::apps::init();

@@ -16,6 +16,15 @@ use windows::Win32::System::Registry::{
 use windows::core::HSTRING;
 
 const ENVIRONMENT: &str = "Environment";
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[derive(Clone, PartialEq)]
+pub enum Migration {
+    None,
+    Offer(String),
+    Removed,
+    Failed(String),
+}
 
 fn same(a: &str, b: &str) -> bool {
     a.trim().trim_end_matches(['\\', '/']).eq_ignore_ascii_case(b.trim().trim_end_matches(['\\', '/']))
@@ -126,6 +135,58 @@ pub fn uninstall() {
     }
 }
 
+/// Older portable builds remembered a folder even if it was already on
+/// PATH. This is a hint for the user, never authorization to delete it.
+fn legacy_entry(path: &str, dir: &Path, marker: &Path) -> Result<Option<String>, String> {
+    let old = match std::fs::read_to_string(marker) {
+        Ok(old) => old,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let old = old.trim();
+    let folder = Path::new(old);
+    if !folder.is_absolute() || folder.parent().is_none() || old.contains([';', '\n', '\r'])
+        || same(old, &dir.to_string_lossy()) { return Ok(None); }
+    let Some(entry) = path.split(';').find(|entry| same(entry, old)) else { return Ok(None) };
+    // A junction or short name may point back at this very installation.
+    if let (Ok(a), Ok(b)) = (folder.canonicalize(), dir.canonicalize()) && a == b { return Ok(None); }
+    Ok(Some(entry.to_string()))
+}
+
+fn review_in(root: HKEY, key: &str, dir: &Path, marker: &Path, confirmed: Option<&str>) -> Result<Migration, String> {
+    let (path, expand) = read(root, key)?.unwrap_or_default();
+    let entry = legacy_entry(&path, dir, marker)?;
+    let Some(expected) = confirmed else {
+        return Ok(entry.map_or(Migration::None, Migration::Offer));
+    };
+    if entry.as_deref() != Some(expected) {
+        return Err("The previous PATH entry changed. Restart Vijver to check again.".into());
+    }
+    // Remove one reviewed entry. Do not claim or modify the MSI's ownership marker.
+    let (new, _) = edited(&path, "", Some(expected), false);
+    write(root, key, &new.ok_or("PATH entry no longer present")?, expand)?;
+    Ok(Migration::Removed)
+}
+
+fn publish(result: Result<Migration, String>) {
+    let status = result.unwrap_or_else(|e| {
+        log::warn!("path migration: {e}");
+        Migration::Failed(e)
+    });
+    crate::hub::publish("path-migration", &status);
+}
+
+pub fn remove_legacy(expected: &str) {
+    if cfg!(debug_assertions) || !super::self_update::managed() { return; }
+    let _guard = LOCK.lock().unwrap();
+    let result = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| {
+        review_in(HKEY_CURRENT_USER, ENVIRONMENT, exe.parent().ok_or("Missing installation folder")?,
+            &crate::paths::local_dir().join("path-entry.txt"), Some(expected))
+    });
+    if matches!(result, Ok(Migration::Removed)) { announce(); }
+    publish(result);
+}
+
 /// Follow `[startup] path` (off the UI thread).
 pub fn apply(on: bool) {
     if cfg!(debug_assertions) {
@@ -133,7 +194,6 @@ pub fn apply(on: bool) {
         return;
     }
     let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return };
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LOCK.lock().unwrap();
     if crate::config::with(|c| c.startup.path) != on {
         return;
@@ -141,6 +201,7 @@ pub fn apply(on: bool) {
     let local = crate::paths::local_dir();
     if on && let Err(e) = std::fs::create_dir_all(&local) {
         log::warn!("path: {e}");
+        if super::self_update::managed() { publish(Err(e.to_string())); }
         return;
     }
     match apply_in(HKEY_CURRENT_USER, ENVIRONMENT, &dir, &local.join("path-owned.txt"), on) {
@@ -149,7 +210,14 @@ pub fn apply(on: bool) {
             announce();
         }
         Ok(false) => {}
-        Err(e) => log::warn!("path: {e}"),
+        Err(e) => {
+            log::warn!("path: {e}");
+            if super::self_update::managed() { publish(Err(e)); }
+            return;
+        }
+    }
+    if super::self_update::managed() {
+        publish(review_in(HKEY_CURRENT_USER, ENVIRONMENT, &dir, &local.join("path-entry.txt"), None));
     }
 }
 
@@ -189,6 +257,49 @@ mod tests {
 
     fn test_key(temp: &Path) -> TestKey {
         TestKey(format!(r"Software\{}", temp.file_name().unwrap().to_string_lossy()))
+    }
+
+    #[test]
+    fn portable_path_requires_review_and_preserves_every_other_entry() {
+        let temp = crate::paths::TestDir::new();
+        let test = test_key(&temp);
+        let marker = temp.join("path-entry.txt");
+        let owned = temp.join("path-owned.txt");
+        let dir = temp.join("Vijver Desktop");
+        let old = temp.join("old portable");
+        let old = old.to_str().unwrap();
+        let original = format!(r"%USERPROFILE%\bin;;{old};C:\Other");
+        let root = HKEY_CURRENT_USER;
+        std::fs::write(&marker, old).unwrap();
+        write(root, &test.0, &original, true).unwrap();
+        assert!(apply_in(root, &test.0, &dir, &owned, true).unwrap());
+        let review = |confirmation: Option<&str>| review_in(root, &test.0, &dir, &marker, confirmation);
+        let before = format!("{original};{}", dir.display());
+        assert!(matches!(review(None).unwrap(), Migration::Offer(v) if v == old));
+        assert_eq!(read(root, &test.0).unwrap().unwrap().0, before);
+        std::fs::write(&marker, r"C:\Other").unwrap();
+        assert!(review(Some(old)).is_err());
+        assert_eq!(read(root, &test.0).unwrap().unwrap().0, before);
+        std::fs::write(&marker, old).unwrap();
+        assert!(matches!(review(Some(old)).unwrap(), Migration::Removed));
+        assert_eq!(read(root, &test.0).unwrap(), Some((format!(r"%USERPROFILE%\bin;;C:\Other;{}", dir.display()), true)));
+        assert_eq!(std::fs::read_to_string(&owned).unwrap(), dir.to_string_lossy());
+        assert!(matches!(review(None).unwrap(), Migration::None));
+        assert!(review(Some(old)).is_err());
+    }
+
+    #[test]
+    fn never_offer_the_msi_folder_or_an_unrelated_path_without_a_valid_hint() {
+        let temp = crate::paths::TestDir::new();
+        let marker = temp.join("path-entry.txt");
+        let dir = temp.join("Vijver Desktop");
+        let path = format!(r"C:\Other;{};relative;C:\", dir.display());
+        assert!(legacy_entry(&path, &dir, &marker).unwrap().is_none());
+        for value in [dir.to_string_lossy().to_uppercase(), "relative".into(), r"C:\".into(),
+            r"C:\Missing".into(), r"C:\Other;relative".into()] {
+            std::fs::write(&marker, value).unwrap();
+            assert!(legacy_entry(&path, &dir, &marker).unwrap().is_none());
+        }
     }
 
     #[test]

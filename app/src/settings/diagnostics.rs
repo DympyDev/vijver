@@ -222,6 +222,41 @@ fn assets(c: &config::Config) -> Status {
     else { Err(format!("Missing or unreadable\n{}", missing.into_iter().collect::<Vec<_>>().join("\n"))) }
 }
 
+fn migration_status() -> View {
+    use services::cli_path::Migration;
+    let identity = hub::subscribe::<Status>("identity-migration");
+    let path = hub::subscribe::<Migration>("path-migration");
+    let candidate = move || match path.get() {
+        Some(Migration::Offer(entry)) => Some(entry),
+        _ => None,
+    };
+    let reviewing = signal(None::<String>);
+    let confirming = move || reviewing.get().is_some_and(|entry| Some(entry) == candidate());
+    view().gap(px(5.0))
+        .child(item("Notification migration", move || identity.get().unwrap_or_else(|| Ok(String::new())))
+            .hide_if(move || identity.get().is_none()))
+        .child(item("Portable installation · PATH", move || match path.get() {
+            Some(Migration::Offer(entry)) => Ok(format!(
+                "Your user PATH still includes this older folder. Other programs may use it too. Removing the entry leaves all files in place.\n{entry}"
+            )),
+            Some(Migration::Removed) => Ok("Removed the entry. Open a new terminal to use the updated PATH.".into()),
+            Some(Migration::Failed(e)) => Err(format!("Couldn't migrate PATH. {e}")),
+            _ => Ok(String::new()),
+        }).hide_if(move || matches!(path.get(), None | Some(Migration::None))))
+        .child(view().flex_row().gap(px(8.0))
+            .child(pill(move || SharedString::from(if confirming() { "Confirm removal" } else { "Remove old PATH entry" }), false, move || {
+                let Some(entry) = candidate() else { return };
+                if confirming() {
+                    reviewing.set(None);
+                    blocking(move || services::cli_path::remove_legacy(&entry));
+                } else {
+                    reviewing.set(Some(entry));
+                }
+            }))
+            .child(pill("Cancel", false, move || reviewing.set(None)).hide_if(move || !confirming()))
+            .hide_if(move || candidate().is_none()))
+}
+
 pub fn page() -> View {
     let saved = hub::subscribe::<config::Config>("config");
     let revision = hub::subscribe::<u64>("widgets-revision");
@@ -250,6 +285,7 @@ pub fn page() -> View {
             None => Ok("Starting…".into()),
         })))
         .child(item("Notifications", move || notifications.with(|s| notification_access(s.as_ref().map_or("starting", |n| n.status)))))
+        .child(migration_status())
         .child(item("Launcher shortcut", move || shortcut(launcher.get())))
         .child(item("Overview shortcut", move || shortcut(overview.get())))
         .child(item("Widget backends", move || backends(&widgets.get().unwrap_or_default())))

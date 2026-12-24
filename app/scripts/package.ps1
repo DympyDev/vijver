@@ -57,11 +57,19 @@ them. Vijver verifies the download and restarts. MSI installations receive
 stable releases through Windows Installer. You can also run a newer MSI manually.
 Open Settings > System to start at sign-in or add the command line to PATH.
 
+Switching from portable to MSI
+Quit the portable copy and leave its notification registration in place.
+Install the MSI under the same Windows account and open Vijver from Start.
+Vijver reuses your settings and widgets. Review backend widgets in Settings >
+Sidebar. Vijver tries to move any existing notification registration and may
+restart once. Check Settings > Information > Diagnostics for problems and to review an old
+portable PATH entry before removing it.
+
 Optional notifications
 Quit Vijver, turn on Developer Mode and run pwsh .\identity.ps1 in this folder.
 Restart Vijver and allow notification access. Other features work without it.
-Before moving a portable copy, run pwsh .\identity.ps1 -Remove, then register
-again from the new folder.
+Only when moving between portable folders, run pwsh .\identity.ps1 -Remove
+before the move, then register again from the new folder.
 
 Recovery
 Run .\vijver.exe --safe-mode to check config.toml, restore a backup or export
