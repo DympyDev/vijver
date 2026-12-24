@@ -9,13 +9,13 @@ function Test-VijverMsiTables([string]$Path, [version]$Version) {
     $tables = @{}
     foreach ($table in @('Property', 'Upgrade', 'LaunchCondition', 'InstallExecuteSequence', 'CustomAction')) {
         $view = $db.OpenView("SELECT * FROM $table")
-        $view.Execute()
+        $null = $view.Execute()
         $tables[$table] = @{}
         while ($record = $view.Fetch()) {
             $key = if ($table -eq 'Upgrade') { $record.StringData(7) } else { $record.StringData(1) }
             $tables[$table][$key] = $record
         }
-        $view.Close()
+        $null = $view.Close()
     }
     $product = $tables.Property
     $upgrade = $tables.Upgrade.WIX_UPGRADE_DETECTED
@@ -28,7 +28,10 @@ function Test-VijverMsiTables([string]$Path, [version]$Version) {
     }
     $sequence = $tables.InstallExecuteSequence
     $cleanup = $sequence.CleanOwnedEntries
-    if (!$sequence.RemoveExistingProducts -or $cleanup.StringData(2) -ne 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' -or
+    if (!$sequence.RemoveExistingProducts -or
+        [int]$sequence.RemoveExistingProducts.StringData(3) -le [int]$sequence.InstallInitialize.StringData(3) -or
+        [int]$sequence.RemoveExistingProducts.StringData(3) -ge [int]$sequence.InstallFinalize.StringData(3) -or
+        $cleanup.StringData(2) -ne 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' -or
         [int]$cleanup.StringData(3) -ge [int]$sequence.RemoveFiles.StringData(3) -or
         $tables.CustomAction.CleanOwnedEntries.StringData(4) -ne '--uninstall-cleanup') {
         throw "Cleanup must run only on removal and before removing the executable in $Path"
@@ -106,6 +109,70 @@ function Get-VijverProduct {
     }
 }
 
+# Use the embedded worker with a stand-in shell. The normal test cannot
+# install anything. Only the disposable-account upgrade uses real msiexec.
+function Test-VijverUpdateWorker($Build, [ValidateSet('Failure','Success','Upgrade')][string]$Mode) {
+    . "$PSScriptRoot\..\src\services\msi-update.ps1"
+    $target = Join-Path $work 'test shell\vijver.exe'
+    $fixture = [pscustomobject]@{
+        MainModule = @{ FileName = $target }
+        HasExited = $false
+        Restart = $null
+        Called = $false
+    }
+    $fixture | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value {
+        if (!(Test-Path -LiteralPath (Join-Path $stage 'ready'))) { throw 'Installer started before the handoff' }
+        $this.HasExited = $true
+        return $true
+    }
+    function Get-VijverParent { $fixture }
+    function Start-VijverShell($Exe, $Updated) {
+        if ($Exe -ne $target -or !$fixture.HasExited) { throw 'Incorrect restart target or order' }
+        $fixture.Restart = $Updated
+    }
+    function Show-VijverFailure($Message) { throw $Message }
+    if ($Mode -ne 'Upgrade') {
+        function Install-VijverMsi($Path) {
+            if (!$fixture.HasExited -or !(Test-Path -LiteralPath $Path)) { throw 'Incorrect installer handoff' }
+            $fixture.Called = $true
+            if ($Mode -eq 'Failure') { return 1603 }
+            return 0
+        }
+        function Get-VijverInstalledVersion($Installer, $Product) {
+            if (!$fixture.Called -or $Product -isnot [string] -or $Product -ne $Build.Product) { throw 'Incorrect installed product lookup' }
+            $Build.Version.ToString()
+        }
+    }
+    $stage = Join-Path $work "worker $Mode"
+    $null = New-Item -ItemType Directory -Path $stage
+    $file = Join-Path $stage 'download.msi'
+    Copy-Item -LiteralPath $Build.File -Destination $file
+    $hash = (Get-FileHash -LiteralPath $file).Hash
+    $report = Join-Path $work "recovery-$Mode.txt"
+    if ($Mode -eq 'Failure') {
+        try {
+            Invoke-VijverMsiUpdate $file 'invalid' $hash $report
+            throw 'Accepted an unexpected MSI version'
+        } catch {
+            if ($_.Exception.Message -notlike '*does not match the offered*') { throw }
+        }
+        if ($fixture.HasExited -or $fixture.Called) { throw 'Rejected upgrade stopped the shell' }
+        [IO.File]::Delete((Join-Path $stage 'error.txt'))
+    }
+    Invoke-VijverMsiUpdate $file $Build.Version.ToString() $hash $report
+    if (Test-Path -LiteralPath $stage) { throw 'Staged update was not cleaned up' }
+    if ($Mode -ne 'Failure') {
+        if ($fixture.Restart -ne $true -or (Test-Path -LiteralPath $report)) {
+            throw "Upgrade did not restart successfully. Check $report"
+        }
+    } elseif (!$fixture.Called -or $fixture.Restart -ne $false -or [IO.File]::ReadAllText($report) -notmatch '1603') {
+        throw 'Failed MSI should report its error and restart without announcing success'
+    }
+}
+
+Test-VijverUpdateWorker $current Failure
+Test-VijverUpdateWorker $current Success
+Write-Output 'MSI version validation, shutdown, failure recovery and successful restart requests passed'
 if (!$Install) {
     $before = @(Get-VijverProduct | Select-Object -ExpandProperty Product | Sort-Object)
     foreach ($build in @($previous, $current)) {
@@ -147,7 +214,7 @@ try {
     Assert-VijverInstalled $first
     'preserve' | Set-Content -LiteralPath $sentinel
     if ($previous) {
-        Invoke-VijverMsi $current 'i'
+        Test-VijverUpdateWorker $current Upgrade
         Assert-VijverInstalled $current
         Invoke-VijverMsi $previous 'i' -Downgrade
         Assert-VijverInstalled $current

@@ -50,8 +50,11 @@ release and compare its SHA-256 with the matching .sha256 file before use.
 Run Get-FileHash -Algorithm SHA256 on the downloaded file in PowerShell.
 Stop if the hashes differ or you are unsure of the source.
 
-MSI users can start Vijver from Start and update by running a newer MSI.
+MSI users can start Vijver from Start.
 Portable users can extract the ZIP to a permanent folder and run vijver.exe.
+In either edition, use Settings > Information to check for updates and install
+them. Vijver verifies the download and restarts. MSI installations receive
+stable releases through Windows Installer. You can also run a newer MSI manually.
 Open Settings > System to start at sign-in or add the command line to PATH.
 
 Optional notifications

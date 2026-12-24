@@ -39,7 +39,9 @@ Run `pwsh app/scripts/test-identity.ps1`. Its mock deployments never touch insta
 
 Run `pwsh app/scripts/test-installer.ps1 -Msi dist/vijver-<version>-windows-x64.msi` after packaging. The default mode reads the MSI upgrade, downgrade and cleanup tables, extracts an administrative image and compares the files with the staging folder. Add `-PreviousMsi <older.msi>` to verify a pair. Keep the staging folders and checksum files beside the installers.
 
-The GitHub Windows jobs use `-Install` on clean runners. This mode registers a real MSI, verifies the Start shortcut, binary hashes and install record, and uninstalls it. It also checks that an unrelated file survives. With `-PreviousMsi`, it installs the old build, upgrades, checks that Windows blocks the downgrade for the expected reason, verifies that only the new product remains and removes it. Use a disposable Windows account for this mode.
+Both modes run the in-app update helper with a stand-in shell and simulate both successful and failed installation. They check that a mismatched package leaves the shell open, a failed install reports its error, and only a confirmed upgrade requests a restart with a success notification.
+
+The GitHub Windows jobs use `-Install` on clean runners. This mode registers a real MSI, verifies the Start shortcut, binary hashes and install record, and uninstalls it. It also checks that an unrelated file survives. With `-PreviousMsi`, it installs the old build, upgrades through the in-app helper using real Windows Installer, checks that Windows blocks the downgrade for the expected reason, verifies that only the new product remains and removes it. Use a disposable Windows account for this mode.
 
 The Windows tests workflow creates two debug packages. To reproduce the lifecycle test after packaging them, run the following from the repository root on that disposable account.
 

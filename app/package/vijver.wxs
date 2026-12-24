@@ -2,7 +2,8 @@
   <Package Name="Vijver" Manufacturer="DympyDev" Language="1033"
            Version="$(var.Version)" UpgradeCode="8531828F-F855-43BD-97CA-9F6725BC61C0"
            Scope="perUser" InstallerVersion="500" Compressed="yes">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Vijver is already installed." />
+    <!-- Keep removal inside the transaction so a failed upgrade can roll it back. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of Vijver is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <Icon Id="Vijver.ico" SourceFile="$(var.AppIcon)" />
     <Property Id="ARPPRODUCTICON" Value="Vijver.ico" />

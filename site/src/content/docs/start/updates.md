@@ -5,7 +5,9 @@ description: How Vijver updates itself, and what its version numbers mean.
 
 Vijver updates itself from its [GitHub releases](https://github.com/DympyDev/vijver/releases). It checks shortly after it starts and every six hours, and a new version shows on **Settings → Information**, with an *Update* badge on that card.
 
-**MSI installation** — Open **Release page** in Settings, download the new stable MSI, [verify its checksum](/start/install/#download-and-run), quit Vijver and run the installer. Windows Installer blocks older versions. Upgrades keep settings, widgets and any notification registration in place. Prereleases are available as portable ZIPs only.
+**MSI installation** — Choose **Update** to download the new stable MSI. Vijver checks the SHA-256 checksum, package identity and version before it closes. Windows Installer upgrades the application, then Vijver restarts. Your settings, widgets and notification registration stay in place. Only portable installations offer prereleases.
+
+If verification fails, Vijver stays open. If installation fails, Vijver tries to reopen the installed copy and reports the error. To update manually, open **Release page**, download the stable MSI, [verify its checksum](/start/install/#download-and-run), quit Vijver and run the installer.
 
 **Portable installation** — **Update** downloads the release's zip, checks it against the release's `.sha256`, puts the new `vijver.exe` in place of the running one and restarts. Vijver keeps the previous executable until the new sidebar appears and stays running for three seconds. If the new version exits during startup or fails to confirm startup within 90 seconds, Vijver tries to restore and restart the previous version. If Windows blocks restoration, the error shows where to find the backup.
 

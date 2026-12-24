@@ -9,7 +9,8 @@ What changed in each release of Vijver. Versions follow [semantic versioning](ht
 **After upgrading**, open **Settings → Sidebar** to review and reapprove any widgets that run a backend. Vijver asks again if the backend executable or local script arguments change. Development copies have separate permissions.
 
 ### Added
-- Install Vijver for your Windows account with the new MSI, or keep using the portable ZIP. The installer adds a Start menu shortcut. Run the next MSI to upgrade or remove Vijver through **Installed apps**. Both downloads are unsigned.
+- Install Vijver for your Windows account with the new MSI, or keep using the portable ZIP. The installer adds a Start menu shortcut and supports removal through **Installed apps**. Both downloads are unsigned.
+- Update either edition from **Settings → Information**. For MSI installations, Vijver downloads the next stable MSI, checks its SHA-256 and package identity, closes for Windows Installer and restarts automatically. You can still run the MSI manually.
 - A setup guide opens on first launch. Reopen it from **Settings → Information → Getting started**.
 - Pin a sidebar profile to each display. Long widget stacks scroll while the bottom controls stay in place.
 - Search **Settings → Sidebar** for downloadable widgets or browse the [widget gallery](https://vijver-shell.app/use/widget-gallery/). Vijver checks the widget ID, version and any supplied SHA-256 checksum.

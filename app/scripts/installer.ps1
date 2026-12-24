@@ -10,7 +10,7 @@ $dist = (Resolve-Path -LiteralPath $Dist).Path
 $stage = Join-Path $dist "vijver-$Version-windows-x64"
 $out = "$stage.msi"
 $marker = Join-Path $dist 'installer.txt'
-'Windows Installer manages this copy. Install a newer MSI to update it.' | Set-Content -LiteralPath $marker
+'Windows Installer manages this copy. Update in Settings > Information or run a newer MSI.' | Set-Content -LiteralPath $marker
 $options = @('build', "$PSScriptRoot\..\package\vijver.wxs", '-arch', 'x64',
     '-d', "AppIcon=$PSScriptRoot\..\assets\app\vijver.ico",
     '-d', "Stage=$stage", '-d', "Version=$Version", '-d', "Marker=$marker", '-o', $out)

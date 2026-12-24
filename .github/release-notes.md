@@ -6,7 +6,7 @@ Vijver requires Windows 11. Stable releases include a per-user MSI with a Start 
 
 **Notifications** need package identity. Quit Vijver, turn on Developer Mode, run `pwsh .\identity.ps1` in the folder containing `vijver.exe`, and restart Vijver.
 
-**Settings → Information** checks for updates. For MSI installations, run the new MSI. Portable installations can update in place.
+Use **Settings → Information** to check for and install updates. Vijver verifies the download and restarts. MSI installations receive stable releases through Windows Installer. You can also run a newer MSI manually.
 
 For recovery, run `.\vijver.exe --safe-mode` from the application folder. Check the configuration, restore a backup or export a diagnostic report.
 

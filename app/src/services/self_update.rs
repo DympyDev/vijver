@@ -2,12 +2,13 @@
 //!
 //! - Checking: shortly after start and every six hours (`[updates] check`), the
 //!   repository's releases (`api.github.com/repos/<owner>/<repo>/releases`) through
-//!   Windows' curl.exe, as the weather does. The newest release with a
-//!   `vijver-<version>-windows-x64.zip` and its `.sha256`, newer than this build, is
-//!   offered; pre-releases only with `[updates] prerelease`. Nothing but the request
+//!   Windows' curl.exe, as the weather does. Offer the newest compatible Windows
+//!   package and its matching checksum. Only portable builds offer pre-releases.
+//!   Nothing but the request
 //!   itself (and "Vijver/<version>" as the client name) goes to GitHub.
-//! - Installing (Settings → Information, only when asked): download the zip, check it
-//!   against the `.sha256` and stage the replacement beside the installed exe.
+//! - Installing (Settings → Information, only when asked): check the SHA-256 first.
+//!   Windows Installer upgrades managed copies after the shell exits. For a
+//!   portable ZIP, stage the replacement beside the installed exe.
 //!   The previous version supervises startup and restores itself if the new
 //!   shell exits early or never registers a sidebar. Only after confirmation
 //!   does the supervisor replace the optional console launcher.
@@ -32,6 +33,22 @@ const FIRST_CHECK: Duration = Duration::from_secs(30);
 const INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const NO_WINDOW: u32 = 0x0800_0000;
 
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+enum Package {
+    Zip,
+    Msi,
+}
+
+impl Package {
+    fn current() -> Self {
+        if managed() { Self::Msi } else { Self::Zip }
+    }
+
+    fn extension(self) -> &'static str {
+        match self { Self::Zip => "zip", Self::Msi => "msi" }
+    }
+}
+
 #[derive(Serialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Release {
@@ -39,7 +56,8 @@ pub struct Release {
     pub notes: String,
     /// The release's page on GitHub.
     pub page: String,
-    pub zip: String,
+    package: Package,
+    download: String,
     pub sha256: String,
     pub prerelease: bool,
 }
@@ -65,6 +83,8 @@ impl Default for SelfUpdate {
 }
 
 static STATE: OnceLock<Mutex<SelfUpdate>> = OnceLock::new();
+// A scheduled check must not replace the offer during a download or handoff.
+static OPERATION: Mutex<()> = Mutex::new(());
 fn state() -> &'static Mutex<SelfUpdate> {
     STATE.get_or_init(Default::default)
 }
@@ -141,25 +161,30 @@ pub fn compare(a: &str, b: &str) -> Ordering {
     }
 }
 
-/// The newest release in GitHub's list that has the Windows zip and its checksum
-/// (pre-releases only when `prerelease`), whatever its version.
-fn newest(releases: &Value, prerelease: bool) -> Option<Release> {
+/// Never offer a portable fallback to a Windows Installer installation.
+fn newest(releases: &Value, package: Package, prerelease: bool) -> Option<Release> {
     releases
         .as_array()?
         .iter()
-        .filter(|r| r["draft"].as_bool() != Some(true) && (prerelease || r["prerelease"].as_bool() != Some(true)))
+        .filter(|r| r["draft"].as_bool() != Some(true))
         .filter_map(|r| {
             let version = r["tag_name"].as_str()?.trim_start_matches('v').to_string();
-            parse(&version)?;
+            let (major, minor, patch, suffix) = parse(&version)?;
+            let pre = suffix.is_some() || r["prerelease"].as_bool() == Some(true);
+            if pre && (!prerelease || package == Package::Msi) { return None; }
+            if package == Package::Msi && (version != format!("{major}.{minor}.{patch}")
+                || major > 255 || minor > 255 || patch > 65535) { return None; }
             let assets = r["assets"].as_array()?;
-            let url = |name: &str| assets.iter().find(|a| a["name"].as_str() == Some(name)).and_then(|a| a["browser_download_url"].as_str()).map(String::from);
-            let zip_name = format!("vijver-{version}-windows-x64.zip");
+            let url = |name: &str| assets.iter().find(|a| a["name"].as_str() == Some(name))
+                .and_then(|a| a["browser_download_url"].as_str()).filter(|url| !url.is_empty()).map(String::from);
+            let name = format!("vijver-{version}-windows-x64.{}", package.extension());
             Some(Release {
-                zip: url(&zip_name)?,
-                sha256: url(&format!("{zip_name}.sha256"))?,
+                package,
+                download: url(&name)?,
+                sha256: url(&format!("{name}.sha256"))?,
                 notes: r["body"].as_str().unwrap_or_default().to_string(),
                 page: r["html_url"].as_str().unwrap_or_default().to_string(),
-                prerelease: r["prerelease"].as_bool() == Some(true),
+                prerelease: pre,
                 version,
             })
         })
@@ -172,7 +197,7 @@ fn curl(args: &[&str]) -> Result<Vec<u8>, String> {
     let system = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| "C:\\Windows".into());
     let agent = format!("Vijver/{CURRENT}");
     let out = std::process::Command::new(system.join("System32").join("curl.exe"))
-        .args(["-s", "-S", "--fail", "-L", "--max-time", "300", "-A", &agent])
+        .args(["--disable", "-s", "-S", "--fail", "-L", "--proto-redir", "=https", "--max-time", "300", "-A", &agent])
         .args(args)
         .creation_flags(NO_WINDOW)
         .output()
@@ -192,16 +217,18 @@ fn feed() -> String {
 
 /// Look for a newer release now.
 pub fn check() {
-    let prerelease = !managed() && hub::get::<crate::config::Config>("config").is_some_and(|c| c.updates.prerelease);
+    let Ok(_guard) = OPERATION.try_lock() else { return };
+    if state().lock().unwrap().status == "installing" { return; }
+    let prerelease = hub::get::<crate::config::Config>("config").is_some_and(|c| c.updates.prerelease);
     update(|s| {
         s.status = "checking".into();
         s.error.clear();
     });
-    let result = curl(&["-H", "Accept: application/vnd.github+json", &feed()])
+    let result = curl(&["-H", "Accept: application/vnd.github+json", "--", &feed()])
         .and_then(|body| serde_json::from_slice::<Value>(&body).map_err(|e| e.to_string()));
     match result {
         Ok(releases) => {
-            let latest = newest(&releases, prerelease).filter(|r| compare(&r.version, CURRENT) == Ordering::Greater);
+            let latest = newest(&releases, Package::current(), prerelease).filter(|r| compare(&r.version, CURRENT) == Ordering::Greater);
             if let Some(r) = &latest {
                 log::info!("self-update: Vijver {} is available", r.version);
             }
@@ -270,31 +297,34 @@ fn updates_dir() -> PathBuf {
     crate::paths::local_dir().join("updates")
 }
 
-fn with_download_dir<T>(action: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
-    let root = updates_dir();
-    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+fn with_download_dir(root: &Path, package: Package, action: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let dir = root.join(format!("download-{}-{}", std::process::id(), now_ms()));
     std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
     let result = action(&dir);
+    // The external installer still needs this directory after Vijver exits.
+    if package == Package::Msi && result.is_ok() { return result; }
     if let Err(e) = std::fs::remove_dir_all(&dir) {
         log::warn!("self-update: can't clear {}: {e}", dir.display());
     }
     result
 }
 
-fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
-    let zip = dir.join("download.zip");
-    curl(&["-o", &zip.to_string_lossy(), &release.zip]).map_err(|e| format!("download failed: {e}"))?;
-    let expected = String::from_utf8_lossy(&curl(&[&release.sha256]).map_err(|e| format!("checksum download failed: {e}"))?)
+fn download(release: &Release, dir: &Path, local_feed: bool) -> Result<(PathBuf, String), String> {
+    let path = dir.join(format!("download.{}", release.package.extension()));
+    let proto = if local_feed { "=file,https" } else { "=https" };
+    curl(&["--proto", proto, "-o", &path.to_string_lossy(), "--", &release.download]).map_err(|e| format!("download failed: {e}"))?;
+    let expected = String::from_utf8_lossy(&curl(&["--proto", proto, "--", &release.sha256]).map_err(|e| format!("checksum download failed: {e}"))?)
         .split_whitespace()
         .next()
         .unwrap_or_default()
         .to_lowercase();
-    let bytes = std::fs::read(&zip).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     let actual = sha256(&bytes)?;
     if expected.len() != 64 || actual != expected {
         return Err(format!("the download doesn't match its checksum (expected {expected}, got {actual})"));
     }
+    if release.package == Package::Msi { return Ok((path, actual)); }
     // The exe out of the zip.
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let name = (0..archive.len())
@@ -313,7 +343,45 @@ fn download(release: &Release, dir: &Path) -> Result<PathBuf, String> {
         let mut file = std::fs::File::create(dir.join("vijver.com")).map_err(|e| e.to_string())?;
         std::io::copy(&mut entry, &mut file).map_err(|e| e.to_string())?;
     }
-    Ok(exe)
+    Ok((exe, actual))
+}
+
+/// Run outside the install directory so neither Vijver binary is locked
+/// during the major upgrade. Only the fixed, embedded script is executable
+/// input. Paths and release data are passed separately, including spaces.
+fn hand_off_msi(msi: &Path, version: &str, hash: &str) -> Result<(), String> {
+    const SCRIPT: &str = concat!(include_str!("msi-update.ps1"),
+        "\nInvoke-VijverMsiUpdate $env:VIJVER_MSI_FILE $env:VIJVER_MSI_VERSION $env:VIJVER_MSI_HASH ",
+        "(Join-Path $env:LOCALAPPDATA 'vijver\\update-recovery.txt')");
+    let system = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Missing Windows folder")?).join("System32");
+    let mut worker = std::process::Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .current_dir(system)
+        // A PowerShell 7 parent can pass an incompatible module search path
+        // to the Windows PowerShell 5.1 that ships with Windows.
+        .env_remove("PSModulePath")
+        .env("VIJVER_MSI_PARENT", std::process::id().to_string())
+        .env("VIJVER_MSI_FILE", msi)
+        .env("VIJVER_MSI_HASH", hash)
+        .env("VIJVER_MSI_VERSION", version)
+        .stderr(std::process::Stdio::null())
+        .creation_flags(NO_WINDOW)
+        .spawn().map_err(|e| format!("Can't start Windows PowerShell for the MSI upgrade: {e}"))?;
+
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(status) = worker.try_wait().map_err(|e| e.to_string())? {
+            return Err(std::fs::read_to_string(msi.with_file_name("error.txt"))
+                .unwrap_or_else(|_| format!("MSI preparation failed ({status}). Try the installer on the release page.")));
+        }
+        if msi.with_file_name("ready").is_file() { return Ok(()); }
+        if started.elapsed() > Duration::from_secs(30) {
+            let _ = worker.kill();
+            let _ = worker.wait();
+            return Err("Timed out preparing Windows Installer. Try the MSI on the release page.".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// A private same-volume folder holds exactly one previous version. Never
@@ -479,30 +547,33 @@ pub fn after_update(parent: u32, token: Option<u64>) {
 /// Download, check and put in place the release on offer. Ok means the new version is
 /// starting: quit this one.
 pub fn install() -> Result<(), String> {
-    static INSTALL: Mutex<()> = Mutex::new(());
-    let _guard = INSTALL.try_lock().map_err(|_| "An update is already running")?;
+    let _guard = OPERATION.try_lock().map_err(|_| "An update is already running")?;
     if PENDING.get().is_some_and(|work| work.join(PREVIOUS).exists() && (!CONFIRMED.load(std::sync::atomic::Ordering::SeqCst) || work.join(READY).exists())) {
         return Err("The previous update is still starting".into());
-    }
-    if managed() {
-        return Err("Update this installation with the latest Vijver MSI.".into());
     }
     let release = {
         let s = state().lock().unwrap();
         if s.from_source {
             return Err("this is a build from source: update it with git and cargo".into());
         }
+        if s.status != "available" { return Err("No update available".into()); }
         s.latest.clone().ok_or("no update to install")?
     };
+    if release.package != Package::current() || compare(&release.version, CURRENT) != Ordering::Greater {
+        return Err("Check for updates again before installing.".into());
+    }
     log::info!("self-update: installing Vijver {}", release.version);
     update(|s| {
         s.status = "downloading".into();
         s.error.clear();
     });
-    let result = with_download_dir(|dir| {
-        let exe = download(&release, dir)?;
+    let result = with_download_dir(&updates_dir(), release.package, |dir| {
+        let (path, hash) = download(&release, dir, feed().starts_with("file:///"))?;
         update(|s| s.status = "installing".into());
-        swap(&exe)
+        match release.package {
+            Package::Zip => swap(&path),
+            Package::Msi => hand_off_msi(&path, &release.version, &hash),
+        }
     });
     if let Err(e) = &result {
         log::warn!("self-update: {e}");
@@ -631,10 +702,76 @@ mod tests {
             release("v0.2.0", false, full("0.2.0")),
             release("v0.1.0", false, full("0.1.0")),
         ]);
-        let stable = newest(&releases, false).unwrap();
+        let stable = newest(&releases, Package::Zip, false).unwrap();
         assert_eq!(stable.version, "0.2.0");
         assert_eq!(stable.sha256, "https://x/vijver-0.2.0-windows-x64.zip.sha256");
-        assert_eq!(newest(&releases, true).unwrap().version, "0.3.0-beta.1");
+        assert_eq!(newest(&releases, Package::Zip, true).unwrap().version, "0.3.0-beta.1");
+    }
+
+    #[test]
+    fn managed_offers_require_a_matching_stable_msi_and_checksum() {
+        let release = |version: &str, pre, draft, extensions: &[&str]| {
+            let assets: Vec<_> = extensions.iter().map(|ext| {
+                let name = format!("vijver-{version}-windows-x64.{ext}");
+                serde_json::json!({"name": name, "browser_download_url": format!("https://x/{name}")})
+            }).collect();
+            serde_json::json!({"tag_name": format!("v{version}"), "prerelease": pre, "draft": draft, "assets": assets})
+        };
+        let msi = &["msi", "msi.sha256"];
+        let mut feed = serde_json::json!([
+            release("0.20.0", false, false, &["zip", "zip.sha256"]),
+            release("0.19.0", false, false, &["msi", "zip.sha256"]),
+            release("0.18.0", true, false, msi),
+            release("0.17.0-beta.1", false, false, msi),
+            release("0.16.0", false, true, msi),
+            release("0.256.0", false, false, msi),
+        ]);
+        assert!(newest(&feed, Package::Msi, true).is_none());
+        feed.as_array_mut().unwrap().push(release("0.15.0", false, false, &["zip", "msi", "zip.sha256", "msi.sha256"]));
+        let selected = newest(&feed, Package::Msi, true).unwrap();
+        assert_eq!(selected.package, Package::Msi);
+        assert_eq!(selected.download, "https://x/vijver-0.15.0-windows-x64.msi");
+        assert_eq!(selected.sha256, format!("{}.sha256", selected.download));
+        assert_eq!(newest(&feed, Package::Zip, false).unwrap().version, "0.20.0");
+    }
+
+    #[test]
+    fn msi_download_must_match_and_survive_only_a_successful_handoff() {
+        let root = crate::paths::TestDir::new();
+        let data = b"fixture, not a zip";
+        let hash = sha256(data).unwrap();
+        let source = root.join("source.msi");
+        std::fs::write(&source, data).unwrap();
+        let url = format!("file:///{}", source.to_string_lossy().replace('\\', "/").replace(' ', "%20"));
+        let release = Release {
+            package: Package::Msi, download: url.clone(), sha256: format!("{url}.sha256"),
+            version: "0.14.0".into(), prerelease: false, page: String::new(), notes: String::new(),
+        };
+        let checksum = root.join("source.msi.sha256");
+        std::fs::write(&checksum, "0".repeat(64)).unwrap();
+        let mut staged = PathBuf::new();
+        let rejected = with_download_dir(&root, Package::Msi, |dir| {
+            staged = dir.to_owned();
+            download(&release, dir, true).map(|_| ())
+        });
+        assert!(rejected.unwrap_err().contains("checksum"));
+        assert!(!staged.exists());
+        std::fs::write(checksum, format!("{}  source.msi\n", hash.to_uppercase())).unwrap();
+        with_download_dir(&root, Package::Msi, |dir| {
+            let (path, digest) = download(&release, dir, true)?;
+            assert_eq!(digest, hash);
+            assert_eq!(path, dir.join("download.msi"));
+            staged = path;
+            Ok(())
+        }).unwrap();
+        assert_eq!(std::fs::read(&staged).unwrap(), data);
+        // Exercise the real embedded worker without invoking Windows Installer.
+        std::fs::write(&staged, "changed after verification").unwrap();
+        let error = hand_off_msi(&staged, &release.version, &hash).unwrap_err();
+        assert!(error.contains("changed after download"), "{error}");
+        assert!(!staged.with_file_name("ready").exists());
+        with_download_dir(&root, Package::Zip, |dir| { staged = dir.to_owned(); Ok(()) }).unwrap();
+        assert!(!staged.exists());
     }
 
     #[test]

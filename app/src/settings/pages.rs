@@ -1040,8 +1040,8 @@ fn updates() -> View {
         match s.status.as_str() {
             "checking" => "Checking for updates…".to_string(),
             "current" => "Up to date".to_string(),
-            "available" if crate::services::self_update::managed() => format!("Vijver {} is available. Open the release page and run the new MSI.", latest()),
             "available" if s.from_source => format!("Vijver {} is out. This is a build from source: update it with git pull and cargo build.", latest()),
+            "available" if crate::services::self_update::managed() => format!("Vijver {} is available. Windows Installer will upgrade and restart Vijver.", latest()),
             "available" => format!("Vijver {} is available", latest()),
             "downloading" => format!("Downloading Vijver {}…", latest()),
             "installing" => format!("Installing Vijver {}; it restarts in a moment…", latest()),
@@ -1051,7 +1051,7 @@ fn updates() -> View {
         }
     };
     let busy = move || matches!(s().status.as_str(), "checking" | "downloading" | "installing");
-    let can_install = move || s().status == "available" && !s().from_source && !crate::services::self_update::managed();
+    let can_install = move || s().status == "available" && !s().from_source;
     let toggle_row = |title: &'static str, get: fn(&Config) -> bool, key: &'static str| {
         row(control_row(title, "", toggle(move || get(&c()), || false, 0.12, move |on| set_config(key, toml_edit::value(on))).label(title)))
     };
