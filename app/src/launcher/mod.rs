@@ -172,6 +172,7 @@ enum Kind {
     Window,
     Widget,
     Quick,
+    Settings,
     Command,
     Calculator,
     WebSearch,
@@ -188,6 +189,7 @@ impl Kind {
             Kind::Window => "Window",
             Kind::Widget => "Widget command",
             Kind::Quick => "Quick command",
+            Kind::Settings => crate::locale::Msg::Settings.text(),
             Kind::Command => "Command",
             Kind::Calculator => "Calculator",
             Kind::WebSearch => "Web search",
@@ -198,7 +200,7 @@ impl Kind {
     }
     fn verb(&self) -> &'static str {
         match self {
-            Kind::Application | Kind::File | Kind::Folder => "Open",
+            Kind::Application | Kind::File | Kind::Folder | Kind::Settings => "Open",
             Kind::Window => "Switch to window",
             Kind::Calculator => "Copy result",
             Kind::WebSearch => "Search",
@@ -214,6 +216,7 @@ enum Action {
     Window(isize),
     Widget { id: String, command: String, args: Vec<String> },
     Volume(u8),
+    Settings(&'static str, Option<String>),
     System(&'static str),
     ToggleSidebar,
     OpenConfig,
@@ -251,6 +254,24 @@ struct Item {
 enum Row {
     Section(&'static str),
     Item(Item, usize, &'static str),
+}
+
+fn settings_items(widgets: Vec<crate::settings::widgets::Info>) -> Vec<Item> {
+    let label = crate::locale::Msg::Settings.text();
+    let mut items: Vec<_> = crate::settings::PAGES.iter().map(|&(page, msg, keywords)| Item {
+        id: format!("settings:{page}"),
+        title: if page.is_empty() { label.into() } else { format!("{label} · {}", msg.text()) },
+        subtitle: None, kind: Kind::Settings, icon_key: None, glyph: Some("settings"),
+        keywords, confirm: None, action: Action::Settings(page, None),
+    }).collect();
+    items.extend(widgets.into_iter().filter(|w| !w.missing).map(|w| Item {
+        id: format!("settings:widget:{}", w.name),
+        title: format!("{label} · {}", w.title),
+        subtitle: Some(crate::locale::Msg::Sidebar.text().into()),
+        kind: Kind::Settings, icon_key: None, glyph: Some("settings"),
+        keywords: "widget settings", confirm: None, action: Action::Settings("sidebar", Some(w.name)),
+    }));
+    items
 }
 
 fn commands(theme_id: &str, sidebar: &crate::config::SidebarConfig) -> Vec<Item> {
@@ -630,6 +651,15 @@ fn run(item: &Item) {
         std::thread::spawn(move || apps::launcher_record(id));
     }
     match item.action.clone() {
+        Action::Settings(page, widget) => {
+            let Some(cx) = crate::ipc::focused_sidebar() else { return };
+            let previous = state().get_untracked().map_or(0, |open| open.previous);
+            hide(false);
+            crate::settings::open_from(cx, page, previous);
+            if let Some(name) = widget {
+                crate::settings::open_widget(name);
+            }
+        }
         Action::Volume(percent) => {
             hide(true);
             act(move || crate::services::audio::audio_set_volume("output".into(), f32::from(percent) / 100.0));
@@ -745,7 +775,10 @@ fn launcher() -> impl IntoElement {
     let widget_items = computed(move || {
         revision.get();
         files_changed.get();
-        widget_commands::catalog()
+        let mut items = widget_commands::catalog();
+        let widgets = config.with(|c| c.as_ref().map(crate::settings::widgets::all).unwrap_or_default());
+        items.extend(settings_items(widgets));
+        items
     });
     let commands_list = computed(move || {
         let theme_id = with_theme(|t| t.id.clone());
@@ -1350,6 +1383,22 @@ mod tests {
 
     fn titles(s: &[(&'static str, Vec<Item>)]) -> Vec<(&'static str, Vec<String>)> {
         s.iter().map(|(t, items)| (*t, items.iter().map(|i| i.title.clone()).collect())).collect()
+    }
+
+    #[test]
+    fn settings_results_open_known_pages_and_individual_widgets() {
+        let items = settings_items(vec![crate::settings::widgets::Info {
+            name: "test".into(), title: "Test card".into(), description: String::new(),
+            settings: vec![], third_party: true, missing: false,
+        }]);
+        let mut seen = std::collections::HashSet::new();
+        for item in &items {
+            assert!(seen.insert(&item.id));
+            let Action::Settings(page, _) = &item.action else { panic!() };
+            assert_eq!(crate::settings::page_name(page), Some(*page));
+        }
+        assert!(items.iter().any(|i| i.action == Action::Settings("recovery", None) && score_all("backup", &[i.keywords]) > 0.0));
+        assert!(items.iter().any(|i| i.action == Action::Settings("sidebar", Some("test".into()))));
     }
 
     #[test]

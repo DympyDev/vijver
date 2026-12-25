@@ -108,28 +108,33 @@ pub fn sidebar_removed(cx: SidebarCx) {
     }
 }
 
-/// The IPC's page names ("" for the category cards).
+/// Public routes shared by IPC, the launcher and the Settings page headings.
+pub(crate) const PAGES: &[(&str, Msg, &str)] = &[
+    ("", Msg::Settings, "settings preferences vijver"),
+    ("appearance", Msg::Appearance, "appearance themes colours colors wallpaper"),
+    ("sidebar", Msg::Sidebar, "sidebar widgets layout profiles"),
+    ("system", Msg::System, "system shortcuts hotkeys language notifications launcher startup"),
+    ("information", Msg::Information, "information about version update vijver"),
+    ("welcome", Msg::Welcome, "welcome getting started"),
+    ("diagnostics", Msg::Diagnostics, "diagnostics logs troubleshooting"),
+    ("recovery", Msg::Recovery, "recovery backup restore transfer import export"),
+    ("updates", Msg::Updates, "updates apps winget packages"),
+    ("theme-editor", Msg::ThemeEditor, "theme editor customise customize"),
+];
+
 pub fn page_name(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "" => "",
-        "appearance" => "appearance",
-        "sidebar" => "sidebar",
-        "system" => "system",
-        "information" => "information",
-        "welcome" => "welcome",
-        "diagnostics" => "diagnostics",
-        "recovery" => "recovery",
-        "updates" => "updates",
-        "theme-editor" => "theme-editor",
-        _ => return None,
-    })
+    PAGES.iter().find(|p| p.0 == name).map(|p| p.0)
 }
 
 /// Open Settings over `cx`'s screen, at `page` ("" for the category cards).
 pub fn open(cx: SidebarCx, page: &'static str) {
+    open_from(cx, page, crate::win::foreground());
+}
+
+pub(crate) fn open_from(cx: SidebarCx, page: &'static str, previous: isize) {
     LAST.with(|l| l.set(Some(cx)));
     crate::popup::close(false);
-    let previous = state().get_untracked().map(|o| o.previous).unwrap_or_else(crate::win::foreground);
+    let previous = state().get_untracked().map(|o| o.previous).unwrap_or(previous);
     let revision = REVISION.with(|r| {
         r.set(r.get() + 1);
         r.get()
@@ -180,7 +185,7 @@ fn open_page(page: &'static str) {
 }
 
 /// A widget's own page, over the Sidebar page.
-fn open_widget(name: String) {
+pub(crate) fn open_widget(name: String) {
     WIDGET.with(|w| *w.borrow_mut() = name);
     open_page("widget");
 }
@@ -677,18 +682,10 @@ fn updates_badge() -> View {
 /// top right corner.
 fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
     let widget = WIDGET.with(|w| w.borrow().clone());
-    let title: String = match page {
-        "appearance" => Msg::Appearance.text().into(),
-        "system" => Msg::System.text().into(),
-        "information" => Msg::Information.text().into(),
-        "welcome" => Msg::Welcome.text().into(),
-        "diagnostics" => Msg::Diagnostics.text().into(),
-        "recovery" => Msg::Recovery.text().into(),
-        "updates" => "Updates".into(),
-        "sidebar" => Msg::Sidebar.text().into(),
-        "theme-editor" => "Theme editor".into(),
-        "widget" => sidebar::widget_title(&widget),
-        other => other.into(),
+    let title = if page == "widget" {
+        sidebar::widget_title(&widget)
+    } else {
+        PAGES.iter().find(|p| p.0 == page).map(|p| p.1.text()).unwrap_or(page).to_string()
     };
     // A sub-page names the page it came from, which goes back to it.
     let parent = match page {

@@ -57,6 +57,9 @@ macro_rules! catalog {
 }
 
 catalog! {
+    Settings => ("Settings", "Instellingen"),
+    Updates => ("Updates", "Updates"),
+    ThemeEditor => ("Theme editor", "Thema-editor"),
     Appearance => ("Appearance", "Uiterlijk"),
     Sidebar => ("Sidebar", "Zijbalk"),
     System => ("System", "Systeem"),

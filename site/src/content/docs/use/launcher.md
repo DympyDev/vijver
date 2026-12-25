@@ -7,6 +7,7 @@ description: Start apps, search files, calculate and run commands from the keybo
 
 ## What it finds
 
+- **Vijver Settings** by page, widget name or topic. Try `settings appearance`, `backup` or `settings weather`. Enter opens that page on the current screen.
 - **Running windows** by title, app or workspace. Type `@` for windows only, or try `@notes`. Enter switches to the selected window, including on another workspace.
 - **Apps** from the Start menu, with fuzzy search. The apps you start most rank first, and with nothing typed the launcher shows your recent ones.
 - **A calculator**: type a sum (`12 * 7 + 3`) and Enter copies the result.
