@@ -2,6 +2,11 @@
 
 What changed in each release of Vijver. See [pending changesets](versioning/.changeset/) and the [release guide](versioning/README.md). Before 1.0, minor versions can change configuration or behaviour. Patch versions contain fixes.
 
+## [0.13.2] - 2026-12-25
+
+### Fixed
+- Vijver now stops a widget’s running helper before updating or removing its folder, fixing Windows error 32 when updating Claude Code.
+
 ## [0.13.1] - 2026-12-24
 
 ### Fixed
