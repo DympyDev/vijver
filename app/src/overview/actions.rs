@@ -11,7 +11,19 @@ fn button(label: &'static str, tip: &'static str, press: impl Fn() + 'static) ->
         .child(text_in(13., FontWeight::MEDIUM)(text(label)))
 }
 
-pub(super) fn toolbar(ctx: Ctx, workspaces: ReadSignal<Option<WorkspacesState>>) -> View {
+pub(super) fn toolbar(ctx: Ctx, workspaces: ReadSignal<Option<WorkspacesState>>, rows: Memo<Vec<Row>>) -> View {
+    let previous_device = move || {
+        let ws = ctx.selected.get()?.ws;
+        rows.with(|list| list.iter().find(|r| r.key == ws && wm::has_previous(&r.device)).map(|r| r.device.clone()))
+    };
+    let previous = move || {
+        if let Some(device) = previous_device() {
+            act("previous workspace", move || wm::previous_workspace(Some(&device)));
+        }
+    };
+    on_key_with("backspace", KeyOptions { when: When::Always, ..Default::default() }, move |_| previous());
+    let back = button("Previous", "Previous workspace on this display (Backspace)", previous)
+        .hide_if(move || previous_device().is_none());
     let moves = move || workspaces.with(|state| state.as_ref().is_some_and(|s| {
         s.available && s.manager == "leopardwm" && s.monitors.len() > 1
     }));
@@ -38,5 +50,5 @@ pub(super) fn toolbar(ctx: Ctx, workspaces: ReadSignal<Option<WorkspacesState>>)
         group = group.child(button(label, tip, press));
     }
     view().absolute().top(px(12.)).left(px(MARGIN)).right(px(MARGIN)).h(px(36.))
-        .child(scroll().horizontal().child(view().flex_row().items_center().gap(px(14.)).child(group)))
+        .child(scroll().horizontal().child(view().flex_row().items_center().gap(px(14.)).child(back).child(group)))
 }

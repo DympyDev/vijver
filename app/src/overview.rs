@@ -414,7 +414,7 @@ fn overview(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
                 view().min_h(px(size.height.0 - MARGIN)).px(px(MARGIN)).pb(px(MARGIN)).gap(px(ROW_GAP)).justify_center().on_press(hide).child(list),
             ),
         )
-        .child(actions::toolbar(ctx, workspaces))
+        .child(actions::toolbar(ctx, workspaces, rows))
         // Where a dragged window would land.
         .child(
             view()

@@ -12,6 +12,8 @@
 
 pub mod actions;
 mod follow;
+mod history;
+pub use history::{has_previous, previous_workspace};
 pub mod glaze;
 pub mod komorebi;
 pub mod leopard;
@@ -243,6 +245,7 @@ struct Shared {
     kind: Option<Kind>,
     available: bool,
     snapshot: Snapshot,
+    previous: HashMap<String, usize>,
     last_focused: HashMap<(String, usize), isize>,
     info: HashMap<isize, Info>,
 }
@@ -288,6 +291,7 @@ pub fn publish(generation: u64, snapshot: Snapshot) {
                 s.last_focused.insert(loc, f);
             }
         }
+        s.remember_previous(&snapshot);
         s.snapshot = snapshot.clone();
         s.view()
     };
@@ -306,6 +310,7 @@ pub fn unavailable(generation: u64) {
             return;
         }
         s.available = false;
+        s.previous.clear();
         s.last_focused.clear();
         follow::reset();
         s.snapshot = Snapshot::default();

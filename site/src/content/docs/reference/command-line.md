@@ -11,6 +11,7 @@ vijver ipc panel calendar|battery|audio|wifi|bluetooth|notifications|installs
 vijver ipc settings toggle|close|open [welcome|appearance|sidebar|system|information|diagnostics|updates|theme-editor]
 vijver ipc launcher toggle|show|hide
 vijver ipc overview toggle|show|hide
+vijver ipc workspace previous
 vijver ipc volume increase|decrease|muteOutput|muteInput
 vijver ipc media playPause|next|previous
 vijver ipc feedback volume|brightness|keyboard
@@ -30,6 +31,7 @@ vijver ipc app quit
 | `panel` | open or close a panel beside that sidebar |
 | `settings` | open Settings, optionally on a page |
 | `launcher` | the launcher (Alt+Space by default) |
+| `workspace previous` | return to the last workspace on the focused display, if known |
 | `overview` | workspace rows from all screens ([the overview](/use/window-managers/#the-overview), Win+Shift+Tab by default) |
 | `volume`, `media` | the default output and input, and whatever is playing |
 | `feedback` | show an indicator without changing anything |

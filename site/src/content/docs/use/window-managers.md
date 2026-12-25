@@ -40,3 +40,9 @@ Sidebar profiles can follow the workspace: link workspaces to a profile in **Set
 With LeopardWM and two or more displays, open the overview and right-click a window to select it, or select it with the arrow keys. Under **Move to monitor**, choose **Left**, **Up**, **Down** or **Right**. You can also press **Shift** and the corresponding arrow. For example, **Shift+Up** moves a window from a laptop to the screen above it.
 
 Vijver closes the overview and focuses the selected window before asking LeopardWM to move it. LeopardWM chooses the adjacent display in that direction. If there is no display there, the window stays put.
+
+## Return to the previous workspace
+
+Once you’ve switched workspaces, select a row on that display in the overview and press **Backspace** or click **Previous**. Repeat to alternate between the two most recent workspaces. For a global shortcut, bind `vijver ipc workspace previous` in your window manager. It uses the focused display.
+
+Vijver remembers workspace changes it sees while running, including switches made outside the overview. History resets when a display disconnects or the window manager changes. Windows virtual desktops switch across all displays together.
