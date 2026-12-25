@@ -50,6 +50,10 @@ Use a lowercase letter first, followed by lowercase letters, digits, `-` or `_` 
 
 Aliases preserve confirmation prompts. Missing targets show no result. Alias targets cannot run shell scripts or chain to other aliases.
 
+## Results from widgets
+
+Widgets can publish searchable items such as a favourite project or a saved task. Look under **From widgets** for the widget ID and title. Selecting an item sends its ID back to the card. Your search text stays in Vijver during matching.
+
 ## File search
 
 Files come from [Everything](https://www.voidtools.com) when it runs (every drive, instantly), or else from Windows' search index: the folders Windows indexes, your user folders by default, and more in Windows Settings → Privacy & security → Searching Windows. AppData, `node_modules`, hidden dot folders and Windows' own folder are left out.

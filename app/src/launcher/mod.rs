@@ -17,6 +17,7 @@ mod windows_list;
 mod widget_commands;
 mod quick;
 mod aliases;
+pub(crate) mod extensions;
 
 use std::cell::Cell;
 
@@ -174,6 +175,7 @@ enum Kind {
     Widget,
     Quick,
     Settings,
+    Extension,
     Command,
     Calculator,
     WebSearch,
@@ -191,6 +193,7 @@ impl Kind {
             Kind::Widget => "Widget command",
             Kind::Quick => "Quick command",
             Kind::Settings => crate::locale::Msg::Settings.text(),
+            Kind::Extension => "Widget result",
             Kind::Command => "Command",
             Kind::Calculator => "Calculator",
             Kind::WebSearch => "Web search",
@@ -205,7 +208,7 @@ impl Kind {
             Kind::Window => "Switch to window",
             Kind::Calculator => "Copy result",
             Kind::WebSearch => "Search",
-            Kind::Command | Kind::Widget | Kind::Quick => "Run",
+            Kind::Command | Kind::Widget | Kind::Quick | Kind::Extension => "Run",
             Kind::More => "Show",
         }
     }
@@ -218,6 +221,7 @@ enum Action {
     Widget { id: String, command: String, args: Vec<String> },
     Volume(u8),
     Settings(&'static str, Option<String>),
+    Extension { key: String, id: String },
     System(&'static str),
     ToggleSidebar,
     OpenConfig,
@@ -350,6 +354,7 @@ fn usage<'a>(history: &'a std::collections::HashMap<String, Use>, item: &Item) -
 struct Sources<'a> {
     apps: &'a [App],
     windows: &'a [Item],
+    contributions: &'a [Item],
     commands: &'a [Item],
     history: &'a std::collections::HashMap<String, Use>,
     search_url: &'a str,
@@ -393,7 +398,7 @@ fn file_item(hit: &crate::services::files::FileHit) -> Item {
 }
 
 fn sections(query: &str, src: &Sources) -> Vec<(&'static str, Vec<Item>)> {
-    let Sources { apps, windows, commands, history, search_url, hidden, show_hidden, files } = *src;
+    let Sources { apps, windows, contributions, commands, history, search_url, hidden, show_hidden, files } = *src;
     let q = query.trim();
     if let Some(item) = quick::parse(q) {
         return vec![("Quick commands", vec![item])];
@@ -476,6 +481,9 @@ fn sections(query: &str, src: &Sources) -> Vec<(&'static str, Vec<Item>)> {
     let open = windows_list::matches(windows, q);
     if !open.is_empty() {
         out.push(("Windows", open));
+    }
+    if !contributions.is_empty() {
+        out.push(("From widgets", contributions.to_vec()));
     }
     // Below the results, folded until asked for.
     let matched_hidden = ranked(hidden_apps.into_iter().map(app_item).collect());
@@ -652,6 +660,11 @@ fn run(item: &Item) {
         std::thread::spawn(move || apps::launcher_record(id));
     }
     match item.action.clone() {
+        Action::Extension { key, id } => {
+            if extensions::current(&key, &id) && crate::widgets::select_launcher_result(&key, &id) {
+                hide(true);
+            }
+        }
         Action::Settings(page, widget) => {
             let Some(cx) = crate::ipc::focused_sidebar() else { return };
             let previous = state().get_untracked().map_or(0, |open| open.previous);
@@ -797,6 +810,17 @@ fn launcher() -> impl IntoElement {
     });
     let workspaces = hub::subscribe::<crate::services::wm::WorkspacesState>("workspaces");
     let windows = computed(move || workspaces.with(|s| s.as_ref().map(windows_list::items).unwrap_or_default()));
+    let published = hub::subscribe::<u64>("launcher-results");
+    let sidebar = crate::ipc::focused_sidebar().and_then(|cx| cx.hwnd.get_untracked());
+    let contributions = computed(move || {
+        let q = query.get();
+        let q = q.trim();
+        if q.is_empty() || q.starts_with(['/', '@']) || widget_commands::explicit(q) || quick::parse(q).is_some() {
+            return Vec::new();
+        }
+        published.get();
+        extensions::results(q, sidebar)
+    });
     let all_sections = computed(move || {
         if let Some(target) = alias.get() {
             return commands_list.with(|items| match aliases::resolve(&target, items) {
@@ -828,6 +852,7 @@ fn launcher() -> impl IntoElement {
                         &Sources {
                             apps,
                             windows: &windows.get(),
+                            contributions: &contributions.get(),
                             commands: cmds,
                             history: hist,
                             search_url: &search_url,
@@ -1420,7 +1445,7 @@ mod tests {
         let mut history = std::collections::HashMap::new();
         history.insert("tips".to_string(), Use { count: 3, last: 0 });
         let hidden = ["tips".to_string(), "photos".to_string()];
-        let src = |show_hidden| Sources { apps: &apps, windows: &[], commands: &[], history: &history, search_url: "{query}", hidden: &hidden, show_hidden, files: &[] };
+        let src = |show_hidden| Sources { apps: &apps, windows: &[], contributions: &[], commands: &[], history: &history, search_url: "{query}", hidden: &hidden, show_hidden, files: &[] };
 
         // Not in Recent or Applications.
         assert_eq!(titles(&sections("", &src(false))), vec![("Applications", vec!["Paint".to_string()])]);
@@ -1444,7 +1469,7 @@ mod tests {
         let apps = [App { id: "road".into(), name: "Roadtrip".into(), icon_key: String::new() }];
         let history = std::collections::HashMap::new();
         let files = [FileHit::for_test(r"C:\Users\me\Documents\roadmap.md", false), FileHit::for_test(r"C:\Users\me\Roads", true)];
-        let src = Sources { apps: &apps, windows: &[], commands: &[], history: &history, search_url: "{query}", hidden: &[], show_hidden: false, files: &files };
+        let src = Sources { apps: &apps, windows: &[], contributions: &[], commands: &[], history: &history, search_url: "{query}", hidden: &[], show_hidden: false, files: &files };
         let found = titles(&sections("road", &src));
         assert_eq!(found.iter().map(|(t, _)| *t).collect::<Vec<_>>(), ["Results", "Files", "Web"]);
         assert_eq!(found[1].1, ["roadmap.md", "Roads"]);

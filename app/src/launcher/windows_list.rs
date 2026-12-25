@@ -60,7 +60,7 @@ mod tests {
         assert_eq!(windows[1].title, "Editor");
         assert_eq!(matches(&windows, "notes editor work")[0].action, Action::Window(1));
         assert_eq!(super::super::file_query("@notes"), None);
-        let src = super::super::Sources { apps: &[], commands: &[], windows: &windows, history: &Default::default(),
+        let src = super::super::Sources { apps: &[], commands: &[], windows: &windows, contributions: &[], history: &Default::default(),
             search_url: "{query}", hidden: &[], show_hidden: false, files: &[] };
         assert_eq!(super::super::sections("@", &src), vec![("Windows", windows.clone())]);
         assert!(super::super::sections("@missing", &src).is_empty());

@@ -581,6 +581,10 @@ pub fn start(s: Start, container: HWND) -> Result<(), String> {
         params.insert("state".into(), st);
     }
     host.set_params(params);
+    if !s.is_panel {
+        let key = s.key.clone();
+        host.handle("launcher", move |call| crate::launcher::extensions::replace(&key, call.data()));
+    }
     // The widget's badge (a count, a short status): shown on its collapsed card.
     if !s.is_panel {
         let inst = s.instance.clone();
@@ -674,6 +678,9 @@ pub fn start(s: Start, container: HWND) -> Result<(), String> {
         view.on_keyboard_focus(move |has| keyboard_wanted(sidebar, own, has));
     }
     let bundle = Bundle::source(s.code).with_capabilities_json(s.capabilities.as_deref())?;
+    if !s.is_panel {
+        crate::launcher::extensions::mount(&s.key, &s.name, s.sidebar);
+    }
     view.load(bundle.into());
     crate::widget_host::fill(container, view.hwnd());
     view.show();
@@ -791,6 +798,14 @@ fn send_to_views(name: &str, event: &str, data: Value) {
             send(event, data.clone());
         }
     }
+}
+
+/// Deliver exactly one selection, even if a replacement card has mounted in the same slot.
+pub(crate) fn select_launcher_result(key: &str, id: &str) -> bool {
+    let hosts = HOSTS.lock().unwrap();
+    let Some((_, _, _, send)) = hosts.iter().find(|(k, _, _, _)| k == key) else { return false };
+    send("launcher", json!({ "id": id }));
+    true
 }
 
 // ---------- commands (`vijver ipc widget <id> <command> [args]`) ----------
@@ -944,6 +959,7 @@ fn set_theme_all(json: String) {
 }
 
 pub fn stop(key: String) {
+    crate::launcher::extensions::unmount(&key);
     let instance = key.split('#').next().unwrap_or(&key).to_string();
     let still_active = {
         let mut hosts = HOSTS.lock().unwrap();
@@ -1081,7 +1097,7 @@ pub fn widget_card(name: String, cx: crate::cards::SidebarCx) -> AnyElement {
         move || {
             let mut caps = declared_capabilities(&manifest, untracked(|| consent.get()) == Consent::Granted);
             if let Value::Object(map) = &mut caps {
-                map.insert("host".into(), json!(["badge", "height", "exec", "backend.call", "log", "panel", "sync"]));
+                map.insert("host".into(), json!(["badge", "height", "exec", "backend.call", "log", "panel", "sync", "launcher"]));
             }
             Some(caps.to_string())
         }
@@ -1560,6 +1576,23 @@ mod tests {
         assert!(!inside_folder(r"C:\x.tsx"));
         assert!(!inside_folder("./index.tsx"));
         assert!(!inside_folder(""));
+    }
+
+    #[test]
+    fn launcher_sends_only_the_result_id_to_the_selected_mount() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let keys = ["test-launcher@1#old", "test-launcher@1#new"];
+        for key in keys {
+            let tx = tx.clone();
+            let send: SendEvent = Box::new(move |event, data| {
+                tx.send((key, event.to_string(), data)).unwrap();
+            });
+            HOSTS.lock().unwrap().push((key.into(), "test-launcher@1".into(), "test-launcher".into(), send));
+        }
+        assert!(select_launcher_result(keys[1], "project"));
+        HOSTS.lock().unwrap().retain(|(key, _, _, _)| !keys.contains(&key.as_str()));
+        assert!(!select_launcher_result(keys[1], "project"));
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![(keys[1], "launcher".into(), json!({"id":"project"}))]);
     }
 
     #[test]

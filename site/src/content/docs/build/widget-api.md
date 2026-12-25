@@ -96,6 +96,24 @@ export default function Counter() {
   });
   ```
 
+## Launcher results
+
+Publish a list from a sidebar card with `host.post("launcher", rows)`. For example, a project widget can expose a favourite without receiving the user's search text.
+
+```tsx
+host.on("launcher", (data) => {
+  const { id } = data as { id: string };
+  if (id === "roadmap") host.post("badge", "Plan");
+});
+host.post("launcher", [
+  { id: "roadmap", title: "Show roadmap", keywords: "planning milestones" },
+]);
+```
+
+Each post replaces the card's previous list. Send `[]` to clear it. A list can hold up to 32 entries. Give each a stable, unique `id` of 1–64 ASCII letters, digits, hyphens or underscores, a nonempty `title` of up to 160 UTF-8 bytes and optional `keywords` as a single string of up to 256 bytes. Use single-line text. Invalid lists leave the previous list in place.
+
+Vijver searches titles, keywords and widget IDs locally. It labels results with your widget ID and sends only the selected ID to the publishing card. If the same widget publishes the same ID on several monitors, the card on the launcher's screen takes precedence. Results expire when the card unmounts. Panels cannot publish results. Wrap the post in `try` when supporting older releases.
+
 ## Programs and backends
 
 Both need your OK first (below).
