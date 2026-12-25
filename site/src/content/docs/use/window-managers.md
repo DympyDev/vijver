@@ -20,7 +20,7 @@ window_manager = "auto"   # or "leopardwm", "glazewm", "komorebi", "windows"
 
 ## Using the minimap
 
-- Click a workspace to go to it, or a window to focus it.
+- Click a workspace to go to it, or a window to focus it. With LeopardWM, the workspace switches on the screen you clicked, even if another screen has focus. Use a CLI with `workspace --monitor` support for multiple screens. Older versions can still switch on a single screen.
 - Rest the pointer on a workspace to see every window on it beside the sidebar, with its title and app; click one to focus it.
 - Drag a window to another workspace or position (where the window manager can move windows).
 - The spare row, the empty workspace after the ones in use, starts a new one (`spare_row` in the widget's settings).

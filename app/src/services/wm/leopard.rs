@@ -5,7 +5,7 @@
 //! - Live: `lwm subscribe --events workspace,focused_window,layout,workspace_state`.
 //!   `workspace_state` re-sends full membership snapshots on change; `layout_changed`
 //!   gives column order for the visible workspace.
-//! - Actions: `lwm workspace N`; focus-by-hwnd is done with Win32 (LeopardWM 0.3.3 has
+//! - Actions: `lwm workspace N --monitor DEVICE`; focus-by-hwnd uses Win32 (LeopardWM has
 //!   no focus-by-id; it follows foreground changes), see docs/port-log.md.
 
 use super::{MonitorSnap, Snapshot, WorkspaceSnap};
@@ -296,9 +296,72 @@ fn run_stream(generation: u64) {
 
 // ---------- commands ----------
 
-/// LeopardWM numbers workspaces from 1, on the focused screen.
-pub fn focus_workspace(index: usize) -> Result<(), String> {
-    lwm_run(&["workspace", &(index + 1).to_string()])
+/// The same workspace number can be active on several displays.
+pub fn focus_workspace(device: &str, index: usize) -> Result<(), String> {
+    switch_workspace(&super::snapshot(), device, index, lwm_run)
+}
+
+fn switch_workspace(
+    state: &Snapshot,
+    device: &str,
+    index: usize,
+    mut run: impl FnMut(&[&str]) -> Result<(), String>,
+) -> Result<(), String> {
+    if index >= WORKSPACE_COUNT { return Err("no such workspace".into()); }
+    if device.is_empty() || state.active_on(device).is_none() {
+        return Err("LeopardWM display disconnected".into());
+    }
+    let number = (index + 1).to_string();
+    let result = run(&["workspace", &number, "--monitor", device]);
+    // Older CLIs reject the option. A bare retry is safe only on a single screen.
+    if state.monitors.len() == 1 && result.as_ref().is_err_and(|e| {
+        e.contains("--monitor") && (e.contains("unexpected argument") || e.contains("unknown option"))
+    }) {
+        return run(&["workspace", &number]);
+    }
+    result
+}
+
+#[cfg(test)]
+mod switching {
+    use super::*;
+
+    #[test]
+    fn switch_targets_the_requested_display_even_when_another_is_focused() {
+        let mut state = Snapshot { focused_monitor: "main".into(), ..Default::default() };
+        for device in ["main", "above"] {
+            state.monitors.push(MonitorSnap { device: device.into(), ..Default::default() });
+        }
+        let mut calls = 0;
+        let result = switch_workspace(&state, "above", 8, |args| {
+            calls += 1;
+            assert_eq!(args, ["workspace", "9", "--monitor", "above"]);
+            Err("unexpected argument '--monitor'".into())
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
+        for (device, index) in [("", 0), ("gone", 1), ("main", 9)] {
+            assert!(switch_workspace(&state, device, index, |_| panic!("invalid target")).is_err());
+        }
+    }
+
+    #[test]
+    fn legacy_retry_only_for_an_unsupported_option() {
+        let mut state = Snapshot::default();
+        state.monitors.push(MonitorSnap { device: "main".into(), ..Default::default() });
+        let mut calls = 0;
+        switch_workspace(&state, "main", 0, |args| {
+            calls += 1;
+            if calls == 1 { return Err("unexpected argument '--monitor'".into()); }
+            assert_eq!(args, ["workspace", "1"]);
+            Ok(())
+        }).unwrap();
+        assert_eq!(calls, 2);
+        assert!(switch_workspace(&state, "main", 0, |args| {
+            assert_eq!(args.len(), 4);
+            Err("display unavailable".into())
+        }).is_err());
+    }
 }
 
 fn lwm_run(args: &[&str]) -> Result<(), String> {
@@ -357,7 +420,7 @@ pub fn move_window(hwnd: isize, workspace: usize, slot: usize) -> Result<(), Str
         Some(f) => {
             super::focus_window(f)?;
         }
-        None if previous_active != workspace => focus_workspace(previous_active)?,
+        None if previous_active != workspace => focus_workspace(&device, previous_active)?,
         None => {}
     }
     Ok(())

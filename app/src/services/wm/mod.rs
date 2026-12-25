@@ -408,7 +408,7 @@ pub fn init() {
 /// new workspace where the WM can).
 pub fn focus_workspace(device: &str, index: usize) -> Result<(), String> {
     match kind() {
-        Some(Kind::Leopard) => leopard::focus_workspace(index),
+        Some(Kind::Leopard) => leopard::focus_workspace(device, index),
         Some(Kind::Glaze) => glaze::focus_workspace(device, index),
         Some(Kind::Komorebi) => komorebi::focus_workspace(device, index),
         Some(Kind::Windows) => windows::focus_workspace(index),
