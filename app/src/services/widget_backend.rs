@@ -184,6 +184,9 @@ struct Supervisor {
 }
 
 static SUP: Mutex<Option<Supervisor>> = Mutex::new(None);
+// Reconcile drops SUP while starting and stopping children. Serialize the whole
+// pass with folder changes so an in-flight start or exit wake can't race a swap.
+static LIFECYCLE: Mutex<()> = Mutex::new(());
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// The job every backend runs in: closing Vijver closes it, which ends them all.
@@ -450,10 +453,40 @@ fn stop(name: &str, mut p: Proc) {
     log::info!("widget {name}: backend stopped");
 }
 
+/// A helper's executable and working directory can both prevent a Windows
+/// rename. Match by folder so a linked development copy stays out of the way.
+pub(super) fn change_folder(id: &str, folder: &std::path::Path, change: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let _lifecycle = LIFECYCLE.lock().unwrap();
+    let running: Vec<_> = SUP.lock().unwrap().iter()
+        .flat_map(|sup| sup.running.iter().map(|(name, p)| (name.clone(), p.key.dir.clone())))
+        .collect();
+    let resolved = folder.canonicalize().ok();
+    let same_folder = |dir: &std::path::Path| dir == folder || resolved.as_ref().is_some_and(|p| dir.canonicalize().is_ok_and(|d| d == *p));
+    let mut stopped = false;
+    for (name, dir) in running {
+        if !same_folder(&dir) {
+            continue;
+        }
+        let proc = SUP.lock().unwrap().as_mut().and_then(|sup| sup.running.remove(&name));
+        if let Some(p) = proc {
+            stop(&name, p);
+            stopped = true;
+        }
+    }
+    let result = change();
+    // Reconcile from disk, including after a failed move or rollback. The
+    // normal consent check decides whether the helper may run again.
+    if result.is_ok() || stopped {
+        super::widget_install::changed(id);
+    }
+    result
+}
+
 /// One pass: start what should run, stop what shouldn't, notice crashes.
 /// Releases `SUP` around blocking process stop/start so `call()` isn't stalled.
 /// Returns the next backoff retry instant, if any backend is waiting to restart.
 fn reconcile(on_exit: &state::Waiter) -> (Statuses, Option<Instant>) {
+    let _lifecycle = LIFECYCLE.lock().unwrap();
     let dev = super::widget_dev::ids();
     // Skip built-in cards so we never hit the filesystem for them.
     let names: Vec<String> = crate::config::with(|c| {
@@ -639,6 +672,72 @@ pub fn call(name: &str, method: &str, params: Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_releases_the_running_widget_and_rechecks_consent() {
+        if !crate::config::in_private_process() { return; }
+        use crate::services::widget_install;
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+
+        const ID: &str = "test-update";
+        const OTHER: &str = "test-other";
+        let installed = crate::paths::widgets_dir().join(ID);
+        let manifest = |id: &str| json!({"id":id,"name":"Test","backend":{"program":"powershell.exe",
+            "args":["-NoProfile", "-NonInteractive", "-Command", "[Console]::In.ReadToEnd() | Out-Null"]}});
+        for id in [ID, OTHER] {
+            let dir = crate::paths::widgets_dir().join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("widget.json"), manifest(id).to_string()).unwrap();
+            std::fs::write(dir.join("index.tsx"), "original").unwrap();
+            crate::widgets::set_consent(id, Some(approval_in(&dir, &manifest(id)).unwrap())).unwrap();
+        }
+        std::fs::write(crate::paths::config_file(), "[sidebar]\ncards = ['test-update', 'test-other']\n").unwrap();
+        crate::config::reload();
+        *SUP.lock().unwrap() = Some(Supervisor::default());
+        let waiter = state::Waiter::new();
+        let revisions = state::wake_on(&["widgets-revision"]);
+        let pid = |id: &str| SUP.lock().unwrap().as_ref().unwrap().running.get(id).map(|p| p.child.id());
+        let update = |m: &Value| {
+            let zip = crate::paths::config_dir().join("update.zip");
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&zip).unwrap());
+            z.start_file("widget.json", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(m.to_string().as_bytes()).unwrap();
+            z.start_file("index.tsx", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(b"updated").unwrap();
+            z.finish().unwrap();
+            widget_install::install(&widget_install::inspect(&zip).unwrap().token)
+        };
+        reconcile(&waiter);
+        assert!(pid(ID).is_some());
+        let other = pid(OTHER).unwrap();
+
+        // Simulate another program denying delete sharing even after our helper exits.
+        let lock = std::fs::File::options().read(true).share_mode(3)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0).open(&installed).unwrap();
+        let seen = revisions.seq();
+        assert!(update(&manifest(ID)).unwrap_err().contains("in use"));
+        drop(lock);
+        assert_eq!(std::fs::read_to_string(installed.join("index.tsx")).unwrap(), "original");
+        assert_eq!(pid(ID), None);
+        assert!(revisions.seq() > seen, "a failed swap must wake the supervisor");
+        reconcile(&waiter);
+        assert!(pid(ID).is_some());
+
+        update(&manifest(ID)).unwrap();
+        assert_eq!(pid(ID), None);
+        assert_eq!(std::fs::read_to_string(installed.join("index.tsx")).unwrap(), "updated");
+        reconcile(&waiter);
+        assert!(pid(ID).is_some());
+        let mut changed = manifest(ID);
+        changed["backend"]["args"][3] = json!("[Console]::In.ReadLine() | Out-Null");
+        update(&changed).unwrap();
+        reconcile(&waiter);
+        assert_eq!(pid(ID), None, "changed helpers require fresh consent");
+        assert_eq!(pid(OTHER), Some(other));
+        crate::widgets::set_consent(OTHER, None).unwrap();
+        reconcile(&waiter);
+    }
 
     #[test]
     fn backend_tracks_install_link_unlink_and_revocation() {

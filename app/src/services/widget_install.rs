@@ -297,10 +297,29 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+// A short-lived hook may still be using the directory after the backend exits.
+fn move_aside(target: &Path, backup: &Path) -> Result<(), String> {
+    use windows::Win32::Foundation::ERROR_SHARING_VIOLATION;
+    let mut retries = 10;
+    loop {
+        match std::fs::rename(target, backup) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION.0 as i32) => {
+                if retries == 0 {
+                    return Err(format!("The widget folder is still in use. Close any programs using {} and retry the update.", target.display()));
+                }
+                retries -= 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(format!("couldn't move the installed version aside: {e}")),
+        }
+    }
+}
+
 /// Only same-volume renames touch the installed widget. A failed restore leaves
 /// the complete backup outside both the widget search path and startup cleanup.
 fn replace_widget(target: &Path, backup: &Path, place: impl FnOnce() -> std::io::Result<()>) -> Result<(), String> {
-    std::fs::rename(target, backup).map_err(|e| format!("couldn't move the installed version aside: {e}"))?;
+    move_aside(target, backup)?;
     if let Err(e) = place() {
         if let Err(restore) = std::fs::rename(backup, target) {
             let message = format!("Couldn't install ({e}) or restore ({restore}). The previous widget is at {}", backup.display());
@@ -327,12 +346,14 @@ fn install_into(staged: &Staged, target: &Path, replacing: bool, work: &Path) ->
         if check(&ready)?.0 != staged.id {
             return Err("the staged widget's id changed".into());
         }
-        let place = || std::fs::rename(&ready, target);
-        if replacing {
-            replace_widget(target, &work.join("previous"), place)
-        } else {
-            place().map_err(|e| format!("couldn't install: {e}"))
-        }
+        super::widget_backend::change_folder(&staged.id, target, || {
+            let place = || std::fs::rename(&ready, target);
+            if replacing {
+                replace_widget(target, &work.join("previous"), place)
+            } else {
+                place().map_err(|e| format!("couldn't install: {e}"))
+            }
+        })
     })();
     cleanup_install(work);
     result
@@ -356,7 +377,6 @@ pub fn install(token: &str) -> Result<String, String> {
     let _ = std::fs::remove_dir_all(&staged.base);
     result?;
     log::info!("widgets: installed {} into {}", staged.id, target.display());
-    changed(&staged.id);
     Ok(staged.id)
 }
 
@@ -376,12 +396,11 @@ pub fn remove(id: &str) -> Result<(), String> {
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .and_then(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_else(|| id.to_string());
-    if let Err(e) = recycle(&folder) {
+    if let Err(e) = super::widget_backend::change_folder(id, &folder, || recycle(&folder)) {
         tell(format!("Couldn't remove {name}: {e}"));
         return Err(e);
     }
     tell(format!("Removed {name}; its folder is in the Recycle Bin."));
-    changed(id);
     let consents = state::get::<crate::widgets::Consents>("widget-consents").unwrap_or_default();
     if consents.0.contains_key(id) {
         crate::widgets::set_consent(id, None)?;
@@ -827,6 +846,9 @@ mod tests {
 
     #[test]
     fn prepares_before_replacing_and_cleans_up_only_on_success() {
+        if !crate::config::in_private_process() { return; }
+        std::fs::create_dir_all(crate::paths::config_dir()).unwrap();
+        std::fs::write(crate::paths::config_file(), "").unwrap();
         let dir = crate::paths::TestDir::new();
         let target = dir.join("installed");
         let work = dir.join("transaction");
