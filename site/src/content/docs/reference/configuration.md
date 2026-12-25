@@ -69,6 +69,10 @@ hotkey = "Alt+Space"
 search_url = "https://www.google.com/search?q={query}"
 hidden = []                 # app ids left out of the launcher
 
+[launcher.aliases]
+focus = "timer 25"          # type focus in the launcher to preview a 25-minute timer
+quiet = "dnd on"
+
 [overview]
 hotkey = "Win+Shift+Tab"    # every workspace at once; "" for none
 

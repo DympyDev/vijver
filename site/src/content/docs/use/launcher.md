@@ -33,6 +33,23 @@ Type `widget` to browse Stopwatch, Quick toggles and the commands declared by wi
 
 Enter sends the selected command. Spaces separate arguments. The launcher keeps explicit widget queries out of file and web search.
 
+## Custom command aliases
+
+Add shortcuts to `config.toml`. Type the exact alias (case-insensitive) to preview its action, then press Enter.
+
+```toml
+[launcher.aliases]
+focus = "timer 25"
+quiet = "dnd on"
+endtimer = "widget stopwatch timer cancel"
+looks = "settings:appearance"
+away = "lock"
+```
+
+Use a lowercase letter first, followed by lowercase letters, digits, `-` or `_` (up to 40 characters). The name `widget` is reserved. Targets can also be `theme:<id>`, `profile:<name>`, `settings:widget:<id>` or a built-in command such as `sidebar`, `config`, `winsettings`, `sleep`, `restart`, `shutdown` or `signout`. Keep the exact case of profile names and IDs.
+
+Aliases preserve confirmation prompts. Missing targets show no result. Alias targets cannot run shell scripts or chain to other aliases.
+
 ## File search
 
 Files come from [Everything](https://www.voidtools.com) when it runs (every drive, instantly), or else from Windows' search index: the folders Windows indexes, your user folders by default, and more in Windows Settings → Privacy & security → Searching Windows. AppData, `node_modules`, hidden dot folders and Windows' own folder are left out.

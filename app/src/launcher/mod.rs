@@ -16,6 +16,7 @@ pub mod search;
 mod windows_list;
 mod widget_commands;
 mod quick;
+mod aliases;
 
 use std::cell::Cell;
 
@@ -758,11 +759,16 @@ fn launcher() -> impl IntoElement {
     let field = element_ref();
     // File search: asked once typing pauses; its answer counts for the query it was for.
     let file_results = hub::subscribe::<crate::services::files::FileResults>("file-search");
+    let alias = computed(move || {
+        let q = query.get();
+        config.with(|c| c.as_ref().and_then(|c| aliases::lookup(&c.launcher, &q)).map(str::to_owned))
+    });
     effect(move || {
+        if alias.get().is_some() { return; }
         let q = query.get();
         if let Some(fq) = file_query(&q) {
             set_timeout(std::time::Duration::from_millis(120), move || {
-                if query.get_untracked() == q {
+                if query.get_untracked() == q && alias.get_untracked().is_none() {
                     crate::services::files::search(&fq);
                 }
             });
@@ -792,6 +798,12 @@ fn launcher() -> impl IntoElement {
     let workspaces = hub::subscribe::<crate::services::wm::WorkspacesState>("workspaces");
     let windows = computed(move || workspaces.with(|s| s.as_ref().map(windows_list::items).unwrap_or_default()));
     let all_sections = computed(move || {
+        if let Some(target) = alias.get() {
+            return commands_list.with(|items| match aliases::resolve(&target, items) {
+                Some(item) => vec![("Alias", vec![item])],
+                None => Vec::new(),
+            });
+        }
         let q = query.get();
         let show_hidden = show_hidden.get();
         let files = match file_query(&q) {

@@ -302,6 +302,8 @@ pub fn use_theme(id: &str) -> Result<(), String> {
 #[serde(default)]
 pub struct LauncherConfig {
     pub hotkey: String,
+    /// Exact, single-word shortcuts for launcher commands.
+    pub aliases: BTreeMap<String, String>,
     /// Web search fallback; `{query}` is replaced with the URL-encoded query.
     pub search_url: String,
     /// Apps left out of the launcher (their ids, as in launcher-history.json). A search
@@ -426,7 +428,7 @@ impl Default for SidebarConfig {
 
 impl Default for LauncherConfig {
     fn default() -> Self {
-        Self { hotkey: "Alt+Space".into(), search_url: "https://www.google.com/search?q={query}".into(), hidden: Vec::new() }
+        Self { hotkey: "Alt+Space".into(), search_url: "https://www.google.com/search?q={query}".into(), hidden: Vec::new(), aliases: BTreeMap::new() }
     }
 }
 
@@ -506,6 +508,15 @@ pub fn validate(text: &str) -> Result<Config, String> {
             if !safe_name(id) || !cards.insert(id.to_ascii_lowercase()) {
                 return Err(format!("Check profile {profile}. Widget names must be unique and contain no paths ({id})."));
             }
+        }
+    }
+    for (name, target) in &c.launcher.aliases {
+        if !name.starts_with(|c: char| c.is_ascii_lowercase()) || name.len() > 40 || name == "widget"
+            || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-')) {
+            return Err(format!("Invalid launcher alias '{name}'. Use a lowercase letter followed by lowercase letters, digits, - or _ (40 characters total). The name widget is reserved."));
+        }
+        if target.trim().is_empty() || target.len() > 512 || target.contains(char::is_control) {
+            return Err(format!("Give launcher alias '{name}' a single-line command of up to 512 bytes."));
         }
     }
     let url = &c.launcher.search_url;
