@@ -2,6 +2,18 @@
 
 What changed in each release of Vijver. See [pending changesets](versioning/.changeset/) and the [release guide](versioning/README.md). Before 1.0, minor versions can change configuration or behaviour. Patch versions contain fixes.
 
+## [0.16.0] - 2026-12-25
+
+### Added
+- Move a selected window to an adjacent LeopardWM monitor with the overview controls or Shift and an arrow key.
+- Return to the previous workspace on each display with Backspace in the overview or `vijver ipc workspace previous`.
+- See workspaces from all displays together in the overview and navigate between displays with the arrow keys.
+- Stash a window and show or hide the LeopardWM scratchpad from the overview or with `vijver ipc scratchpad` commands.
+- Toggle floating, pinning across workspaces and fullscreen for a selected LeopardWM window from the overview.
+
+### Fixed
+- Switch LeopardWM workspaces on the requested monitor when a different screen has focus.
+
 ## [0.15.0] - 2026-12-25
 
 ### Added
