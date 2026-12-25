@@ -12,6 +12,8 @@
 //! the window draws; behind each is the app's icon, which shows where there's no
 //! picture (a minimised window).
 
+mod actions;
+
 use std::cell::Cell;
 use std::time::Duration;
 
@@ -438,11 +440,12 @@ fn overview(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
             fade(t.el.overlay_tint, t.overlay_dim)
         }))
         .child(
-            scroll().absolute().inset_0().child(
+            scroll().absolute().top(px(MARGIN)).bottom(px(0.)).left(px(0.)).right(px(0.)).child(
                 // A click outside the rows' content closes it.
-                view().min_h(size.height).px(px(MARGIN)).py(px(MARGIN)).gap(px(ROW_GAP)).justify_center().on_press(hide).child(list),
+                view().min_h(px(size.height.0 - MARGIN)).px(px(MARGIN)).pb(px(MARGIN)).gap(px(ROW_GAP)).justify_center().on_press(hide).child(list),
             ),
         )
+        .child(actions::toolbar(ctx, workspaces))
         // Where a dragged window would land.
         .child(
             view()
@@ -551,6 +554,10 @@ fn thumb(v: ReadSignal<WindowView>, ws: usize, ctx: Ctx, last: impl Fn() -> Opti
         .w(move || px(pic_w()))
         .gap(px(6.0))
         .opacity(move || if lifted() { 0.35f32 } else { 1.0 })
+        .on_context_menu(move |_: &ContextMenuEvent| {
+            ctx.press.set(None);
+            ctx.selected.set(Some(Sel { ws, win: Some(hwnd) }));
+        })
         .on_touch(move |e: &TouchEvent| {
             let Some(p) = e.points.iter().find(|p| p.changed).or(e.points.first()) else { return };
             let (x, y) = (p.page.x.0, p.page.y.0);

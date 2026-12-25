@@ -10,6 +10,7 @@
 //! [`Caps`] say, and the cards leave out (Windows can't move another app's window to a
 //! desktop, so the minimap has no drag there).
 
+pub mod actions;
 mod follow;
 pub mod glaze;
 pub mod komorebi;

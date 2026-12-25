@@ -1,0 +1,42 @@
+//! Actions for the current overview selection.
+use super::*;
+use wm::actions::{self, Direction, WindowAction};
+
+fn button(label: &'static str, tip: &'static str, press: impl Fn() + 'static) -> View {
+    view().role(AccessibilityRole::Button).label(tip)
+        .h(px(32.)).px(px(11.)).rounded(px(9.)).justify_center()
+        .bg(move || fade(theme().text, 0.09))
+        .hover(|s| s.bg(move || fade(theme().accent, 0.28)))
+        .on_press(press)
+        .child(text_in(13., FontWeight::MEDIUM)(text(label)))
+}
+
+pub(super) fn toolbar(ctx: Ctx, workspaces: ReadSignal<Option<WorkspacesState>>) -> View {
+    let moves = move || workspaces.with(|state| state.as_ref().is_some_and(|s| {
+        s.available && s.manager == "leopardwm" && s.monitors.len() > 1
+    }));
+    let selected = move || ctx.selected.get().and_then(|s| s.win);
+    let run = move |action| {
+        if let Some(hwnd) = selected() {
+            act("window action", move || actions::perform(hwnd, action));
+        }
+    };
+    let mut group = view().flex_row().items_center().gap(px(5.))
+        .hide_if(move || !moves() || selected().is_none())
+        .child(text_in(13., FontWeight::MEDIUM)(text("Move to monitor")));
+    use Direction::*;
+    for (dir, label, tip, key) in [
+        (Left, "Left", "Move to left monitor", "shift+left"),
+        (Up, "Up", "Move to upper monitor", "shift+up"),
+        (Down, "Down", "Move to lower monitor", "shift+down"),
+        (Right, "Right", "Move to right monitor", "shift+right"),
+    ] {
+        let press = move || {
+            if moves() { run(WindowAction::Move(dir)); }
+        };
+        on_key_with(key, KeyOptions { when: When::Always, ..Default::default() }, move |_| press());
+        group = group.child(button(label, tip, press));
+    }
+    view().absolute().top(px(12.)).left(px(MARGIN)).right(px(MARGIN)).h(px(36.))
+        .child(scroll().horizontal().child(view().flex_row().items_center().gap(px(14.)).child(group)))
+}

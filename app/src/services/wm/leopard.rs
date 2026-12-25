@@ -364,7 +364,7 @@ mod switching {
     }
 }
 
-fn lwm_run(args: &[&str]) -> Result<(), String> {
+pub(super) fn lwm_run(args: &[&str]) -> Result<(), String> {
     let out = lwm().args(args).output().map_err(|e| e.to_string())?;
     if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
 }

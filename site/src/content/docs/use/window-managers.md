@@ -32,3 +32,9 @@ window_manager = "auto"   # or "leopardwm", "glazewm", "komorebi", "windows"
 The pictures are Windows' own window thumbnails. A window that doesn't draw while it's out of view (some browsers stop painting when hidden) shows as it last looked; a minimised one (komorebi can hide windows that way) shows its app's icon.
 
 Sidebar profiles can follow the workspace: link workspaces to a profile in **Settings → Sidebar** and switching to one brings that profile into use ([Widgets → Profiles](/use/widgets/#profiles)).
+
+## Move a window to another monitor
+
+With LeopardWM and two or more displays, open the overview and right-click a window to select it, or select it with the arrow keys. Under **Move to monitor**, choose **Left**, **Up**, **Down** or **Right**. You can also press **Shift** and the corresponding arrow. For example, **Shift+Up** moves a window from a laptop to the screen above it.
+
+Vijver closes the overview and focuses the selected window before asking LeopardWM to move it. LeopardWM chooses the adjacent display in that direction. If there is no display there, the window stays put.
