@@ -25,6 +25,7 @@ use windows::Win32::UI::Shell::{
     APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowRect, KillTimer, SetTimer, SET_WINDOW_POS_FLAGS, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_TIMER, WS_EX_TOPMOST,
     RegisterWindowMessageW, WM_POWERBROADCAST, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST,
     MA_NOACTIVATE, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA, STYLESTRUCT, SWP_NOACTIVATE, WM_APP,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SETTINGCHANGE,
@@ -42,6 +43,7 @@ pub enum Notice {
 }
 
 struct Bar {
+    reflow: Reflow,
     logical_width: f64,
     fullscreen: bool,
     /// A text field is being edited: the sidebar may take focus.
@@ -119,7 +121,7 @@ pub fn attach(hwnd: HWND, logical_width: f64) {
         let mut abd = data(hwnd);
         SHAppBarMessage(ABM_NEW, &mut abd);
     }
-    BARS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key(hwnd), Bar { logical_width, fullscreen: false, typing: false, settings: None });
+    BARS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key(hwnd), Bar { reflow: Reflow::default(), logical_width, fullscreen: false, typing: false, settings: None });
     reposition(hwnd);
 }
 
@@ -161,22 +163,95 @@ fn reservation(monitor: RECT, logical: f64, dpi: u32) -> RECT {
     RECT { right: monitor.left + width, ..monitor }
 }
 
+/// Explorer broadcasts ABN_POSCHANGED to other bars after ABM_SETPOS.
+/// Remember both sides of the negotiation: Explorer may adjust the rectangle
+/// again between the query and the commit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Reservation {
+    edge: u32,
+    requested: RECT,
+    accepted: RECT,
+}
+
+fn negotiate(previous: Option<Reservation>, edge: u32, requested: RECT, commit: impl FnOnce() -> Option<RECT>) -> Option<Reservation> {
+    if let Some(last) = previous.filter(|r| r.edge == edge && r.requested == requested) {
+        return Some(last);
+    }
+    Some(Reservation { edge, requested, accepted: commit()? })
+}
+
+/// A timer is local to this HWND. Don't reset its deadline on each notification:
+/// even a continuous stream of changes gets serviced once per interval.
+const REFLOW_TIMER: usize = 0x7669_6a77;
+
+#[derive(Default)]
+struct Reflow {
+    last: Option<Reservation>,
+    queued: bool,
+    invalidate: bool,
+}
+
+impl Reflow {
+    fn schedule(&mut self, invalidate: bool) -> bool {
+        self.invalidate |= invalidate;
+        !std::mem::replace(&mut self.queued, true)
+    }
+
+    fn begin(&mut self) -> bool {
+        if std::mem::take(&mut self.invalidate) { self.last = None; }
+        std::mem::take(&mut self.queued)
+    }
+}
+
+fn with_bar<T>(hwnd: HWND, f: impl FnOnce(&mut Bar) -> T) -> Option<T> {
+    BARS.lock().unwrap().as_mut()?.get_mut(&key(hwnd)).map(f)
+}
+
+fn schedule(hwnd: HWND, invalidate: bool) {
+    if with_bar(hwnd, |b| b.reflow.schedule(invalidate)) != Some(true) { return; }
+    // Never call Explorer synchronously from its own position callback.
+    if unsafe { SetTimer(Some(hwnd), REFLOW_TIMER, 80, None) } == 0 {
+        with_bar(hwnd, |b| b.reflow.queued = false);
+        log::warn!("sidebar: could not schedule AppBar refresh");
+    }
+}
+
+/// A change to stacking alone must not trigger a new work-area reservation.
+fn window_update(actual: Option<RECT>, target: RECT, topmost: bool, want_topmost: bool) -> Option<SET_WINDOW_POS_FLAGS> {
+    let move_window = actual != Some(target);
+    let change_level = topmost != want_topmost;
+    if !move_window && !change_level { return None; }
+    let mut flags = SWP_NOACTIVATE;
+    if !move_window { flags |= SWP_NOMOVE | SWP_NOSIZE; }
+    if !change_level { flags |= SWP_NOZORDER; }
+    Some(flags)
+}
+
 fn reposition(hwnd: HWND) {
-    let Some((logical, fullscreen)) =
-        BARS.lock().unwrap().as_ref().and_then(|b| b.get(&key(hwnd)).map(|b| (b.logical_width, b.settings.unwrap_or(b.fullscreen))))
-    else {
-        return;
-    };
+    // Drop the lock before querying Explorer or moving the window. Both can
+    // deliver more window messages before returning.
+    let Some((logical, last)) = with_bar(hwnd, |b| (b.logical_width, b.reflow.last)) else { return };
     unsafe {
         let mut abd = data(hwnd);
         abd.rc = reservation(crate::win::monitor_rect(hwnd), logical, GetDpiForWindow(hwnd));
         let width = abd.rc.right - abd.rc.left;
-        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+        if SHAppBarMessage(ABM_QUERYPOS, &mut abd) == 0 { return; }
         abd.rc.right = abd.rc.left + width;
-        SHAppBarMessage(ABM_SETPOS, &mut abd);
-        let rc = abd.rc;
-        let z = if fullscreen { HWND_NOTOPMOST } else { HWND_TOPMOST };
-        let _ = SetWindowPos(hwnd, Some(z), rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
+        let Some(next) = negotiate(last, abd.uEdge, abd.rc, || {
+            (SHAppBarMessage(ABM_SETPOS, &mut abd) != 0).then_some(abd.rc)
+        }) else { return };
+        let Some(topmost) = with_bar(hwnd, |b| {
+            b.reflow.last = Some(next);
+            !b.settings.unwrap_or(b.fullscreen)
+        }) else { return };
+        let rc = next.accepted;
+        let mut actual = RECT::default();
+        let current = GetWindowRect(hwnd, &mut actual).ok().map(|_| actual);
+        let was_topmost = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+        if let Some(flags) = window_update(current, rc, was_topmost, topmost) {
+            let z = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+            let _ = SetWindowPos(hwnd, Some(z), rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, flags);
+        }
     }
 }
 
@@ -184,6 +259,7 @@ pub fn detach(hwnd: HWND) {
     BARS.lock().unwrap().as_mut().map(|b| b.remove(&key(hwnd)));
     unsafe {
         let mut abd = data(hwnd);
+        let _ = KillTimer(Some(hwnd), REFLOW_TIMER);
         SHAppBarMessage(ABM_REMOVE, &mut abd);
         let _ = RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID);
     }
@@ -219,28 +295,28 @@ unsafe extern "system" fn subclass_proc(
                 }
                 SHAppBarMessage(ABM_NEW, &mut data(hwnd));
             }
-            reposition(hwnd);
+            schedule(hwnd, true);
         }
         match msg {
+            WM_TIMER if wparam.0 == REFLOW_TIMER => {
+                let _ = KillTimer(Some(hwnd), REFLOW_TIMER);
+                if with_bar(hwnd, |b| b.reflow.begin()) == Some(true) { reposition(hwnd); }
+                return LRESULT(0);
+            }
             WM_STYLECHANGING if wparam.0 as i32 == GWL_EXSTYLE.0 => {
                 let style = &mut *(lparam.0 as *mut STYLESTRUCT);
                 style.styleNew = pinned_ex_style(style.styleNew, typing(hwnd));
             }
             WM_MOUSEACTIVATE if !typing(hwnd) => return LRESULT(MA_NOACTIVATE as isize),
             CALLBACK_MSG => match wparam.0 as u32 {
-                ABN_POSCHANGED => reposition(hwnd),
+                ABN_POSCHANGED => schedule(hwnd, false),
                 ABN_FULLSCREENAPP => {
                     // Vijver's own Settings counts as one: not while it's open (set_covered).
-                    if let Some(bar) = BARS.lock().unwrap().as_mut().and_then(|b| b.get_mut(&key(hwnd)))
-                        && bar.settings.is_none()
-                    {
-                        let on = lparam.0 != 0;
-                        if bar.fullscreen != on {
-                            log::info!("sidebar: a fullscreen app {} its screen", if on { "covers" } else { "left" });
-                        }
-                        bar.fullscreen = on;
-                    }
-                    reposition(hwnd);
+                    let on = lparam.0 != 0;
+                    let changed = with_bar(hwnd, |bar| {
+                        bar.settings.is_none() && std::mem::replace(&mut bar.fullscreen, on) != on
+                    });
+                    if changed == Some(true) { schedule(hwnd, false); }
                 }
                 _ => {}
             },
@@ -259,7 +335,7 @@ unsafe extern "system" fn subclass_proc(
             },
             WM_DISPLAYCHANGE => {
                 let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-                reposition(hwnd);
+                schedule(hwnd, true);
                 if let Some(n) = NOTIFY.get() {
                     n(Notice::DisplayChanged);
                 }
@@ -268,7 +344,7 @@ unsafe extern "system" fn subclass_proc(
             WM_DPICHANGED => {
                 // Let the toolkit apply the suggested rect first, then restore our geometry.
                 let result = DefSubclassProc(hwnd, msg, wparam, lparam);
-                reposition(hwnd);
+                schedule(hwnd, false);
                 return result;
             }
             WM_NCDESTROY => detach(hwnd),
@@ -290,6 +366,84 @@ pub fn is_fullscreen_on(device: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docked_appbars_stop_notifying_each_other_once_the_work_areas_settle() {
+        // Model the laptop and the monitor above it, both at 150%. Every
+        // ABM_SETPOS sends ABN_POSCHANGED back to both windows, even for
+        // unchanged rectangles. An unconditional commit never empties the queue.
+        let mut bars = [Reflow::default(), Reflow::default()];
+        let mut requests = [
+            RECT { left: 0, top: 0, right: 249, bottom: 1800 },
+            RECT { left: 174, top: -1600, right: 423, bottom: 0 },
+        ];
+        let settle = |bars: &mut [Reflow; 2], requests: [RECT; 2]| {
+            let mut commits = [0; 2];
+            for _ in 0..8 {
+                let Some(i) = bars.iter().position(|bar| bar.queued) else { return commits };
+                assert!(bars[i].begin());
+                let next = negotiate(bars[i].last, ABE_LEFT, requests[i], || {
+                    commits[i] += 1;
+                    for bar in &mut *bars { bar.schedule(false); }
+                    Some(requests[i])
+                });
+                bars[i].last = next;
+            }
+            panic!("AppBars are still notifying one another");
+        };
+        for bar in &mut bars { bar.schedule(false); }
+        assert_eq!(settle(&mut bars, requests), [1, 1]);
+        for _ in 0..10_000 { bars[0].schedule(false); }
+        assert_eq!(settle(&mut bars, requests), [0, 0]);
+        requests[1].right = requests[1].left + 87;
+        bars[1].schedule(false);
+        assert_eq!(settle(&mut bars, requests), [0, 1]);
+        // A shell restart loses the reservations even if the bounds match.
+        for bar in &mut bars { bar.schedule(true); }
+        assert_eq!(settle(&mut bars, requests), [1, 1]);
+    }
+
+    #[test]
+    fn notifications_coalesce_without_losing_recovery_or_reentrant_requests() {
+        let rect = RECT { right: 166, bottom: 900, ..Default::default() };
+        let mut bar = Reflow::default();
+        bar.last = negotiate(None, ABE_LEFT, rect, || Some(rect));
+        assert!(bar.schedule(false));
+        assert!(!bar.schedule(true));
+        assert!(!bar.schedule(false));
+        assert!(bar.begin());
+        assert!(bar.last.is_none());
+        assert!(!bar.begin()); // stale timer
+        bar.last = negotiate(None, ABE_LEFT, rect, || {
+            assert!(bar.schedule(false)); // callback during ABM_SETPOS
+            Some(rect)
+        });
+        assert!(bar.begin());
+        assert!(bar.last.is_some());
+    }
+
+    #[test]
+    fn reuse_the_shell_adjusted_rect_and_retry_failed_reservations() {
+        let requested = RECT { right: 166, bottom: 900, ..Default::default() };
+        let accepted = RECT { bottom: 860, ..requested };
+        let failed = negotiate(None, ABE_LEFT, requested, || None);
+        assert!(failed.is_none());
+        let last = negotiate(failed, ABE_LEFT, requested, || Some(accepted));
+        let next = negotiate(last, ABE_LEFT, requested, || panic!("duplicate reservation")).unwrap();
+        assert_eq!(next.accepted, accepted);
+        let other = windows::Win32::UI::Shell::ABE_RIGHT;
+        assert_eq!(negotiate(last, other, requested, || Some(requested)).unwrap().edge, other);
+    }
+
+    #[test]
+    fn steady_windows_do_nothing_and_fullscreen_only_changes_stacking() {
+        let rc = RECT { right: 166, bottom: 900, ..Default::default() };
+        for topmost in [true, false] {
+            assert_eq!(window_update(Some(rc), rc, topmost, topmost), None);
+            assert_eq!(window_update(Some(rc), rc, topmost, !topmost), Some(SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE));
+            assert_eq!(window_update(Some(RECT::default()), rc, topmost, topmost), Some(SWP_NOACTIVATE | SWP_NOZORDER));
+        }
+    }
 
     #[test]
     fn reservations_rescale_after_resume_and_display_reconnection() {
