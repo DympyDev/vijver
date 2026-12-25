@@ -2,6 +2,18 @@
 
 What changed in each release of Vijver. See [pending changesets](versioning/.changeset/) and the [release guide](versioning/README.md). Before 1.0, minor versions can change configuration or behaviour. Patch versions contain fixes.
 
+## [0.15.0] - 2026-12-25
+
+### Added
+- Adjust brightness independently on compatible external monitors through DDC/CI in Displays.
+- Choose the left or right sidebar edge globally or per monitor and manage visibility in Settings → Displays.
+- Customize each sidebar’s theme, width, startup state and pinned widget profile independently.
+- Save sidebar layouts that switch automatically when a matching set of displays connects or disconnects.
+- Set an image, gradient or theme wallpaper on a single display and match its glass sidebar backdrop.
+
+### Fixed
+- Detect brightness controls on USB-C monitors that support DDC/CI but report incomplete or missing capabilities.
+
 ## [0.14.1] - 2026-12-25
 
 ### Fixed
