@@ -314,13 +314,20 @@ fn builtin(id: &str, command: &str, args: &[&str]) -> Option<Result<Builtin, Str
 }
 
 /// A built-in widget's commands, listed; None for any other widget.
-fn list(id: &str) -> Option<String> {
-    let commands: Vec<(String, String)> = match id {
+pub(crate) fn builtin_commands(id: &str) -> Option<Vec<(String, String)>> {
+    Some(match id {
         "stopwatch" => STOPWATCH.iter().map(|(n, w)| (n.to_string(), w.to_string())).collect(),
         "toggles" => crate::cards::toggle_names().into_iter().map(|(n, t)| (n.to_string(), format!("{t}: on, off, or the other way round"))).collect(),
         _ => return None,
-    };
-    Some(crate::widgets::command_list(id, &commands))
+    })
+}
+
+fn list(id: &str) -> Option<String> {
+    Some(crate::widgets::command_list(id, &builtin_commands(id)?))
+}
+
+pub(crate) fn valid_widget_args(id: &str, command: &str, args: &[&str]) -> bool {
+    builtin(id, command, args).is_none_or(|result| result.is_ok())
 }
 
 fn unknown(id: &str, command: &str, list: &str) -> String {
@@ -372,7 +379,7 @@ fn widget_command(id: &str, command: &str, args: &[&str]) {
     }
 }
 
-fn run_widget_command(id: &str, command: &str, args: &[&str]) -> Result<(), String> {
+pub(crate) fn run_widget_command(id: &str, command: &str, args: &[&str]) -> Result<(), String> {
     if let Some(checked) = builtin(id, command, args) {
         match checked? {
             Builtin::StopwatchToggle => blocking(|| Ok(stopwatch::stopwatch_toggle())),

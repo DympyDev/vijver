@@ -14,6 +14,7 @@
 
 pub mod search;
 mod windows_list;
+mod widget_commands;
 
 use std::cell::Cell;
 
@@ -168,6 +169,7 @@ pub fn launcher_window() -> impl IntoElement {
 enum Kind {
     Application,
     Window,
+    Widget,
     Command,
     Calculator,
     WebSearch,
@@ -182,6 +184,7 @@ impl Kind {
         match self {
             Kind::Application => "Application",
             Kind::Window => "Window",
+            Kind::Widget => "Widget command",
             Kind::Command => "Command",
             Kind::Calculator => "Calculator",
             Kind::WebSearch => "Web search",
@@ -196,7 +199,7 @@ impl Kind {
             Kind::Window => "Switch to window",
             Kind::Calculator => "Copy result",
             Kind::WebSearch => "Search",
-            Kind::Command => "Run",
+            Kind::Command | Kind::Widget => "Run",
             Kind::More => "Show",
         }
     }
@@ -206,6 +209,7 @@ impl Kind {
 enum Action {
     App(String),
     Window(isize),
+    Widget { id: String, command: String, args: Vec<String> },
     System(&'static str),
     ToggleSidebar,
     OpenConfig,
@@ -336,7 +340,7 @@ struct Sources<'a> {
 /// no file search.
 fn file_query(query: &str) -> Option<String> {
     let q = query.trim();
-    if q.starts_with('@') {
+    if q.starts_with('@') || widget_commands::explicit(q) {
         return None;
     }
     if let Some(rest) = q.strip_prefix('/') {
@@ -365,6 +369,10 @@ fn file_item(hit: &crate::services::files::FileHit) -> Item {
 fn sections(query: &str, src: &Sources) -> Vec<(&'static str, Vec<Item>)> {
     let Sources { apps, windows, commands, history, search_url, hidden, show_hidden, files } = *src;
     let q = query.trim();
+    if widget_commands::explicit(q) {
+        let hits = widget_commands::matching(commands, q);
+        return if hits.is_empty() { Vec::new() } else { vec![("Widget commands", hits)] };
+    }
     if let Some(term) = q.strip_prefix('@') {
         let hits = windows_list::matches(windows, term);
         return if hits.is_empty() { Vec::new() } else { vec![("Windows", hits)] };
@@ -615,6 +623,14 @@ fn run(item: &Item) {
         std::thread::spawn(move || apps::launcher_record(id));
     }
     match item.action.clone() {
+        Action::Widget { id, command, args } => {
+            let words: Vec<_> = args.iter().map(String::as_str).collect();
+            if let Err(e) = crate::ipc::run_widget_command(&id, &command, &words) {
+                log::warn!("launcher: {e}");
+                return;
+            }
+            hide(true);
+        }
         Action::Window(hwnd) => {
             hide(false);
             act(move || crate::services::wm::focus_window(hwnd)?.then_some(()).ok_or_else(|| "Couldn't switch to this window".into()));
@@ -713,12 +729,21 @@ fn launcher() -> impl IntoElement {
     });
     // Memoize commands (avoids scanning the themes folder from disk on every keystroke
     // and arrow-key move), sections, rows and flat list so selection changes are O(1).
+    let revision = hub::subscribe::<u64>("widgets-revision");
+    let files_changed = hub::subscribe::<crate::services::widget_watch::WidgetFiles>("widget-files");
+    let widget_items = computed(move || {
+        revision.get();
+        files_changed.get();
+        widget_commands::catalog()
+    });
     let commands_list = computed(move || {
         let theme_id = with_theme(|t| t.id.clone());
-        config.with(|c| match c {
+        let mut items = config.with(|c| match c {
             Some(c) => commands(&theme_id, &c.sidebar),
             None => commands(&theme_id, &crate::config::SidebarConfig::default()),
-        })
+        });
+        items.extend(widget_items.get());
+        items
     });
     let workspaces = hub::subscribe::<crate::services::wm::WorkspacesState>("workspaces");
     let windows = computed(move || workspaces.with(|s| s.as_ref().map(windows_list::items).unwrap_or_default()));

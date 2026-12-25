@@ -15,6 +15,12 @@ description: Start apps, search files, calculate and run commands from the keybo
 - **Web search** for anything else, with the search engine in **Settings → System → Web search** (`[launcher] search_url`, where `{query}` stands for what you typed).
 - **Files and folders**, from three letters on, below the apps. Start with `/` for files only.
 
+## Widget commands
+
+Type `widget` to browse Stopwatch, Quick toggles and the commands declared by widgets running in your sidebar. Search by name or enter `widget <id> <command> [arguments]`. For example, `widget stopwatch label Project A` labels the stopwatch and `widget stopwatch timer cancel` cancels a timer.
+
+Enter sends the selected command. Spaces separate arguments. The launcher keeps explicit widget queries out of file and web search.
+
 ## File search
 
 Files come from [Everything](https://www.voidtools.com) when it runs (every drive, instantly), or else from Windows' search index: the folders Windows indexes, your user folders by default, and more in Windows Settings → Privacy & security → Searching Windows. AppData, `node_modules`, hidden dot folders and Windows' own folder are left out.

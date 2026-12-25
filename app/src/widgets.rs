@@ -821,6 +821,12 @@ fn command_name(s: &str) -> bool {
         && s.len() <= 32
 }
 
+/// Only card instances receive commands. A widget may have one per monitor.
+pub(crate) fn command_targets() -> std::collections::BTreeSet<String> {
+    HOSTS.lock().unwrap().iter().filter(|(_, instance, _, _)| !instance.ends_with("@panel"))
+        .map(|(_, _, name, _)| name.clone()).collect()
+}
+
 /// The widget's commands as `vijver ipc widget <id>` lists them.
 pub fn command_list(id: &str, commands: &[(String, String)]) -> String {
     if commands.is_empty() {
