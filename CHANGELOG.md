@@ -2,6 +2,11 @@
 
 What changed in each release of Vijver. See [pending changesets](versioning/.changeset/) and the [release guide](versioning/README.md). Before 1.0, minor versions can change configuration or behaviour. Patch versions contain fixes.
 
+## [0.14.1] - 2026-12-25
+
+### Fixed
+- Prevent sidebars from repeatedly updating each other’s work areas and driving up CPU usage when a second monitor connects.
+
 ## [0.14.0] - 2026-12-25
 
 ### Added
