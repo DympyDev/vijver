@@ -79,14 +79,18 @@ impl SidebarConfig {
     }
 
     pub fn pinned(&self, device: &str) -> Option<&String> {
-        self.monitor_profiles.iter().find(|(d, _)| d.eq_ignore_ascii_case(device)).map(|(_, p)| p)
+        let stable = crate::ipc::stable_key(device);
+        stable.and_then(|id| self.monitor_profiles.get(&id))
+            .or_else(|| self.monitor_profiles.iter().find(|(d, _)| d.eq_ignore_ascii_case(device)).map(|(_, p)| p))
     }
 
     pub fn pin(&self, device: &str, profile: Option<&str>) -> Option<Self> {
         if device.is_empty() || profile.is_some_and(|p| !self.profile_names().iter().any(|name| name == p)) { return None; }
         let mut next = self.clone();
         next.monitor_profiles.retain(|d, _| !d.eq_ignore_ascii_case(device));
-        if let Some(name) = profile { next.monitor_profiles.insert(device.into(), name.into()); }
+        let id = crate::ipc::stable_key(device).unwrap_or_else(|| device.into());
+        next.monitor_profiles.remove(&id);
+        if let Some(name) = profile { next.monitor_profiles.insert(id, name.into()); }
         Some(next)
     }
 
@@ -488,6 +492,10 @@ pub fn validate(text: &str) -> Result<Config, String> {
     let safe_name = |n: &str| !n.trim().is_empty() && n != "." && n != ".." && !n.contains(['/', '\\', ':', '\0']);
     for (key, id) in [("theme", &c.theme), ("appearance.light", &c.appearance.light), ("appearance.dark", &c.appearance.dark)] {
         if !safe_name(id) { return Err(format!("{key} must name a theme, without a path.")); }
+    }
+    for m in c.displays.monitors.values() {
+        if m.theme.as_ref().is_some_and(|id| !safe_name(id)) { return Err("Choose a display theme without a path.".into()); }
+        if m.width.is_some_and(|w| !(156..=240).contains(&w)) { return Err("Display widths must be 156–240.".into()); }
     }
     let names = s.profile_names();
     let mut seen = std::collections::BTreeSet::new();

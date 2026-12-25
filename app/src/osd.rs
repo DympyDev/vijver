@@ -83,7 +83,7 @@ fn show(r: Request, config: ReadSignal<Option<Config>>) {
     if r.kind == "volume" && crate::popup::current().is_some_and(|o| o.name == "audio") {
         return;
     }
-    let inline = progress() < 0.56 && !r.fullscreen;
+    let inline = crate::ipc::sidebar_on(&r.monitor).is_some_and(|cx| cx.progress.get() < 0.56) && !r.fullscreen;
     let s = state();
     s.set(Some(Feedback { kind: r.kind, monitor: r.monitor.clone(), inline, fullscreen: r.fullscreen, revision: r.seq }));
     let revision = r.seq;

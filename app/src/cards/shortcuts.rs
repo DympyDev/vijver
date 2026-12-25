@@ -16,7 +16,7 @@ use nsh_core::prelude::*;
 const PAD: f32 = 10.0;
 const GAP: f32 = 8.0;
 const ROW_GAP: f32 = 10.0;
-const INNER: f32 = CARD_EXPANDED - PAD * 2.0;
+fn inner() -> f32 { expanded_width() - PAD * 2.0 }
 
 #[derive(Clone, PartialEq)]
 struct Settings {
@@ -65,7 +65,7 @@ pub fn shortcuts(cx: SidebarCx) -> impl IntoElement {
     let hp = move || collapse_height(progress());
     let collapsed = computed(move || progress() >= 0.56);
     let collapsed = move || collapsed.get();
-    let cell = move || opts.with(|o| (INNER - (o.cols as f32 - 1.0) * GAP) / o.cols as f32);
+    let cell = move || opts.with(|o| (inner() - (o.cols as f32 - 1.0) * GAP) / o.cols as f32);
     let control = move || cell().min(40.0);
     let empty = move || opts.with(|o| o.apps.is_empty());
     let height = move || {
@@ -73,7 +73,7 @@ pub fn shortcuts(cx: SidebarCx) -> impl IntoElement {
             if o.apps.is_empty() {
                 return 48.0;
             }
-            let c = ((INNER - (o.cols as f32 - 1.0) * GAP) / o.cols as f32).min(40.0);
+            let c = ((inner() - (o.cols as f32 - 1.0) * GAP) / o.cols as f32).min(40.0);
             let shown = o.apps.len().min(o.rows * o.cols).max(1) as f32;
             let expanded = PAD * 2.0 + o.rows as f32 * c + (o.rows as f32 - 1.0) * ROW_GAP;
             lerp(expanded, 8.0 + shown * 40.0, hp())
@@ -82,7 +82,7 @@ pub fn shortcuts(cx: SidebarCx) -> impl IntoElement {
     // Where slot `i` sits, expanded or collapsed: (x, y, size).
     let place = move |i: usize| {
         opts.with(|o| {
-            let cell = (INNER - (o.cols as f32 - 1.0) * GAP) / o.cols as f32;
+            let cell = (inner() - (o.cols as f32 - 1.0) * GAP) / o.cols as f32;
             let ctrl = cell.min(40.0);
             let (col, row) = ((i % o.cols) as f32, (i / o.cols) as f32);
             let ex = PAD + col * (cell + GAP) + (cell - ctrl) / 2.0;

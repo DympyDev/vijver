@@ -46,9 +46,7 @@ fn attributes() -> WindowAttributes {
 pub fn toasts() -> impl IntoElement {
     let state = hub::subscribe::<NotificationsState>("notifications");
     let config = hub::subscribe::<crate::config::Config>("config");
-    let collapsed = computed(move || progress() >= 0.56);
     let current = move || {
-        let collapsed = collapsed.get();
         let (id, device, item) = state.with(|s| {
             let s = s.as_ref()?;
             let id = s.transient?;
@@ -57,6 +55,8 @@ pub fn toasts() -> impl IntoElement {
             Some((id, device, item))
         })?;
         let _ = id;
+        let cx = crate::ipc::sidebar_on(&device)?;
+        let collapsed = cx.progress.get() >= 0.56;
         let card = config.with(|c| c.as_ref().is_none_or(|c| {
             let layout = c.sidebar.layout_for(&device);
             layout.cards.iter().chain(&layout.bottom).any(|n| n == "notifications")
@@ -65,7 +65,6 @@ pub fn toasts() -> impl IntoElement {
         if (!collapsed && card) || crate::popup::current().is_some_and(|o| o.name == "notifications") || crate::appbar::is_fullscreen_on(&device) {
             return None;
         }
-        let cx = crate::ipc::sidebar_on(&device)?;
         let (o, _) = crate::popup::strip_origin(cx);
         let x = crate::displays::beside(cx.right.get(), o.x.0, cx.reserved.get(), WIDTH, 10.0);
         Some(Toast { item, at: Point { x: px(x), y: px(o.y.0 + OUTER_MARGIN) } })

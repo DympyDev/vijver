@@ -21,14 +21,60 @@ fn edge_name(edge: Option<Edge>) -> String {
 
 type ConfigSignal = ReadSignal<Option<Config>>;
 
+/// Wrapping options keep long theme and profile lists usable at any scale.
+fn picker(items: impl Fn() -> Vec<(String, String)> + 'static, selected: impl Fn() -> String + Copy + 'static,
+          pick: impl Fn(String) + Copy + 'static) -> View {
+    view().flex_row().flex_wrap().gap(px(5.)).child(each(items, |item| item.0.clone(), move |item, _| {
+        let active = move || selected() == item.get().0;
+        view().role(AccessibilityRole::Button).label(item.get_untracked().1).focusable(true)
+            .focus_visible(|s| s.border_2().border_color(tok(|t| t.text)))
+            .px(px(12.)).h(px(30.)).rounded(px(9.)).justify_center()
+            .bg(move || if active() { theme().accent } else { fade(theme().text, 0.09) })
+            .on_press(move || pick(item.get().0))
+            .child(ui(move || SharedString::from(item.get().1), 13.)
+                .text_color(move || if active() { theme().on_accent } else { theme().text }))
+    }))
+}
+
 fn controls(id: u64, config: ConfigSignal) -> View {
     let monitor = move || config.with(|c| c.as_ref().map(|c| c.displays.monitor(id)).unwrap_or_default());
+    let revision = hub::subscribe::<u64>("themes-revision");
+    let themes = computed(move || {
+        let _ = revision.get();
+        let mut list = options(&[("", "Default")]);
+        list.extend(crate::theme::available());
+        list
+    });
+    let device = move || crate::ipc::sidebars().into_iter().find(|bar| bar.display == id)
+        .and_then(|bar| bar.monitor.get_untracked()).unwrap_or_else(|| key(id));
     view().gap(px(4.0))
         .child(row(control_row("Sidebar", "", choice(options(&[("", "Default"), ("on", "Show"), ("off", "Hide")]),
             move || match monitor().visible { None => "", Some(true) => "on", Some(false) => "off" }.into(),
             move |v| save(id, "visible", if v.is_empty() { toml_edit::Item::None } else { toml_edit::value(v == "on") })))))
         .child(row(control_row("Position", "", choice(options(&[("", "Default"), ("left", "Left"), ("right", "Right")]),
             move || edge_name(monitor().edge), move |v| save(id, "edge", if v.is_empty() { toml_edit::Item::None } else { toml_edit::value(v) })))))
+        .child(row(control_row("Start", "", choice(options(&[("", "Default"), ("open", "Expanded"), ("fold", "Collapsed")]),
+            move || match monitor().expanded { Some(true) => "open", Some(false) => "fold", None => "" }.into(),
+            move |v| save(id, "expanded", if v.is_empty() { toml_edit::Item::None } else { toml_edit::value(v == "open") })))))
+        .child(row(control_row("Expanded width", "", view().flex_row().items_center().gap(px(8.))
+            .child(pill("Reset", false, move || save(id, "width", toml_edit::Item::None)).hide_if(move || monitor().width.is_none()))
+            .child(stepper(move || monitor().width() as f64, 156., 240., 4., Some("px".into()), None,
+                move |v| save(id, "width", toml_edit::value(v as i64)))))))
+        .child(heading("Sidebar theme"))
+        .child(picker(move || themes.get(), move || monitor().theme.unwrap_or_default(),
+            move |v| save(id, "theme", if v.is_empty() { toml_edit::Item::None } else { toml_edit::value(v) })))
+        .child(heading("Sidebar profile"))
+        .child(picker(move || {
+            let mut list = options(&[("", "Follow active")]);
+            list.extend(config.get().unwrap_or_default().sidebar.profile_names().into_iter().map(|p| (p.clone(),p)));
+            list
+        }, move || config.get().unwrap_or_default().sidebar.pinned(&device()).cloned().unwrap_or_default(),
+        move |v| {
+            let device = device();
+            std::thread::spawn(move || {
+                let _ = crate::config::change_profiles(|s| s.pin(&device, (!v.is_empty()).then_some(v.as_str())));
+            });
+        }))
 }
 
 pub fn page(initial: u64) -> View {

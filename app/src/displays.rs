@@ -15,6 +15,9 @@ pub enum Edge {
 pub struct Monitor {
     pub edge: Option<Edge>,
     pub visible: Option<bool>,
+    pub theme: Option<String>,
+    pub width: Option<u16>,
+    pub expanded: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -22,6 +25,10 @@ pub struct Monitor {
 pub struct Preferences {
     pub edge: Edge,
     pub monitors: BTreeMap<String, Monitor>,
+}
+
+impl Monitor {
+    pub fn width(&self) -> f32 { self.width.unwrap_or(crate::ui::CARD_EXPANDED as u16) as f32 }
 }
 
 pub fn key(id: u64) -> String { format!("{id:016x}") }
@@ -69,6 +76,19 @@ mod tests {
         assert_eq!(visible_ids(&[(7,true)], &c), [7]);
         c.sidebar.screens = "primary".into();
         assert_eq!(visible_ids(&[(8,false),(7,true)], &c), [7]);
+    }
+
+    #[test]
+    fn independent_appearance_round_trips_and_rejects_bad_values() {
+        let c = crate::config::validate("[displays.monitors.0000000000000001]\nwidth=196\ntheme='dark'\nexpanded=false").unwrap();
+        let p: Preferences = toml::from_str(&toml::to_string(&c.displays).unwrap()).unwrap();
+        assert_eq!(p.monitor(1).width(), 196.);
+        assert_eq!(p.monitor(1).expanded, Some(false));
+        assert_eq!(p.monitor(2).width(), crate::ui::CARD_EXPANDED);
+        assert!(p.monitor(2).theme.is_none());
+        for invalid in ["theme='../x'", "width=0", "width=300"] {
+            assert!(crate::config::validate(&format!("[displays.monitors.test]\n{invalid}")).is_err());
+        }
     }
 
     #[test]

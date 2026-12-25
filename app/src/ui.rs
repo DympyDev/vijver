@@ -37,15 +37,30 @@ pub fn install_theme_value(value: Theme) -> Signal<Theme> {
     t
 }
 
+#[derive(Clone, Copy)]
+pub struct SidebarStyle {
+    pub theme: Signal<Option<Theme>>,
+    pub width: Signal<f32>,
+    pub progress: Signal<f32>,
+}
+
+pub fn expanded_width() -> f32 {
+    use_context::<SidebarStyle>().map(|s| s.width.get()).unwrap_or(CARD_EXPANDED)
+}
+
 /// Read the current theme in place without cloning it; reading inside a binding
 /// subscribes the binding.
 pub fn with_theme<R>(f: impl FnOnce(&Theme) -> R) -> R {
-    THEME.with(|c| c.get()).expect("theme installed").with(f)
+    let global = THEME.with(|c| c.get()).expect("theme installed");
+    if let Some(s) = use_context::<SidebarStyle>() {
+        return s.theme.with(|local| match local { Some(t) => f(t), None => global.with(f) });
+    }
+    global.with(f)
 }
 
 /// The current theme; reading it inside a binding subscribes the binding.
 pub fn theme() -> Theme {
-    THEME.with(|c| c.get()).expect("theme installed").get()
+    with_theme(Clone::clone)
 }
 
 /// Show `t` everywhere (the theme editor's preview, a saved theme reloaded).
@@ -62,9 +77,10 @@ pub fn tok<T: 'static>(f: impl Fn(&Theme) -> T + 'static) -> impl Fn() -> T + 's
 
 // ---------- collapse (Pond Motion.qml) ----------
 
-/// Collapse progress: 0 expanded, 1 collapsed (shared by every sidebar).
+/// Collapse progress: 0 expanded, 1 collapsed (local to the sidebar).
 pub fn progress() -> f32 {
-    PROGRESS.with(|c| c.get()).map(|p| p.get()).unwrap_or(0.0)
+    use_context::<SidebarStyle>().map(|s| s.progress.get())
+        .or_else(|| progress_signal().map(|p| p.get())).unwrap_or(0.0)
 }
 
 pub fn progress_signal() -> Option<Signal<f32>> {
@@ -172,7 +188,7 @@ pub const CARD_COLLAPSED: f32 = 48.0;
 pub const CARD_GAP: f32 = 6.0;
 
 pub fn card_width() -> f32 {
-    lerp(CARD_EXPANDED, CARD_COLLAPSED, collapse_width(progress()))
+    lerp(expanded_width(), CARD_COLLAPSED, collapse_width(progress()))
 }
 
 // ---------- building blocks ----------

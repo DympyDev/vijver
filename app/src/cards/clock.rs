@@ -139,7 +139,7 @@ pub fn clock(cx: super::SidebarCx) -> impl IntoElement {
         .absolute()
         .left(px(0.0))
         .top(px(0.0))
-        .w(px(CARD_EXPANDED))
+        .w(move || px(expanded_width()))
         .h(px(75.0))
         .opacity(move || 1.0 - ramp(wp(), 0.0, 0.5))
         .hide_if(collapsed)

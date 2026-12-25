@@ -57,7 +57,19 @@ thread_local! {
     static SIDEBARS: RefCell<Vec<SidebarCx>> = const { RefCell::new(Vec::new()) };
 }
 
+pub fn sidebars() -> Vec<SidebarCx> {
+    SIDEBARS.with(|list| list.borrow().clone())
+}
+
+pub fn stable_key(device: &str) -> Option<String> {
+    crate::hub::with::<Vec<(String, String)>, _>("sidebar-ids", |ids| {
+        ids?.iter().find(|(d, _)| d.eq_ignore_ascii_case(device)).map(|(_, id)| id.clone())
+    })
+}
+
 fn publish_screens() {
+    let ids: Vec<_> = sidebars().into_iter().filter_map(|cx| Some((cx.monitor.get_untracked()?, crate::displays::key(cx.display)))).collect();
+    crate::hub::publish("sidebar-ids", &ids);
     let devices: Vec<String> = SIDEBARS.with(|list| list.borrow().iter().filter_map(|cx| cx.monitor.get_untracked()).collect());
     crate::hub::publish("sidebar-devices", &devices);
 }
@@ -447,12 +459,16 @@ mod tests {
                 display: 17,
                 right: signal(false),
                 reserved: signal(166.0),
+                progress: signal(0.0),
                 origin: signal(Default::default()),
             };
             let old = bar();
             let replacement = bar();
             register(old);
             register(replacement);
+            let pinned = crate::config::SidebarConfig::default().pin("screen", Some("Default")).unwrap();
+            assert_eq!(pinned.monitor_profiles.get(&crate::displays::key(17)).unwrap(), "Default");
+            assert_eq!(pinned.pinned("screen").unwrap(), "Default");
             unregister(old);
             assert_eq!(display_of("screen"), Some(17));
             unregister(replacement);

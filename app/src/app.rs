@@ -118,15 +118,38 @@ fn sidebar_attributes() -> WindowAttributes {
 }
 
 fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u64, origin: Point<Points>) -> impl IntoElement {
+    let monitor = computed(move || config.with(|c| c.as_ref().map(|c| c.displays.monitor(display)).unwrap_or_default()));
+    let initial = move || monitor.get().expanded.unwrap_or_else(|| config.with(|c| c.as_ref().is_none_or(|c| c.sidebar.expanded)));
+    let local = SidebarStyle {
+        theme: signal(None),
+        width: signal(monitor.get_untracked().width()),
+        progress: signal(if initial() && std::env::var_os("VIJVER_START_COLLAPSED").is_none() { 0. } else { 1. }),
+    };
+    provide_context(local);
+    let start = computed(initial);
+    let last = Cell::new(start.get_untracked());
+    effect(move || {
+        let expanded = start.get();
+        if last.replace(expanded) != expanded { animate_progress(local.progress, if expanded { 0. } else { 1. }); }
+    });
+    let themes = hub::subscribe::<u64>("themes-revision");
+    let accent = hub::subscribe::<crate::services::appmode::AccentPalette>("windows-accent");
+    let theme_id = computed(move || monitor.get().theme);
+    effect(move || {
+        let _ = (themes.get(), accent.get());
+        local.theme.set(theme_id.get().map(|id| crate::theme::load(&id)));
+    });
+    effect(move || local.width.set(monitor.get().width()));
     let right = signal(false);
     let reserved = signal(reserved_width(progress() > 0.5));
-    let cx = SidebarCx { monitor: signal(None), hwnd: signal(None), display, origin: signal(origin), right, reserved };
+    let cx = SidebarCx { monitor: signal(None), hwnd: signal(None), display, origin: signal(origin), right, reserved, progress: local.progress };
     let placement = signal(0u64);
     effect(move || {
         right.set(config.with(|c| c.as_ref().is_some_and(|c| c.displays.right(display))));
     });
-    let folded = computed(|| progress() >= 1.0);
-    effect(move || reserved.set(reserved_width(folded.get())));
+    crate::widgets::follow_sidebar(cx.hwnd);
+    let folded = computed(move || local.progress.get() >= 1.0);
+    effect(move || reserved.set(if folded.get() { reserved_width(true) } else { OUTER_MARGIN + local.width.get() }));
     effect(move || {
         let Some(hwnd) = cx.hwnd.get() else { return };
         let (width, edge) = (reserved.get(), right.get());
@@ -350,10 +373,10 @@ fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
         .flex_wrap()
         .content_end()
         .items_center()
-        .child(view().w(px(148.0)).h(px(32.0)).pl(px(8.0)).justify_center().hide_if(move || !volume_feedback()).child(crate::osd::volume(132.0)))
+        .child(view().w(move || px(expanded_width() - 8.0)).h(px(32.0)).pl(px(8.0)).justify_center().hide_if(move || !volume_feedback()).child(crate::osd::volume(132.0)))
         .child(
             view()
-                .w(px(148.0))
+                .w(move || px(expanded_width() - 8.0))
                 .h(px(32.0))
                 .flex_row()
                 .items_center()
@@ -400,30 +423,46 @@ fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
         .child(segment(
             3,
             Box::new(|| false),
-            Box::new(toggle_collapse),
+            Box::new(move || toggle_collapse(cx.progress, None)),
             view().child(glyph(Box::new(|| "collapse")).rotate(move || nsh_core::geometry::deg(if collapsed() != cx.right.get() { -90.0 } else { 90.0 }))),
         ))
 }
 
 
 
-fn toggle_collapse() {
-    set_collapsed(None);
+fn toggle_collapse(p: Signal<f32>, to: Option<bool>) {
+    let collapse = to.unwrap_or(p.get_untracked() < 0.5);
+    animate_progress(p, if collapse { 1.0 } else { 0.0 });
 }
 
 /// Collapse (`Some(true)`), expand (`Some(false)`) or toggle (`None`) every sidebar.
 pub fn set_collapsed(to: Option<bool>) {
-    let Some(p) = progress_signal() else { return };
-    let collapse = to.unwrap_or(p.get_untracked() < 0.5);
-    if collapse == (p.get_untracked() >= 0.5) {
-        return;
-    }
-    animate_progress(p, if collapse { 1.0 } else { 0.0 });
+    if let Some(p) = progress_signal() { toggle_collapse(p, to); }
+    for cx in crate::ipc::sidebars() { toggle_collapse(cx.progress, to); }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_style_is_scoped_to_its_window_owner() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let (_owner, ()) = nsh_core::element::create_root(|| {
+            install_theme("light");
+            let (_bar, ()) = nsh_core::element::create_root(|| {
+                let p = signal(0.0);
+                provide_context(SidebarStyle { theme: signal(Some(crate::theme::load("dark"))), width: signal(200.), progress: p });
+                assert_eq!(theme().id, "dark");
+                assert_eq!(card_width(), 200.);
+                p.set(1.);
+                assert_eq!(card_width(), CARD_COLLAPSED);
+            });
+            assert_eq!(theme().id, "light");
+            assert_eq!(card_width(), CARD_EXPANDED);
+        });
+    }
 
     #[test]
     fn short_stacks_align_and_tall_stacks_scroll_without_shrinking() {

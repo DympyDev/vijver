@@ -164,9 +164,9 @@ fn slot_origin(row_pos: usize, start: usize, slot: usize) -> (f32, f32) {
 }
 
 /// The (row, slot) under (x, y) in the card, if any (Pond's slot math).
-fn destination(rows: &[Row], hwnd: isize, x: f32, y: f32) -> Option<(usize, usize)> {
+fn destination(rows: &[Row], hwnd: isize, x: f32, y: f32, width: f32) -> Option<(usize, usize)> {
     let r = ((y - PAD + ROW_GAP / 2.0) / ROW_PITCH).floor();
-    if r < 0.0 || r as usize >= rows.len() || x < -10.0 || x > CARD_EXPANDED + 10.0 {
+    if r < 0.0 || r as usize >= rows.len() || x < -10.0 || x > width + 10.0 {
         return None;
     }
     let row = &rows[r as usize];
@@ -252,7 +252,7 @@ fn slot_view(
                         return;
                     }
                     let rows = list.get_untracked();
-                    let dest = destination(&rows, pr.hwnd, x, y);
+                    let dest = destination(&rows, pr.hwnd, x, y, expanded_width());
                     drag.set(Some(Drag {
                         hwnd: pr.hwnd,
                         icon_key: w.get_untracked().icon_key,
@@ -721,8 +721,8 @@ mod tests {
         let ws = |index, n: isize| WorkspaceView { index, name: None, windows: (0..n).map(|h| win(index as isize * 10 + h)).collect(), active_window: None, kept: false };
         let rows = vec![Row { ws: ws(0, 2), device: "D".into(), active: true, start: 0, creation: false }, Row { ws: ws(1, 1), device: "D".into(), active: false, start: 0, creation: false }];
         // Over row 2's second slot (past its one window: clamped to the end).
-        assert_eq!(destination(&rows, 0, PAD + PITCH * 2.0, PAD + ROW_PITCH + 20.0), Some((1, 1)));
-        assert_eq!(destination(&rows, 0, PAD + 5.0, PAD + 5.0), Some((0, 0)));
-        assert_eq!(destination(&rows, 0, PAD, PAD + 5.0 * ROW_PITCH), None);
+        assert_eq!(destination(&rows, 0, PAD + PITCH * 2.0, PAD + ROW_PITCH + 20.0, CARD_EXPANDED), Some((1, 1)));
+        assert_eq!(destination(&rows, 0, PAD + 5.0, PAD + 5.0, CARD_EXPANDED), Some((0, 0)));
+        assert_eq!(destination(&rows, 0, PAD, PAD + 5.0 * ROW_PITCH, CARD_EXPANDED), None);
     }
 }

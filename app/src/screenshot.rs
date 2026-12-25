@@ -51,7 +51,7 @@ pub fn preview(cx: SidebarCx) -> impl IntoElement {
 
     view()
         .mt(px(CARD_GAP))
-        .w(move || px(if collapsed() { CARD_COLLAPSED } else { CARD_EXPANDED }))
+        .w(move || px(if collapsed() { CARD_COLLAPSED } else { expanded_width() }))
         .h(move || px(if collapsed() { 48.0 } else { 112.0 }))
         .flex_shrink(0.0)
         .rounded(px(12.0))
@@ -105,7 +105,7 @@ pub fn preview(cx: SidebarCx) -> impl IntoElement {
             view()
                 .absolute()
                 .top(px(-13.0))
-                .left(px((CARD_EXPANDED - 60.0) / 2.0))
+                .left(move || px((expanded_width() - 60.0) / 2.0))
                 .w(px(60.0))
                 .h(px(25.0))
                 .rounded(px(13.0))

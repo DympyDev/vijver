@@ -12,3 +12,9 @@ Choose **Left** or **Right** as the default. For example, on a pair of displays 
 Use **Show** or **Hide** to override **Settings → Sidebar** for a monitor. **Default** returns to the shared setting. If every connected screen would be hidden, Vijver keeps the main sidebar available so you can get back into Settings.
 
 Vijver saves these choices under `[displays]` and `[displays.monitors.<id>]` in config.toml. The ID comes from the Windows monitor interface when available. Moving to a different port or changing drivers may give a monitor a new ID.
+
+## Independent sidebars
+
+Choose a **Sidebar theme**, an **Expanded width** from 156 to 240 logical pixels and a **Start** state. Default follows the shared theme and startup preference. Reset returns the width to 156. The arrow folds just that sidebar for the session. Launcher and IPC collapse commands still affect every sidebar. Settings and separate popup windows use the shared theme.
+
+Choose a **Sidebar profile** to pin its widget stacks here. **Follow active** restores workspace-driven switching. Existing Windows device-name pins still work, and new pins use the monitor ID.

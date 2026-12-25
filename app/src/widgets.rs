@@ -950,9 +950,10 @@ fn icon_url(dir: &std::path::Path, manifest: &Value) -> Option<String> {
     Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
-fn set_theme_all(json: String) {
+fn set_theme_for(target: &str, json: String) {
     VIEWS.with(|v| {
-        for view in v.borrow().values() {
+        for (key, view) in v.borrow().iter() {
+            if !key.split('#').next().unwrap_or(key).ends_with(target) { continue; }
             let _ = view.set_theme_overrides(Some(&json));
         }
     });
@@ -1024,7 +1025,18 @@ fn handle_panel_req(req: PanelReq) {
     });
 }
 
-/// Keep every widget's theme in step with the shell's and listen for widget panel
+/// Deliver live theme changes only to this monitor's widget instances.
+pub fn follow_sidebar(hwnd: Signal<Option<isize>>) {
+    effect(move || {
+        let Some(h) = hwnd.get() else { return };
+        let json = theme_json(&theme());
+        spawn(async move {
+            let _ = run_on_main_thread(move || set_theme_for(&format!("@{h}"), json)).await;
+        });
+    });
+}
+
+/// Keep the panel theme in step with the shell's and listen for widget panel
 /// requests (call once, in the root).
 pub fn follow_theme() {
     let first = std::cell::Cell::new(true);
@@ -1034,7 +1046,7 @@ pub fn follow_theme() {
             return;
         }
         spawn(async move {
-            let _ = run_on_main_thread(move || set_theme_all(json)).await;
+            let _ = run_on_main_thread(move || set_theme_for("@panel", json)).await;
         });
     });
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<PanelReq>();

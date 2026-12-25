@@ -17,7 +17,7 @@ use crate::services::wallpaper::{self, Spec, WallpaperState};
 use crate::ui::theme;
 
 /// The strip: only this much of the wallpaper is ever behind the cards.
-const STRIP_WIDTH: f32 = 200.0;
+const STRIP_WIDTH: f32 = 250.0;
 
 /// A sidebar's strip: a PNG data URL (`SharedString` so every card in the sidebar shares
 /// one allocation) and its size in points (the window's coordinates).

@@ -63,7 +63,7 @@ fn inline_card(item: Item, now: Signal<i64>) -> View {
     let time = item.time;
     let ui = |content: SharedString| text(content).font_family(move || SharedString::from(theme().font)).text_size(px(13.0)).text_color(tok(|t| t.card_text));
     view()
-        .w(px(CARD_EXPANDED))
+        .w(move || px(expanded_width()))
         .p(px(12.0))
         .rounded(move || px(theme().card_radius))
         .bg(move || fade(theme().card_text, if hovered.get() { 0.14 } else { 0.1 }))

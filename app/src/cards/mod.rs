@@ -28,6 +28,7 @@ pub struct SidebarCx {
     pub display: u64,
     pub right: Signal<bool>,
     pub reserved: Signal<f32>,
+    pub progress: Signal<f32>,
     /// The display's top left corner, in screen points (popups add where the strip sits on it).
     pub origin: Signal<Point<Points>>,
 }
