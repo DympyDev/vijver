@@ -36,6 +36,45 @@ fn picker(items: impl Fn() -> Vec<(String, String)> + 'static, selected: impl Fn
     }))
 }
 
+fn brightness(id: u64) -> View {
+    use crate::services::brightness;
+    let (reply, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let control = brightness::external(id, reply);
+    let probe = control.clone();
+    let value = signal(None::<f32>);
+    let status = signal(String::new());
+    let busy = signal(false);
+    spawn(async move {
+        while let Some(result) = rx.recv().await {
+            busy.set(false);
+            match result {
+                Ok(v) => { value.set(Some(v)); status.set(String::new()); }
+                Err(e) => { value.set(None); status.set(e); }
+            }
+        }
+    });
+    view().gap(px(4.))
+        .child(heading("External brightness · DDC/CI"))
+        .child(row(control_row("Brightness", "", view().flex_row().gap(px(8.)).items_center()
+            .child(view().hide_if(move || value.get().is_none()).child(slider(200.,
+                move || value.get().unwrap_or_default(), || false, move || value.get().is_none(),
+                || fade(theme().text, 0.15), move |v| { let _ = control.send(Some(v)); })))
+            .child(pill(move || SharedString::from(if busy.get() { "Checking…" } else if value.get().is_some() { "Refresh" } else { "Detect" }),
+                false, move || {
+                    if !busy.get() { busy.set(true); let _ = probe.send(None); }
+                })))))
+        .child(ui(move || SharedString::from(status.get()), 13.).hide_if(move || status.get().is_empty()))
+}
+
+fn internal_brightness() -> View {
+    use crate::services::brightness;
+    let internal = hub::subscribe::<brightness::BrightnessState>("brightness");
+    row(control_row("Built-in brightness", "", slider(220.,
+        move || internal.get().map_or(0., |s| s.value), || false, || false,
+        || fade(theme().text, 0.15), |v| { let _ = brightness::brightness_set(v); })))
+        .hide_if(move || !internal.get().is_some_and(|s| s.available))
+}
+
 fn controls(id: u64, config: ConfigSignal) -> View {
     let monitor = move || config.with(|c| c.as_ref().map(|c| c.displays.monitor(id)).unwrap_or_default());
     let revision = hub::subscribe::<u64>("themes-revision");
@@ -60,6 +99,7 @@ fn controls(id: u64, config: ConfigSignal) -> View {
             .child(pill("Reset", false, move || save(id, "width", toml_edit::Item::None)).hide_if(move || monitor().width.is_none()))
             .child(stepper(move || monitor().width() as f64, 156., 240., 4., Some("px".into()), None,
                 move |v| save(id, "width", toml_edit::value(v as i64)))))))
+        .child(brightness(id))
         .child(heading("Sidebar theme"))
         .child(picker(move || themes.get(), move || monitor().theme.unwrap_or_default(),
             move |v| save(id, "theme", if v.is_empty() { toml_edit::Item::None } else { toml_edit::value(v) })))
@@ -102,6 +142,7 @@ pub fn page(initial: u64) -> View {
         .child(row(control_row("Default position", "", choice(options(&[("left", "Left"), ("right", "Right")]),
             move || edge_name(Some(config.get().unwrap_or_default().displays.edge)),
             |v| { std::thread::spawn(move || { let _ = crate::config::set_string("displays.edge", &v); }); }))))
+        .child(internal_brightness())
         .child(heading("Select a display"))
         .child(view().w(px(520.)).h(px(136.)).child(each(monitors, |m| m.0, move |m, _| {
             let id = m.get_untracked().0;

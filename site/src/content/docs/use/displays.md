@@ -18,3 +18,9 @@ Vijver saves these choices under `[displays]` and `[displays.monitors.<id>]` in 
 Choose a **Sidebar theme**, an **Expanded width** from 156 to 240 logical pixels and a **Start** state. Default follows the shared theme and startup preference. Reset returns the width to 156. The arrow folds just that sidebar for the session. Launcher and IPC collapse commands still affect every sidebar. Settings and separate popup windows use the shared theme.
 
 Choose a **Sidebar profile** to pin its widget stacks here. **Follow active** restores workspace-driven switching. Existing Windows device-name pins still work, and new pins use the monitor ID.
+
+## Brightness
+
+The built-in slider controls the laptop panel when Windows exposes it through WMI. For an external monitor, select its rectangle, enable DDC/CI in the monitor menu and click **Detect**. The slider appears only when the monitor reports a usable brightness range. **Refresh** reads changes made with the monitor buttons.
+
+DDC/CI depends on the monitor, cable and dock. Try a direct connection if detection fails. Vijver skips ambiguous groups with more than one physical target. Brightness changes go straight to the hardware and are never replayed on startup.

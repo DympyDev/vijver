@@ -62,6 +62,37 @@ pub fn beside(right: bool, x: f32, strip: f32, width: f32, gap: f32) -> f32 {
     if right { x - gap - width } else { x + strip + gap }
 }
 
+/// Re-enumerate on the worker making a hardware call. A cached HMONITOR can be
+/// reused by Windows for an entirely different screen after undocking.
+pub fn native(id: u64) -> Option<(windows::Win32::Graphics::Gdi::HMONITOR, String)> {
+    use windows::Win32::{Foundation::{LPARAM, RECT}, Graphics::Gdi::*, UI::WindowsAndMessaging::EDD_GET_DEVICE_INTERFACE_NAME};
+    use windows::core::{BOOL, PCWSTR};
+    struct Search { id: u64, result: Option<(HMONITOR, String)> }
+    unsafe extern "system" fn visit(h: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
+        // SAFETY: EnumDisplayMonitors is synchronous. The buffers are local
+        // and their lengths are passed through the Win32 size fields.
+        unsafe {
+            let search = &mut *(data.0 as *mut Search);
+            let mut info = MONITORINFOEXW::default();
+            info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+            if !GetMonitorInfoW(h, &mut info.monitorInfo).as_bool() { return BOOL(1); }
+            let mut device = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+            // Same identity and fallback as NSH's Windows screen enumeration.
+            let name: &[u16] = if EnumDisplayDevicesW(PCWSTR(info.szDevice.as_ptr()), 0, &mut device, EDD_GET_DEVICE_INTERFACE_NAME).as_bool()
+                && device.DeviceID[0] != 0 { &device.DeviceID } else { &info.szDevice };
+            let path = String::from_utf16_lossy(name.split(|c| *c == 0).next().unwrap_or_default());
+            if nsh_core::desktop::DisplayId::from_name(path.as_bytes()).0 == search.id {
+                search.result = Some((h, path));
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+    }
+    let mut search = Search { id, result: None };
+    unsafe { let _ = EnumDisplayMonitors(None, None, Some(visit), LPARAM(&mut search as *mut Search as isize)); }
+    search.result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

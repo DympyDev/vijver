@@ -1,7 +1,7 @@
 //! Built-in display brightness through WMI (`root\WMI`: WmiMonitorBrightness for the
 //! level, WmiMonitorBrightnessEvent for changes from the brightness keys, the Windows
 //! slider or ambient-light adaptation, WmiMonitorBrightnessMethods to set it).
-//! External monitors (DDC/CI) aren't covered.
+//! External displays use the on-demand DDC/CI worker below.
 //!
 //! Publishes `brightness` = { available, value (0–1) } and flashes the feedback card
 //! on changes Vijver didn't make itself (its own slider doesn't need the indicator).
@@ -97,6 +97,72 @@ fn start_setter() {
             }
         }
     });
+}
+
+/// One worker per open display control. Coalesce drags and release handles
+/// after every transaction, including unsupported monitors and failed writes.
+pub fn external(id: u64, reply: tokio::sync::mpsc::UnboundedSender<Result<f32, String>>) -> Sender<Option<f32>> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        while let Ok(mut level) = rx.recv() {
+            for next in rx.try_iter() { level = next; }
+            if reply.send(transaction(id, level)).is_err() { break; }
+        }
+    });
+    tx
+}
+
+fn raw_level(min: u32, max: u32, value: f32) -> Option<u32> {
+    if max <= min || !value.is_finite() { return None; }
+    Some(min + ((max-min) as f64 * value.clamp(0.,1.) as f64).round() as u32)
+}
+
+fn transaction(id: u64, level: Option<f32>) -> Result<f32, String> {
+    use windows::Win32::Devices::Display::*;
+    struct Physical(PHYSICAL_MONITOR);
+    impl Drop for Physical {
+        fn drop(&mut self) { unsafe { let _ = DestroyPhysicalMonitor(self.0.hPhysicalMonitor); } }
+    }
+    let unavailable = "DDC/CI unavailable. Check the monitor menu and cable.";
+    let (screen, _) = crate::displays::native(id).ok_or("Display disconnected")?;
+    // SAFETY: Only target an unambiguous single physical monitor. All
+    // output buffers live through their calls and the handle is owned here.
+    unsafe {
+        let mut count = 0;
+        GetNumberOfPhysicalMonitorsFromHMONITOR(screen, &mut count).map_err(|_| unavailable)?;
+        if count != 1 { return Err("Cannot target a mirrored or grouped display.".into()); }
+        let mut physical = [PHYSICAL_MONITOR::default()];
+        GetPhysicalMonitorsFromHMONITOR(screen, &mut physical).map_err(|_| unavailable)?;
+        let owner = Physical(physical[0]);
+        let h = owner.0.hPhysicalMonitor;
+        let (mut caps, mut temperatures) = (0,0);
+        if GetMonitorCapabilities(h, &mut caps, &mut temperatures) == 0 || caps & MC_CAPS_BRIGHTNESS == 0 {
+            return Err(unavailable.into());
+        }
+        let (mut min,mut current,mut max) = (0,0,0);
+        if GetMonitorBrightness(h, &mut min, &mut current, &mut max) == 0 || !(min..=max).contains(&current) || min == max {
+            return Err(unavailable.into());
+        }
+        if let Some(value) = level {
+            current = raw_level(min,max,value).ok_or(unavailable)?;
+            if SetMonitorBrightness(h, current) == 0 { return Err("Monitor rejected the brightness change.".into()); }
+        }
+        Ok((current-min) as f32 / (max-min) as f32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn brightness_respects_monitor_range_and_rejects_bad_readings() {
+        assert_eq!(raw_level(15, 215, 0.5), Some(115));
+        assert_eq!(raw_level(15, 215, -0.5), Some(15));
+        assert_eq!(raw_level(15, 215, 1.5), Some(215));
+        assert_eq!(raw_level(15, 15, 0.), None);
+        assert_eq!(raw_level(50, 0, 0.), None);
+        assert_eq!(raw_level(0, 100, f32::NAN), None);
+    }
 }
 
 pub fn brightness_set(value: f32) -> Result<(), String> {
