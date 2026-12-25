@@ -2,6 +2,16 @@
 
 What changed in each release of Vijver. See [pending changesets](versioning/.changeset/) and the [release guide](versioning/README.md). Before 1.0, minor versions can change configuration or behaviour. Patch versions contain fixes.
 
+## [0.14.0] - 2026-12-25
+
+### Added
+- Browse and run built-in and sidebar widget commands from the launcher, including commands with arguments.
+- Define custom launcher command aliases in config.toml for quick commands, widgets, Settings, profiles and themes.
+- Find and open individual Vijver Settings pages and widget settings from the launcher.
+- Search running windows by title, app or workspace and switch to them directly from the launcher. Type @ to show only windows.
+- Sidebar widgets can publish searchable launcher results and handle selections without receiving search queries.
+- Start or cancel timers, control Do not disturb and set the output volume with quick launcher commands.
+
 ## [0.13.2] - 2026-12-25
 
 ### Fixed
