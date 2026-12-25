@@ -259,6 +259,11 @@ fn plan(bundle: &Bundle, dir: &Path) -> Result<(String, Vec<(String, Vec<u8>)>)>
             super::put(&mut doc, key, toml_edit::value(id.as_str()))?;
         }
     }
+    for (path, monitor) in cfg.displays.all_monitors() {
+        if let Some(id) = monitor.theme.as_ref().and_then(|name| ids.get(&name.to_lowercase())) {
+            super::put(&mut doc, &format!("{path}.theme"), toml_edit::value(id.as_str()))?;
+        }
+    }
     // A transfer from another PC must not opt this PC into logon or PATH.
     let startup = super::current().startup;
     super::put(&mut doc, "startup.autostart", toml_edit::value(startup.autostart))?;
@@ -373,7 +378,7 @@ mod tests {
         let theme = root.join("themes/ocean.json");
         fs::write(&theme, r#"{"label":"Ocean","tokens":{}}"#).unwrap();
         fs::write(root.join("themes/child.json"), r#"{"extends":"Ocean"}"#).unwrap();
-        fs::write(paths::config_file(), "theme='Ocean' # original\n[sidebar]\ncards=['demo']\n[sidebar.profiles.Other]\ncards=['clock']\n[startup]\npath=true").unwrap();
+        fs::write(paths::config_file(), "theme='Ocean' # original\n[sidebar]\ncards=['demo']\n[sidebar.profiles.Other]\ncards=['clock']\n[displays.monitors.0000000000000001]\ntheme='ocean'\n[displays.setups.0000000000000001]\nname='Desk'\n[displays.setups.0000000000000001.monitors.0000000000000001]\ntheme='Ocean'\n[startup]\npath=true").unwrap();
         crate::widgets::set_consent("demo", Some("private-grant".into())).unwrap();
         fs::write(root.join("widgets/private.exe"), "never export").unwrap();
         let path = export().unwrap();
@@ -386,6 +391,8 @@ mod tests {
         import(&bundle).unwrap();
         let cfg = super::super::current();
         assert_eq!(cfg.theme, "ocean-import-1");
+        assert_eq!(cfg.displays.all_monitors().count(), 2);
+        assert!(cfg.displays.all_monitors().all(|(_,m)| m.theme.as_deref() == Some("ocean-import-1")));
         assert!(cfg.sidebar.profiles.contains_key("Other"));
         assert!(!cfg.startup.path);
         assert_eq!(fs::read_to_string(theme).unwrap(), "{}");

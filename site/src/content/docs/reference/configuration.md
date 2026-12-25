@@ -8,6 +8,7 @@ Settings live in `%APPDATA%\vijver`. Most changes apply as soon as you save. Res
 | Settings | What it changes in `config.toml` |
 |---|---|
 | **Appearance** | `theme`, `[appearance]` (following Windows light and dark); the theme editor writes `themes\<id>.json` |
+| **Displays** | `[displays]` (default edge), `[displays.monitors.<id>]` (per-screen preferences), `[displays.setups.<ids>]` (automatic layouts and pins) |
 | **Sidebar** | `[sidebar]` (screens, expanded at start, the widgets in each stack, profiles), `[sidebar.workspace_profiles]`, `[sidebar.monitor_profiles]`, and each widget's `[widgets.<name>]` on its own page |
 | **System** | `language`, `window_manager`, `[launcher]` (shortcut, web search, hidden apps), `[overview]` (shortcut), `[notifications]` (toasts, ignored apps), `[feedback]`, `[startup]` |
 | **Information** | `[updates]` |
@@ -96,5 +97,6 @@ prerelease = false          # also offer pre-releases
 |---|---|
 | `[widgets.<name>]` | each widget's settings: [Widgets → Settings](/use/widgets/#settings) |
 | `[sidebar.profiles.<name>]`, `[sidebar.workspace_profiles]`, `[sidebar.monitor_profiles]` | [Widgets → Profiles](/use/widgets/#profiles) |
+| `[displays]` | [Displays and automatic sidebar layouts](/use/displays/) |
 | `[appearance]` | [Themes](/use/themes/#following-windows-light-and-dark) |
 | `[updates]` | [Updates](/start/updates/) |

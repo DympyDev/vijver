@@ -55,6 +55,8 @@ pub fn App() -> impl IntoElement {
     crate::osd::follow(config);
     crate::settings::follow_autostart(config);
     crate::settings::follow_path(config);
+    let connected = computed(|| crate::displays::topology(displays().iter().map(|d| d.id.0)));
+    effect(move || crate::config::connect_displays(connected.get()));
     let screens = move || {
         let all = displays();
         let screens: Vec<_> = all.iter().map(|d| (d.id.0, d.primary)).collect();
@@ -126,11 +128,11 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
         progress: signal(if initial() && std::env::var_os("VIJVER_START_COLLAPSED").is_none() { 0. } else { 1. }),
     };
     provide_context(local);
-    let start = computed(initial);
-    let last = Cell::new(start.get_untracked());
+    let start = computed(move || (initial(), config.with(|c| c.as_ref().and_then(|c| c.displays.active.clone()))));
+    let last = std::cell::RefCell::new(start.get_untracked());
     effect(move || {
-        let expanded = start.get();
-        if last.replace(expanded) != expanded { animate_progress(local.progress, if expanded { 0. } else { 1. }); }
+        let state = start.get();
+        if last.replace(state.clone()) != state { animate_progress(local.progress, if state.0 { 0. } else { 1. }); }
     });
     let themes = hub::subscribe::<u64>("themes-revision");
     let accent = hub::subscribe::<crate::services::appmode::AccentPalette>("windows-accent");

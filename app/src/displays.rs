@@ -25,6 +25,78 @@ pub struct Monitor {
 pub struct Preferences {
     pub edge: Edge,
     pub monitors: BTreeMap<String, Monitor>,
+    pub setups: BTreeMap<String, Setup>,
+    #[serde(skip)]
+    pub active: Option<String>,
+}
+
+/// A named, editable sidebar layout for one exact set of connected monitors.
+/// Keep the base preferences intact when activating a layout.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Setup {
+    pub name: String,
+    pub enabled: bool,
+    pub monitors: BTreeMap<String, Monitor>,
+    pub pins: BTreeMap<String, String>,
+}
+
+pub fn topology(ids: impl IntoIterator<Item = u64>) -> String {
+    let mut keys: Vec<_> = ids.into_iter().map(key).collect();
+    keys.sort();
+    keys.dedup();
+    keys.join("-")
+}
+
+impl Setup {
+    fn capture(name: String, screens: &[(u64, bool, String)], cfg: &crate::config::Config) -> Self {
+        let mut setup = Self { name, enabled: true, ..Default::default() };
+        for (id, primary, device) in screens {
+            let mut monitor = cfg.displays.monitor(*id);
+            monitor.edge = Some(monitor.edge.unwrap_or(cfg.displays.edge));
+            monitor.visible = Some(cfg.displays.visible(*id, *primary, cfg.sidebar.screens == "primary"));
+            monitor.expanded = Some(monitor.expanded.unwrap_or(cfg.sidebar.expanded));
+            setup.monitors.insert(key(*id), monitor);
+            if let Some(profile) = cfg.sidebar.pinned(device) {
+                setup.pins.insert(key(*id), profile.clone());
+            }
+        }
+        setup
+    }
+}
+
+pub fn activate(mut cfg: crate::config::Config, connected: &str) -> crate::config::Config {
+    if let Some(setup) = cfg.displays.setups.get(connected).filter(|s| s.enabled) {
+        cfg.displays.active = Some(connected.into());
+        cfg.displays.monitors = setup.monitors.clone();
+        cfg.sidebar.monitor_profiles = setup.pins.clone();
+    }
+    cfg
+}
+
+pub fn write_setup(doc: &mut toml_edit::DocumentMut, id: &str, setup: &Setup) -> Result<(), String> {
+    let text = toml::to_string(setup).map_err(|e| e.to_string())?;
+    let table = text.parse::<toml_edit::DocumentMut>().map_err(|e| e.to_string())?.into_table();
+    crate::config::put(doc, &format!("displays.setups.{id}"), toml_edit::Item::Table(table))
+}
+
+pub fn save_setup(name: String, screens: Vec<(u64, bool, String)>) -> Result<(), String> {
+    let id = topology(screens.iter().map(|s| s.0));
+    crate::config::edit(move |doc| {
+        let cfg: crate::config::Config = toml::from_str(&doc.to_string()).map_err(|e| e.to_string())?;
+        if id.is_empty() || cfg.displays.setups.contains_key(&id) { return Err("This layout already exists".into()); }
+        write_setup(doc, &id, &Setup::capture(name, &screens, &cfg))
+    })
+}
+
+/// Keep links valid when a sidebar profile is renamed or deleted.
+pub fn relink(pins: &mut BTreeMap<String, String>, before: &[String], after: &[String]) {
+    let replacement = after.iter().find(|p| !before.contains(p));
+    pins.retain(|_, name| {
+        if after.contains(name) { return true; }
+        if let Some(next) = replacement { *name = next.clone(); return true; }
+        false
+    });
 }
 
 impl Monitor {
@@ -34,6 +106,13 @@ impl Monitor {
 pub fn key(id: u64) -> String { format!("{id:016x}") }
 
 impl Preferences {
+    /// Include inactive setups for diagnostics and settings transfers.
+    pub fn all_monitors(&self) -> impl Iterator<Item = (String, &Monitor)> {
+        self.monitors.iter().map(|(id, m)| (format!("displays.monitors.{id}"), m))
+            .chain(self.setups.iter().flat_map(|(set, setup)| setup.monitors.iter()
+                .map(move |(id, m)| (format!("displays.setups.{set}.monitors.{id}"), m))))
+    }
+
     pub fn monitor(&self, id: u64) -> Monitor {
         self.monitors.get(&key(id)).cloned().unwrap_or_default()
     }
@@ -97,6 +176,34 @@ pub fn native(id: u64) -> Option<(windows::Win32::Graphics::Gdi::HMONITOR, Strin
 mod tests {
     use super::*;
     #[test]
+    fn docking_selects_exact_sets_without_mutating_the_base() {
+        let mut base = crate::config::Config::default();
+        let laptop = topology([7]);
+        let dock = topology([8, 7]);
+        assert_eq!(dock, topology([7, 8, 7]));
+        let mut single = Setup::capture("Travel".into(), &[(7,true,key(7))], &base);
+        single.monitors.get_mut(&key(7)).unwrap().expanded = Some(false);
+        let mut desktop = Setup::capture("Desk".into(), &[(8,false,key(8)),(7,true,key(7))], &base);
+        desktop.monitors.get_mut(&key(7)).unwrap().edge = Some(Edge::Right);
+        desktop.pins.insert(key(8), "Default".into());
+        let mut doc = toml_edit::DocumentMut::new();
+        write_setup(&mut doc, &dock, &desktop).unwrap();
+        write_setup(&mut doc, &laptop, &single).unwrap();
+        base = crate::config::validate(&doc.to_string()).unwrap();
+        let active = activate(base.clone(), &dock);
+        assert!(active.displays.right(7));
+        assert_eq!(active.sidebar.pinned(&key(8)).unwrap(), "Default");
+        assert_eq!(activate(base.clone(), &laptop).displays.monitor(7).expanded, Some(false));
+        assert_eq!(activate(base.clone(), &topology([7,8,9])), base);
+        base.displays.setups.get_mut(&dock).unwrap().enabled = false;
+        assert_eq!(activate(base.clone(), &dock), base);
+        relink(&mut desktop.pins, &["Default".into()], &["Focus".into()]);
+        assert_eq!(desktop.pins[&key(8)], "Focus");
+        relink(&mut desktop.pins, &["Focus".into()], &[]);
+        assert!(desktop.pins.is_empty());
+    }
+
+    #[test]
     fn overrides_follow_ids_and_disconnection_cannot_hide_every_bar() {
         let mut c = crate::config::Config::default();
         assert!(!c.displays.right(7));
@@ -118,7 +225,7 @@ mod tests {
         assert_eq!(p.monitor(2).width(), crate::ui::CARD_EXPANDED);
         assert!(p.monitor(2).theme.is_none());
         for invalid in ["theme='../x'", "width=0", "width=300"] {
-            assert!(crate::config::validate(&format!("[displays.monitors.test]\n{invalid}")).is_err());
+            assert!(crate::config::validate(&format!("[displays.monitors.0000000000000001]\n{invalid}")).is_err());
         }
     }
 

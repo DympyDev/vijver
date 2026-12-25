@@ -493,7 +493,19 @@ pub fn validate(text: &str) -> Result<Config, String> {
     for (key, id) in [("theme", &c.theme), ("appearance.light", &c.appearance.light), ("appearance.dark", &c.appearance.dark)] {
         if !safe_name(id) { return Err(format!("{key} must name a theme, without a path.")); }
     }
-    for m in c.displays.monitors.values() {
+    for (id, setup) in &c.displays.setups {
+        let keys: Vec<_> = setup.monitors.keys().cloned().collect();
+        if setup.name.trim().is_empty() || setup.name.chars().count() > 64 || keys.is_empty()
+            || keys.iter().any(|k| k.len() != 16 || u64::from_str_radix(k, 16).is_err())
+            || keys.join("-") != *id
+            || setup.pins.iter().any(|(key, name)| !setup.monitors.contains_key(key) || !s.profile_names().contains(name)) {
+            return Err(format!("Check display layout {id}, its monitor IDs and sidebar profiles."));
+        }
+    }
+    if c.displays.monitors.keys().any(|k| k.len() != 16 || u64::from_str_radix(k, 16).is_err()) {
+        return Err("Check the monitor IDs in displays.monitors.".into());
+    }
+    for (_, m) in c.displays.all_monitors() {
         if m.theme.as_ref().is_some_and(|id| !safe_name(id)) { return Err("Choose a display theme without a path.".into()); }
         if m.width.is_some_and(|w| !(156..=240).contains(&w)) { return Err("Display widths must be 156–240.".into()); }
     }
@@ -638,15 +650,31 @@ pub fn reload() {
     let _ = publish_result(result);
 }
 
+fn connected() -> String { hub::get::<String>("display-set").unwrap_or_default() }
+
+fn publish_active(base: Config) {
+    let next = crate::displays::activate(base, &connected());
+    if hub::get::<Config>("config").as_ref() != Some(&next) {
+        hub::publish("config", &next);
+    }
+}
+
+/// Display events only change the effective snapshot. No config file rewrite,
+/// no filesystem watcher feedback and no loss of the last valid configuration.
+pub fn connect_displays(ids: String) {
+    let _guard = EDIT_LOCK.lock().unwrap();
+    if connected() == ids { return; }
+    hub::publish("display-set", &ids);
+    if let Some(base) = hub::get::<Config>("base-config") { publish_active(base); }
+}
+
 /// An unreadable or invalid file never replaces the last good snapshot. With no
 /// snapshot yet the UI has defaults, but PATH and autostart wait for a valid file.
 fn publish_result(result: Result<Config, String>) -> Result<(), String> {
     match result {
         Ok(next) => {
-            if hub::get::<Config>("config").as_ref() != Some(&next) {
-                log::info!("config reloaded");
-                hub::publish("config", &next);
-            }
+            hub::publish("base-config", &next);
+            publish_active(next);
             hub::publish("config-error", &String::new());
             Ok(())
         }
@@ -731,8 +759,21 @@ pub fn change_profiles(f: impl FnOnce(&SidebarConfig) -> Option<SidebarConfig>) 
     edit(|doc| {
         // Compute the change from the same file snapshot we will overwrite,
         // under EDIT_LOCK, including edits the watcher hasn't delivered yet.
-        let now = toml::from_str::<Config>(&doc.to_string()).map_err(|e| e.to_string())?.sidebar;
-        let Some(s) = f(&now) else { return Ok(()) };
+        let base = toml::from_str::<Config>(&doc.to_string()).map_err(|e| e.to_string())?;
+        let effective = crate::displays::activate(base.clone(), &connected());
+        let now = effective.sidebar;
+        let Some(mut s) = f(&now) else { return Ok(()) };
+        let (before, after) = (now.profile_names(), s.profile_names());
+        for (id, setup) in &base.displays.setups {
+            let mut revised = setup.clone();
+            if effective.displays.active.as_ref() == Some(id) {
+                revised.pins = s.monitor_profiles.clone();
+                s.monitor_profiles = base.sidebar.monitor_profiles.clone();
+                crate::displays::relink(&mut s.monitor_profiles, &before, &after);
+            }
+            crate::displays::relink(&mut revised.pins, &before, &after);
+            if revised != *setup { crate::displays::write_setup(doc, id, &revised)?; }
+        }
         if s.profile != now.profile {
             log::info!("sidebar profile: {}", s.profile);
         }
@@ -935,6 +976,38 @@ mod tests {
         assert_eq!(std::fs::read_to_string(paths::config_file()).unwrap(), INITIAL);
         assert_eq!(current(), good);
         assert!(validate("theme='missing-but-installable'\n[overview]\nhotkey=''").is_ok());
+    }
+
+    #[test]
+    fn switching_display_sets_is_read_only_and_profile_edits_stay_scoped() {
+        use crate::displays::{key, save_setup};
+        if !in_private_process() { return; }
+        prepare(&paths::config_dir()).unwrap();
+        reload();
+        let id = key(1);
+        connect_displays(id.clone());
+        change_profiles(|s| Some(s.created(Some("Work")))).unwrap();
+        change_profiles(|s| s.pin(&id, Some("Work"))).unwrap();
+        save_setup("Desk".into(), vec![(1, true, id.clone())]).unwrap();
+        assert_eq!(current().displays.active.as_ref(), Some(&id));
+        change_profiles(|s| s.pin(&id, Some("Default"))).unwrap();
+        let edge = format!("displays.setups.{id}.monitors.{id}.edge");
+        set_string(&edge, "right").unwrap();
+        assert!(current().displays.right(1));
+        assert_eq!(current().sidebar.pinned(&id).unwrap(), "Default");
+        let text = std::fs::read_to_string(paths::config_file()).unwrap();
+        connect_displays(format!("{id}-{}", key(2)));
+        assert!(!current().displays.right(1));
+        assert_eq!(current().sidebar.pinned(&id).unwrap(), "Work");
+        assert_eq!(std::fs::read_to_string(paths::config_file()).unwrap(), text);
+        change_profiles(|s| s.renamed("Default", "Home")).unwrap();
+        connect_displays(id.clone());
+        assert_eq!(current().sidebar.pinned(&id).unwrap(), "Home");
+        set_value(&edge, toml_edit::Item::None).unwrap();
+        assert!(!current().displays.right(1));
+        set_value(&format!("displays.setups.{id}"), toml_edit::Item::None).unwrap();
+        assert!(current().displays.active.is_none());
+        assert_eq!(current().sidebar.pinned(&id).unwrap(), "Work");
     }
 
     #[test]

@@ -209,7 +209,7 @@ fn assets(c: &config::Config) -> Status {
     let mut missing = std::collections::BTreeSet::new();
     let themes = crate::theme::available();
     let active = if c.appearance.follow_windows { vec![&c.appearance.light, &c.appearance.dark] } else { vec![&c.theme] };
-    for name in active {
+    for name in active.into_iter().chain(c.displays.all_monitors().filter_map(|(_, m)| m.theme.as_ref())) {
         if !themes.iter().any(|(id, _)| id == name || (id.eq_ignore_ascii_case(name) && paths::config_dir().join("themes").join(format!("{name}.json")).is_file())) { missing.insert(format!("Theme · {name}")); }
     }
     let s = &c.sidebar;

@@ -5,8 +5,10 @@ use nsh_core::element::desktop::displays;
 use nsh_core::prelude::*;
 
 fn save(id: u64, field: &'static str, value: toml_edit::Item) {
+    let active = crate::config::with(|c| c.displays.active.clone());
     std::thread::spawn(move || {
-        let path = format!("displays.monitors.{}.{field}", key(id));
+        let prefix = active.map(|s| format!("displays.setups.{s}")).unwrap_or_else(|| "displays".into());
+        let path = format!("{prefix}.monitors.{}.{field}", key(id));
         if let Err(e) = crate::config::set_value(&path, value) { log::warn!("display: {e}"); }
     });
 }
@@ -189,6 +191,52 @@ fn controls(id: u64, config: ConfigSignal, message: Signal<String>) -> View {
         }))
 }
 
+fn setups(config: ConfigSignal) -> View {
+    let connected = computed(|| crate::displays::topology(displays().iter().map(|d| d.id.0)));
+    let layout = move || config.with(|cfg| cfg.as_ref()?.displays.setups.get(&connected.get()).cloned());
+    let error = signal(String::new());
+    let save_layout = move |name: String| {
+        let name = name.trim().to_owned();
+        if name.is_empty() || name.chars().count() > 64 {
+            error.set("Choose a name of 1–64 characters.".into());
+            return;
+        }
+        let screens = displays().iter().map(|d| {
+            let id = d.id.0;
+            let device = crate::ipc::sidebars().iter().find(|cx| cx.display == id)
+                .and_then(|cx| cx.monitor.get_untracked()).unwrap_or_else(|| key(id));
+            (id, d.primary, device)
+        }).collect();
+        error.set(String::new());
+        spawn(async move {
+            if let Ok(Err(e)) = blocking(move || crate::displays::save_setup(name, screens)).await { error.set(e); }
+        });
+    };
+    view().gap(px(5.))
+        .child(heading("Automatic sidebar layout"))
+        .child(when(move || layout().is_none(), move || {
+            field(String::new, "Name this setup and press Enter to save", save_layout)
+        }))
+        .child(when(move || layout().is_some(), move || {
+            view().gap(px(4.))
+                .child(ui(move || SharedString::from(layout().map(|s| s.name).unwrap_or_default()), 15.).number_of_lines(1))
+                .child(row(control_row("When connected", "", choice(options(&[("on", "Automatic"), ("off", "Off")]),
+                    move || if layout().is_some_and(|s| s.enabled) { "on".into() } else { "off".into() },
+                    move |v| {
+                        let path = format!("displays.setups.{}.enabled", connected.get());
+                        std::thread::spawn(move || { let _ = crate::config::set_value(&path, toml_edit::value(v == "on")); });
+                    }))))
+                .child(ui(move || SharedString::from(if layout().is_some_and(|s| s.enabled) {
+                    "Edits below apply only to this set of connected displays."
+                } else { "Using shared preferences. Turn on Automatic to restore this layout." }), 13.).opacity(0.75))
+                .child(quiet_button("Forget saved layout", true, move || {
+                    let path = format!("displays.setups.{}", connected.get());
+                    std::thread::spawn(move || { let _ = crate::config::set_value(&path, toml_edit::Item::None); });
+                }))
+        }))
+        .child(ui(move || SharedString::from(error.get()), 13.).hide_if(move || error.get().is_empty()))
+}
+
 pub fn page(initial: u64) -> View {
     let config = hub::subscribe::<Config>("config");
     let (initial, status) = RETURN_TO.with(|r| r.take()).unwrap_or((initial, String::new()));
@@ -217,6 +265,7 @@ pub fn page(initial: u64) -> View {
             move || edge_name(Some(config.get().unwrap_or_default().displays.edge)),
             |v| { std::thread::spawn(move || { let _ = crate::config::set_string("displays.edge", &v); }); }))))
         .child(internal_brightness())
+        .child(setups(config))
         .child(heading("Select a display"))
         .child(view().w(px(520.)).h(px(136.)).child(each(monitors, |m| m.0, move |m, _| {
             let id = m.get_untracked().0;
