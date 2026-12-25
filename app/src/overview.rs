@@ -1,4 +1,4 @@
-//! The workspace overview: every workspace of the screen you're working on at once, a
+//! The workspace overview: workspaces from all monitors in one window, a
 //! row each, its windows as live pictures in the window manager's order. Opened with
 //! `[overview] hotkey` (Win+Shift+Tab by default), from the minimap's peek, or with
 //! `vijver ipc overview`. Click a window to go to it, a workspace's name to switch to
@@ -13,6 +13,8 @@
 //! picture (a minimised window).
 
 mod actions;
+mod rows;
+use rows::{Row, RowKey};
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -184,7 +186,7 @@ fn act(what: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'stat
 /// What the keyboard has selected: a window, or (`win: None`) a workspace's name.
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Sel {
-    ws: usize,
+    ws: RowKey,
     win: Option<isize>,
 }
 
@@ -193,7 +195,7 @@ struct Sel {
 #[derive(Clone, Copy, PartialEq)]
 struct Press {
     hwnd: isize,
-    ws: usize,
+    ws: RowKey,
     x: f32,
     y: f32,
 }
@@ -202,7 +204,7 @@ struct Press {
 /// (without the dragged one), and the drop marker (page points).
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Dest {
-    ws: usize,
+    ws: RowKey,
     slot: usize,
     x: f32,
     top: f32,
@@ -212,7 +214,7 @@ struct Dest {
 #[derive(Clone, PartialEq)]
 struct Drag {
     hwnd: isize,
-    from: usize,
+    from: RowKey,
     dest: Option<Dest>,
 }
 
@@ -226,7 +228,7 @@ struct Geo {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct RowGeo {
-    ws: usize,
+    ws: RowKey,
     top: f32,
     height: f32,
     /// Where its windows start (after the name).
@@ -236,7 +238,7 @@ struct RowGeo {
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct ThumbGeo {
     hwnd: isize,
-    ws: usize,
+    ws: RowKey,
     left: f32,
     right: f32,
 }
@@ -246,8 +248,8 @@ const DRAG_START: f32 = 8.0;
 
 thread_local! {
     /// The rows' and the tiled windows' element refs, for measuring at a drag's start.
-    static ROW_REFS: std::cell::RefCell<Vec<(usize, ElementRef)>> = const { std::cell::RefCell::new(Vec::new()) };
-    static THUMB_REFS: std::cell::RefCell<Vec<(isize, usize, ElementRef)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ROW_REFS: std::cell::RefCell<Vec<(RowKey, ElementRef)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static THUMB_REFS: std::cell::RefCell<Vec<(isize, RowKey, ElementRef)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Measure every row and tiled window (all asked at once, then collected) into `geo`.
@@ -275,6 +277,9 @@ fn measure(geo: Signal<Option<Geo>>) {
 /// slot among that row's other tiled windows left of the pointer.
 fn destination(geo: &Geo, hwnd: isize, x: f32, y: f32) -> Option<Dest> {
     let row = geo.rows.iter().find(|r| y >= r.top - ROW_GAP / 2.0 && y < r.top + r.height + ROW_GAP / 2.0)?;
+    // Workspace drags only address the source monitor. Moving to a
+    // different screen uses the directional actions instead.
+    if own_slot(geo, hwnd)?.0.display != row.ws.display { return None; }
     let others: Vec<&ThumbGeo> = geo.thumbs.iter().filter(|t| t.ws == row.ws && t.hwnd != hwnd).collect();
     let slot = others.iter().filter(|t| (t.left + t.right) / 2.0 < x).count();
     let marker = match (slot, others.first()) {
@@ -286,7 +291,7 @@ fn destination(geo: &Geo, hwnd: isize, x: f32, y: f32) -> Option<Dest> {
 }
 
 /// Window `hwnd`'s own slot in its row (where dropping it changes nothing).
-fn own_slot(geo: &Geo, hwnd: isize) -> Option<(usize, usize)> {
+fn own_slot(geo: &Geo, hwnd: isize) -> Option<(RowKey, usize)> {
     let me = geo.thumbs.iter().find(|t| t.hwnd == hwnd)?;
     let slot = geo.thumbs.iter().filter(|t| t.ws == me.ws && t.hwnd != hwnd && t.left < me.left).count();
     Some((me.ws, slot))
@@ -305,80 +310,45 @@ struct Ctx {
 fn overview(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
     let workspaces = hub::subscribe::<WorkspacesState>("workspaces");
     let device = cx.monitor.get_untracked();
-    let monitor = {
-        let device = device.clone();
-        move || {
-            let s = workspaces.get()?;
-            s.monitors.iter().find(|m| Some(&m.device) == device.as_ref()).or(s.monitors.first()).cloned()
-        }
-    };
-    let desktops = move || workspaces.get().is_some_and(|s| s.manager == "windows");
-    // As the minimap lists them: those with windows, those that stay while empty, and
-    // the one in view.
-    let rows = {
-        let monitor = monitor.clone();
-        move || {
-            monitor()
-                .map(|m| m.workspaces.into_iter().filter(|w| !w.windows.is_empty() || w.kept || w.index == m.active).collect::<Vec<_>>())
-                .unwrap_or_default()
-        }
-    };
-    let active = {
-        let monitor = monitor.clone();
-        move || monitor().map(|m| m.active)
-    };
-    let row_h = {
-        let rows = rows.clone();
-        move || {
-            let n = rows().len().max(1) as f32;
-            ((size.height.0 - 2.0 * MARGIN - (n - 1.0) * ROW_GAP) / n).clamp(MIN_ROW, MAX_ROW)
-        }
-    };
-    let ctx = Ctx { selected: signal(None), press: signal(None), drag: signal(None), geo: signal(None), row_h: computed(row_h) };
+    let rows = computed(move || rows::collect(workspaces.get().unwrap_or_default(), device.as_deref()));
+    let desktops = move || workspaces.with(|s| s.as_ref().is_some_and(|s| s.manager == "windows"));
+    let row_h = computed(move || {
+        let n = rows.with(|rows| rows.len().max(1)) as f32;
+        ((size.height.0 - 2.0 * MARGIN - (n - 1.0) * ROW_GAP) / n).clamp(MIN_ROW, MAX_ROW)
+    });
+    let ctx = Ctx { selected: signal(None), press: signal(None), drag: signal(None), geo: signal(None), row_h };
     ROW_REFS.with(|r| r.borrow_mut().clear());
     THUMB_REFS.with(|r| r.borrow_mut().clear());
-
-    // The keyboard starts on the window you were last in, on the workspace in view.
-    {
-        let monitor = monitor.clone();
-        effect(move || {
-            let Some(m) = monitor() else { return };
-            if ctx.selected.get_untracked().is_some() {
-                return;
-            }
-            let ws = m.workspaces.iter().find(|w| w.index == m.active);
-            let win = ws.and_then(|w| w.active_window.filter(|h| w.windows.iter().any(|v| v.hwnd == *h)).or(w.windows.first().map(|v| v.hwnd)));
-            ctx.selected.set(Some(Sel { ws: m.active, win }));
-        });
-    }
-    // Left and right along a row (its name is the leftmost stop), up and down between
-    // rows keeping the column, Enter to go.
-    let nav = {
-        let rows = rows.clone();
-        move |dx: i32, dy: i32| {
-            let rows = untracked(&rows);
-            if rows.is_empty() {
-                return;
-            }
-            let (mut r, mut c) = ctx
-                .selected
-                .get_untracked()
-                .and_then(|s| {
-                    let r = rows.iter().position(|w| w.index == s.ws)?;
-                    let c = s.win.and_then(|h| rows[r].windows.iter().position(|v| v.hwnd == h)).map_or(-1, |i| i as i32);
-                    Some((r as i32, c))
-                })
-                .unwrap_or((0, -1));
-            if dy != 0 {
-                r = (r + dy).clamp(0, rows.len() as i32 - 1);
-                c = c.min(rows[r as usize].windows.len() as i32 - 1);
-            }
-            if dx != 0 {
-                c = (c + dx).clamp(-1, rows[r as usize].windows.len() as i32 - 1);
-            }
-            let row = &rows[r as usize];
-            ctx.selected.set(Some(Sel { ws: row.index, win: (c >= 0).then(|| row.windows[c as usize].hwnd) }));
+    let viewport = element_ref();
+    effect(move || {
+        let old = ctx.selected.get_untracked();
+        let next = rows.with(|list| rows::select(list, old));
+        if next != old { ctx.selected.set(next); }
+        // A hotplug or membership change invalidates measured drop targets.
+        if ctx.drag.get_untracked().is_some() {
+            ctx.drag.set(None);
+            ctx.press.set(None);
         }
+    });
+    // Keyboard navigation crosses monitor groups, including off-screen rows.
+    let nav = move |dx: i32, dy: i32| {
+        rows.with_untracked(|list| {
+            let Some(s) = ctx.selected.get_untracked() else { return };
+            let Some(pos) = list.iter().position(|row| row.key == s.ws) else { return };
+            let col = s.win.and_then(|h| list[pos].workspace.windows.iter().position(|v| v.hwnd == h))
+                .map_or(-1, |i| i as i32);
+            let r = (pos as i32 + dy).clamp(0, list.len() as i32 - 1) as usize;
+            let row = &list[r];
+            let windows = &row.workspace.windows;
+            let c = (col + dx).clamp(-1, windows.len() as i32 - 1);
+            ctx.selected.set(Some(Sel { ws: row.key, win: windows.get(c as usize).map(|w| w.hwnd) }));
+            if dy != 0 {
+                let h = row_h.get_untracked();
+                let centre = r as f32 * (h + ROW_GAP) + h / 2.;
+                let y = (centre - (size.height.0 - MARGIN) / 2.).max(0.);
+                viewport.scroll_to(Point { x: px(0.), y: px(y) }, false);
+            }
+        });
     };
     let keys = KeyOptions { when: When::Always, ..Default::default() };
     {
@@ -395,12 +365,12 @@ fn overview(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
     }
     on_key_with("down", keys.clone(), move |_| nav(0, 1));
     {
-        let device = device.clone().unwrap_or_default();
         on_key_with("enter", keys, move |_| match ctx.selected.get_untracked() {
             Some(Sel { win: Some(h), .. }) => act("focusing a window", move || wm::focus_window(h).map(|_| ())),
             Some(Sel { ws, win: None }) => {
-                let device = device.clone();
-                act("switching workspace", move || wm::focus_workspace(&device, ws));
+                if let Some(device) = rows.with_untracked(|list| list.iter().find(|r| r.key == ws).map(|r| r.device.clone())) {
+                    act("switching workspace", move || wm::focus_workspace(&device, ws.index));
+                }
             }
             None => {}
         });
@@ -423,8 +393,7 @@ fn overview(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
         }
     });
 
-    let device = device.unwrap_or_default();
-    let list = each(rows, |w: &WorkspaceView| w.index, move |w, _| workspace_row(w, device.clone(), active.clone(), desktops, ctx).into_element());
+    let list = each(move || rows.get(), |r: &Row| r.key, move |row, _| workspace_row(row, desktops, ctx).into_element());
     // A dragged window: no picture riding under the pointer (Windows draws the
     // thumbnails above everything else in the window, so it would vanish over them);
     // the window's own picture dims, the row it would go to lights up, and a marker
@@ -440,7 +409,7 @@ fn overview(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
             fade(t.el.overlay_tint, t.overlay_dim)
         }))
         .child(
-            scroll().absolute().top(px(MARGIN)).bottom(px(0.)).left(px(0.)).right(px(0.)).child(
+            scroll().element_ref(&viewport).absolute().top(px(MARGIN)).bottom(px(0.)).left(px(0.)).right(px(0.)).child(
                 // A click outside the rows' content closes it.
                 view().min_h(px(size.height.0 - MARGIN)).px(px(MARGIN)).pb(px(MARGIN)).gap(px(ROW_GAP)).justify_center().on_press(hide).child(list),
             ),
@@ -462,32 +431,31 @@ fn overview(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
 }
 
 fn workspace_row(
-    w: ReadSignal<WorkspaceView>,
-    device: String,
-    active: impl Fn() -> Option<usize> + Clone + 'static,
+    w: ReadSignal<Row>,
     desktops: impl Fn() -> bool + Copy + 'static,
     ctx: Ctx,
 ) -> View {
-    let index = w.get_untracked().index;
-    let is_active = move || active() == Some(index);
+    let index = w.get_untracked().key;
+    let device = w.get_untracked().device;
+    let is_active = move || w.with(|r| r.active);
     let (a1, a2) = (is_active.clone(), is_active.clone());
     let selected = move || ctx.selected.get() == Some(Sel { ws: index, win: None });
     let target = move || ctx.drag.with(|d| d.as_ref().is_some_and(|d| d.dest.is_some_and(|t| t.ws == index)));
     let name = move || {
-        let ws = w.get();
+        let ws = w.get().workspace;
         let noun = if desktops() { "Desktop" } else { "Workspace" };
         SharedString::from(ws.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| format!("{noun} {}", ws.index + 1)))
     };
     let count = move || {
-        let n = w.get().windows.len();
+        let n = w.get().workspace.windows.len();
         SharedString::from(match n {
             0 => "No windows".to_string(),
             1 => "1 window".to_string(),
             n => format!("{n} windows"),
         })
     };
-    let windows = move || w.get().windows;
-    let last = move || w.get().active_window;
+    let windows = move || w.get().workspace.windows;
+    let last = move || w.get().workspace.active_window;
     let row_ref = element_ref();
     ROW_REFS.with(|r| r.borrow_mut().push((index, row_ref.clone())));
     cleanup(move || ROW_REFS.with(|r| r.borrow_mut().retain(|(ws, _)| *ws != index)));
@@ -512,7 +480,7 @@ fn workspace_row(
                 .hover(|s| s.bg(move || fade(theme().text, 0.14)))
                 .on_press(move || {
                     let device = device.clone();
-                    act("switching workspace", move || wm::focus_workspace(&device, index));
+                    act("switching workspace", move || wm::focus_workspace(&device, index.index));
                 })
                 .child(
                     view()
@@ -522,6 +490,8 @@ fn workspace_row(
                         .child(view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(move || if a2() { theme().accent } else { Rgba { a: 0.0, ..theme().accent } }))
                         .child(text_in(17.0, FontWeight::MEDIUM)(text(name)).flex_shrink(1.0).number_of_lines(1)),
                 )
+                .child(text_in(12.0, FontWeight::MEDIUM)(text(move || SharedString::from(w.get().label)))
+                    .pl(px(14.)).number_of_lines(1).opacity(0.8).hide_if(move || w.with(|r| r.label.is_empty())))
                 .child(text_in(12.0, FontWeight::NORMAL)(text(count)).pl(px(14.0)).opacity(0.6)),
         )
         .child(
@@ -531,7 +501,7 @@ fn workspace_row(
         )
 }
 
-fn thumb(v: ReadSignal<WindowView>, ws: usize, ctx: Ctx, last: impl Fn() -> Option<isize> + Copy + 'static) -> View {
+fn thumb(v: ReadSignal<WindowView>, ws: RowKey, ctx: Ctx, last: impl Fn() -> Option<isize> + Copy + 'static) -> View {
     let hwnd = v.get_untracked().hwnd;
     let floating = v.get_untracked().floating;
     // The window's own proportions (its visible frame), within reason.
@@ -603,16 +573,16 @@ fn thumb(v: ReadSignal<WindowView>, ws: usize, ctx: Ctx, last: impl Fn() -> Opti
                     match d.dest.filter(|t| e.phase == TouchPhase::End && own != Some((t.ws, t.slot))) {
                         None => ctx.drag.set(None),
                         Some(t) if std::env::var_os("VIJVER_DRY_MOVES").is_some() => {
-                            log::info!("overview (dry run): move window {hwnd} from workspace {} to {} slot {}", d.from + 1, t.ws + 1, t.slot);
+                            log::info!("overview (dry run): move window {hwnd} from workspace {} to {} slot {}", d.from.index + 1, t.ws.index + 1, t.slot);
                             ctx.drag.set(None);
                         }
                         Some(t) => {
                             // It stays open: the window shows up in its new place.
                             spawn(async move {
-                                match blocking(move || wm::move_window(hwnd, t.ws, t.slot)).await {
+                                match blocking(move || wm::move_window(hwnd, t.ws.index, t.slot)).await {
                                     Ok(Err(e)) => log::warn!("overview: moving a window: {e}"),
                                     Err(e) => log::warn!("overview: moving a window: {e}"),
-                                    Ok(Ok(())) => log::info!("overview: moved window {hwnd} from workspace {} to {} slot {}", d.from + 1, t.ws + 1, t.slot),
+                                    Ok(Ok(())) => log::info!("overview: moved window {hwnd} from workspace {} to {} slot {}", d.from.index + 1, t.ws.index + 1, t.slot),
                                 }
                                 ctx.drag.set(None);
                             });
@@ -659,4 +629,22 @@ fn thumb(v: ReadSignal<WindowView>, ws: usize, ctx: Ctx, last: impl Fn() -> Opti
                 ))
                 .child(text_in(12.0, FontWeight::NORMAL)(text(move || SharedString::from(v.get().title))).flex_1().flex_shrink(1.0).number_of_lines(1).opacity(0.85)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_never_interprets_a_different_display_as_a_local_workspace() {
+        let local = RowKey { display: 11, index: 0 };
+        let other = RowKey { display: 22, index: 0 };
+        let mut geo = Geo {
+            rows: vec![RowGeo { ws: other, top: 0., height: 100., start: 20. }],
+            thumbs: vec![ThumbGeo { hwnd: 9, ws: local, left: 20., right: 80. }],
+        };
+        assert_eq!(destination(&geo, 9, 40., 20.), None);
+        geo.rows[0].ws = RowKey { display: 11, index: 1 };
+        assert_eq!(destination(&geo, 9, 40., 20.).unwrap().ws, geo.rows[0].ws);
+    }
 }

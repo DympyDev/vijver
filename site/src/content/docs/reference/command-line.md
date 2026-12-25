@@ -30,7 +30,7 @@ vijver ipc app quit
 | `panel` | open or close a panel beside that sidebar |
 | `settings` | open Settings, optionally on a page |
 | `launcher` | the launcher (Alt+Space by default) |
-| `overview` | every workspace of the screen you're working on ([the overview](/use/window-managers/#the-overview), Win+Shift+Tab by default) |
+| `overview` | workspace rows from all screens ([the overview](/use/window-managers/#the-overview), Win+Shift+Tab by default) |
 | `volume`, `media` | the default output and input, and whatever is playing |
 | `feedback` | show an indicator without changing anything |
 | `widget` | a widget's command (below); `vijver ipc widget <id>` lists the widget's commands |

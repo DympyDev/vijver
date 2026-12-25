@@ -5,7 +5,7 @@
 //!   vijver ipc volume increase|decrease|muteOutput|muteInput
 //!   vijver ipc media playPause|next|previous
 //!   vijver ipc launcher toggle|show|hide
-//!   vijver ipc overview toggle|show|hide   (every workspace of the focused screen)
+//!   vijver ipc overview toggle|show|hide   (workspace rows from all screens)
 //!   vijver ipc theme set <id>   (while following Windows: the current mode's theme)
 //!   vijver ipc config reload
 //!   vijver ipc notifications clear
