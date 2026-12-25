@@ -15,6 +15,17 @@ description: Start apps, search files, calculate and run commands from the keybo
 - **Web search** for anything else, with the search engine in **Settings → System → Web search** (`[launcher] search_url`, where `{query}` stands for what you typed).
 - **Files and folders**, from three letters on, below the apps. Start with `/` for files only.
 
+## Quick commands
+
+Type a command and press Enter to apply it.
+
+| Input | Effect |
+|---|---|
+| `timer 15` | Start a 15-minute timer. Accepts 0.1 to 1440 minutes. |
+| `timer cancel` | Cancel the timer. |
+| `dnd on` or `dnd off` | Turn Do not disturb on or off. |
+| `volume 50` or `volume 50%` | Set the default audio output to 50%. Accepts whole numbers from 0 to 100. |
+
 ## Widget commands
 
 Type `widget` to browse Stopwatch, Quick toggles and the commands declared by widgets running in your sidebar. Search by name or enter `widget <id> <command> [arguments]`. For example, `widget stopwatch label Project A` labels the stopwatch and `widget stopwatch timer cancel` cancels a timer.

@@ -15,6 +15,7 @@
 pub mod search;
 mod windows_list;
 mod widget_commands;
+mod quick;
 
 use std::cell::Cell;
 
@@ -170,6 +171,7 @@ enum Kind {
     Application,
     Window,
     Widget,
+    Quick,
     Command,
     Calculator,
     WebSearch,
@@ -185,6 +187,7 @@ impl Kind {
             Kind::Application => "Application",
             Kind::Window => "Window",
             Kind::Widget => "Widget command",
+            Kind::Quick => "Quick command",
             Kind::Command => "Command",
             Kind::Calculator => "Calculator",
             Kind::WebSearch => "Web search",
@@ -199,7 +202,7 @@ impl Kind {
             Kind::Window => "Switch to window",
             Kind::Calculator => "Copy result",
             Kind::WebSearch => "Search",
-            Kind::Command | Kind::Widget => "Run",
+            Kind::Command | Kind::Widget | Kind::Quick => "Run",
             Kind::More => "Show",
         }
     }
@@ -210,6 +213,7 @@ enum Action {
     App(String),
     Window(isize),
     Widget { id: String, command: String, args: Vec<String> },
+    Volume(u8),
     System(&'static str),
     ToggleSidebar,
     OpenConfig,
@@ -340,7 +344,7 @@ struct Sources<'a> {
 /// no file search.
 fn file_query(query: &str) -> Option<String> {
     let q = query.trim();
-    if q.starts_with('@') || widget_commands::explicit(q) {
+    if q.starts_with('@') || widget_commands::explicit(q) || quick::parse(q).is_some() {
         return None;
     }
     if let Some(rest) = q.strip_prefix('/') {
@@ -369,6 +373,9 @@ fn file_item(hit: &crate::services::files::FileHit) -> Item {
 fn sections(query: &str, src: &Sources) -> Vec<(&'static str, Vec<Item>)> {
     let Sources { apps, windows, commands, history, search_url, hidden, show_hidden, files } = *src;
     let q = query.trim();
+    if let Some(item) = quick::parse(q) {
+        return vec![("Quick commands", vec![item])];
+    }
     if widget_commands::explicit(q) {
         let hits = widget_commands::matching(commands, q);
         return if hits.is_empty() { Vec::new() } else { vec![("Widget commands", hits)] };
@@ -623,6 +630,10 @@ fn run(item: &Item) {
         std::thread::spawn(move || apps::launcher_record(id));
     }
     match item.action.clone() {
+        Action::Volume(percent) => {
+            hide(true);
+            act(move || crate::services::audio::audio_set_volume("output".into(), f32::from(percent) / 100.0));
+        }
         Action::Widget { id, command, args } => {
             let words: Vec<_> = args.iter().map(String::as_str).collect();
             if let Err(e) = crate::ipc::run_widget_command(&id, &command, &words) {
