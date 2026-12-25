@@ -46,3 +46,15 @@ Vijver closes the overview and focuses the selected window before asking Leopard
 Once you’ve switched workspaces, select a row on that display in the overview and press **Backspace** or click **Previous**. Repeat to alternate between the two most recent workspaces. For a global shortcut, bind `vijver ipc workspace previous` in your window manager. It uses the focused display.
 
 Vijver remembers workspace changes it sees while running, including switches made outside the overview. History resets when a display disconnects or the window manager changes. Windows virtual desktops switch across all displays together.
+
+## Window actions
+
+With LeopardWM, right-click a window in the overview or select it with the arrow keys. Use the toolbar or a shortcut to change the selected window.
+
+| Button | Shortcut | Effect |
+|---|---|---|
+| **Float / tile** | **F** | Switch between floating and tiled placement. |
+| **Pin / unpin** | **P** | Keep the window visible across workspaces or release it. |
+| **Fullscreen** | **F11** | Enter or leave fullscreen. |
+
+The overview closes after an action. Vijver checks that Windows and LeopardWM agree on the focused window before sending the command.

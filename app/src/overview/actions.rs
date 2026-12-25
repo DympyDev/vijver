@@ -24,9 +24,9 @@ pub(super) fn toolbar(ctx: Ctx, workspaces: ReadSignal<Option<WorkspacesState>>,
     on_key_with("backspace", KeyOptions { when: When::Always, ..Default::default() }, move |_| previous());
     let back = button("Previous", "Previous workspace on this display (Backspace)", previous)
         .hide_if(move || previous_device().is_none());
-    let moves = move || workspaces.with(|state| state.as_ref().is_some_and(|s| {
-        s.available && s.manager == "leopardwm" && s.monitors.len() > 1
-    }));
+    let displays = move || workspaces.with(|state| state.as_ref()
+        .filter(|s| s.available && s.manager == "leopardwm").map_or(0, |s| s.monitors.len()));
+    let moves = move || displays() > 1;
     let selected = move || ctx.selected.get().and_then(|s| s.win);
     let run = move |action| {
         if let Some(hwnd) = selected() {
@@ -49,6 +49,19 @@ pub(super) fn toolbar(ctx: Ctx, workspaces: ReadSignal<Option<WorkspacesState>>,
         on_key_with(key, KeyOptions { when: When::Always, ..Default::default() }, move |_| press());
         group = group.child(button(label, tip, press));
     }
+    let mut windows = view().flex_row().items_center().gap(px(5.))
+        .hide_if(move || displays() == 0 || selected().is_none());
+    for (action, label, tip, key) in [
+        (WindowAction::Floating, "Float / tile", "Toggle floating (F)", "f"),
+        (WindowAction::Sticky, "Pin / unpin", "Pin across workspaces (P)", "p"),
+        (WindowAction::Fullscreen, "Fullscreen", "Toggle fullscreen (F11)", "f11"),
+    ] {
+        let press = move || {
+            if displays() > 0 { run(action); }
+        };
+        on_key_with(key, KeyOptions { when: When::Always, ..Default::default() }, move |_| press());
+        windows = windows.child(button(label, tip, press));
+    }
     view().absolute().top(px(12.)).left(px(MARGIN)).right(px(MARGIN)).h(px(36.))
-        .child(scroll().horizontal().child(view().flex_row().items_center().gap(px(14.)).child(back).child(group)))
+        .child(scroll().horizontal().child(view().flex_row().items_center().gap(px(14.)).child(back).child(group).child(windows)))
 }

@@ -19,18 +19,25 @@ impl Direction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowAction {
     Move(Direction),
+    Floating,
+    Sticky,
+    Fullscreen,
 }
 
 impl WindowAction {
     fn args(self) -> Vec<&'static str> {
         match self {
             Self::Move(direction) => vec!["move-to-monitor", direction.name()],
+            Self::Floating => vec!["toggle-floating"],
+            Self::Sticky => vec!["toggle-sticky"],
+            Self::Fullscreen => vec!["toggle-fullscreen"],
         }
     }
 
     fn supported(self, kind: Option<Kind>, count: usize) -> bool {
         kind == Some(Kind::Leopard) && match self {
             Self::Move(_) => count > 1,
+            Self::Floating | Self::Sticky | Self::Fullscreen => count > 0,
         }
     }
 }
@@ -76,6 +83,22 @@ mod tests {
             assert!(action.supported(Some(Kind::Leopard), 2));
             assert!(!action.supported(Some(Kind::Leopard), 1));
             assert!(!action.supported(Some(Kind::Windows), 2));
+        }
+    }
+
+    #[test]
+    fn toggles_are_single_window_commands_even_on_one_display() {
+        for (action, command) in [
+            (WindowAction::Floating, "toggle-floating"),
+            (WindowAction::Sticky, "toggle-sticky"),
+            (WindowAction::Fullscreen, "toggle-fullscreen"),
+        ] {
+            assert_eq!(action.args(), [command]);
+            assert!(!action.supported(None, 1));
+            assert!(!action.supported(Some(Kind::Leopard), 0));
+            for kind in Kind::ALL {
+                assert_eq!(action.supported(Some(kind), 1), kind == Kind::Leopard);
+            }
         }
     }
 
