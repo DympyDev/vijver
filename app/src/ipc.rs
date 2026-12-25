@@ -6,6 +6,7 @@
 //!   vijver ipc media playPause|next|previous
 //!   vijver ipc launcher toggle|show|hide
 //!   vijver ipc workspace previous
+//!   vijver ipc scratchpad stash|toggle
 //!   vijver ipc overview toggle|show|hide   (workspace rows from all screens)
 //!   vijver ipc theme set <id>   (while following Windows: the current mode's theme)
 //!   vijver ipc config reload
@@ -208,6 +209,11 @@ fn dispatch(args: &[String]) {
         ["overview", "toggle"] => crate::overview::toggle(),
         ["overview", "show"] => crate::overview::show(),
         ["overview", "hide"] => crate::overview::hide(),
+        ["scratchpad", "stash"] => {
+            let hwnd = crate::win::foreground();
+            blocking(move || crate::services::wm::actions::stash_foreground(hwnd));
+        }
+        ["scratchpad", "toggle"] => blocking(crate::services::wm::actions::toggle_scratchpad),
         ["workspace", "previous"] => {
             let fg = crate::win::foreground();
             let device = (fg != 0).then(|| crate::win::monitor_device(windows::Win32::Foundation::HWND(fg as *mut _)));

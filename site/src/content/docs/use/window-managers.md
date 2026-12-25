@@ -58,3 +58,11 @@ With LeopardWM, right-click a window in the overview or select it with the arrow
 | **Fullscreen** | **F11** | Enter or leave fullscreen. |
 
 The overview closes after an action. Vijver checks that Windows and LeopardWM agree on the focused window before sending the command.
+
+## Scratchpad
+
+With LeopardWM, select a window in the overview and press **S** or click **Stash**. LeopardWM hides the window and makes it the scratchpad. Stashing another window changes which one the scratchpad controls.
+
+Press **Space** in the overview or click **Scratchpad** to bring it back as a centered floating window. Repeat to hide it. This works even on an empty workspace.
+
+To use the scratchpad without opening the overview, bind `vijver ipc scratchpad stash` and `vijver ipc scratchpad toggle` to shortcuts in your window manager. The stash command acts on the foreground window, which can be your terminal if you run it directly.

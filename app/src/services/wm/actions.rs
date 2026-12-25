@@ -22,6 +22,7 @@ pub enum WindowAction {
     Floating,
     Sticky,
     Fullscreen,
+    Stash,
 }
 
 impl WindowAction {
@@ -31,13 +32,14 @@ impl WindowAction {
             Self::Floating => vec!["toggle-floating"],
             Self::Sticky => vec!["toggle-sticky"],
             Self::Fullscreen => vec!["toggle-fullscreen"],
+            Self::Stash => vec!["scratchpad-stash"],
         }
     }
 
     fn supported(self, kind: Option<Kind>, count: usize) -> bool {
         kind == Some(Kind::Leopard) && match self {
             Self::Move(_) => count > 1,
-            Self::Floating | Self::Sticky | Self::Fullscreen => count > 0,
+            Self::Floating | Self::Sticky | Self::Fullscreen | Self::Stash => count > 0,
         }
     }
 }
@@ -61,12 +63,37 @@ pub fn perform(hwnd: isize, action: WindowAction) -> Result<(), String> {
     if !super::focus_window(hwnd)? || !super::wait_until(800, |s| s.focused_window == Some(hwnd)) {
         return Err("Could not focus the selected window".into());
     }
+    send_if_focused(hwnd, action, generation)
+}
+
+/// IPC already has a foreground target. Never pull it back into focus if the
+/// user has since selected another window.
+pub fn stash_foreground(hwnd: isize) -> Result<(), String> {
+    send_if_focused(hwnd, WindowAction::Stash, super::GENERATION.load(Ordering::SeqCst))
+}
+
+fn send_if_focused(hwnd: isize, action: WindowAction, generation: u64) -> Result<(), String> {
     let s = super::snapshot();
     if !super::current(generation) || !action.supported(super::kind(), s.monitors.len())
         || !ready(&s, hwnd, crate::win::foreground()) {
         return Err("Window or focus changed before the action".into());
     }
     leopard::lwm_run(&action.args())
+}
+
+/// A hidden scratchpad need not appear in the visible workspace list.
+pub fn toggle_scratchpad() -> Result<(), String> {
+    let generation = super::GENERATION.load(Ordering::SeqCst);
+    let s = super::snapshot();
+    let kind = super::kind().filter(|_| super::current(generation));
+    toggle(kind, &s, leopard::lwm_run)
+}
+
+fn toggle(kind: Option<Kind>, s: &Snapshot, run: impl FnOnce(&[&str]) -> Result<(), String>) -> Result<(), String> {
+    if kind != Some(Kind::Leopard) || s.monitors.is_empty() {
+        return Err("The scratchpad requires LeopardWM".into());
+    }
+    run(&["scratchpad-toggle"])
 }
 
 #[cfg(test)]
@@ -100,6 +127,35 @@ mod tests {
                 assert_eq!(action.supported(Some(kind), 1), kind == Kind::Leopard);
             }
         }
+    }
+
+    #[test]
+    fn a_scratchpad_can_be_recalled_without_a_visible_window() {
+        let mut s = Snapshot::default();
+        assert!(toggle(Some(Kind::Leopard), &s, |_| panic!("disconnected")).is_err());
+        s.monitors.push(MonitorSnap::default());
+        assert!(toggle(Some(Kind::Windows), &s, |_| panic!("wrong adapter")).is_err());
+        let mut calls = 0;
+        toggle(Some(Kind::Leopard), &s, |args| {
+            assert_eq!(args, ["scratchpad-toggle"]);
+            calls += 1;
+            Ok(())
+        }).unwrap();
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn stashing_requires_a_managed_foreground_target() {
+        let action = WindowAction::Stash;
+        assert_eq!(action.args(), ["scratchpad-stash"]);
+        assert!(action.supported(Some(Kind::Leopard), 1));
+        assert!(!action.supported(Some(Kind::Glaze), 1));
+        let ws = WorkspaceSnap { windows: vec![(3, true)], ..Default::default() };
+        let mut s = Snapshot { focused_window: Some(3), ..Default::default() };
+        s.monitors.push(MonitorSnap { workspaces: vec![ws], ..Default::default() });
+        assert!(!ready(&s, 3, 0));
+        assert!(!ready(&s, 3, 7));
+        assert!(ready(&s, 3, 3));
     }
 
     #[test]

@@ -55,6 +55,7 @@ pub(super) fn toolbar(ctx: Ctx, workspaces: ReadSignal<Option<WorkspacesState>>,
         (WindowAction::Floating, "Float / tile", "Toggle floating (F)", "f"),
         (WindowAction::Sticky, "Pin / unpin", "Pin across workspaces (P)", "p"),
         (WindowAction::Fullscreen, "Fullscreen", "Toggle fullscreen (F11)", "f11"),
+        (WindowAction::Stash, "Stash", "Hide this window in the scratchpad (S)", "s"),
     ] {
         let press = move || {
             if displays() > 0 { run(action); }
@@ -62,6 +63,14 @@ pub(super) fn toolbar(ctx: Ctx, workspaces: ReadSignal<Option<WorkspacesState>>,
         on_key_with(key, KeyOptions { when: When::Always, ..Default::default() }, move |_| press());
         windows = windows.child(button(label, tip, press));
     }
+    // Recall stays accessible even if stashing removed the last window.
+    let toggle = move || {
+        if displays() > 0 { act("toggle scratchpad", actions::toggle_scratchpad); }
+    };
+    on_key_with("space", KeyOptions { when: When::Always, ..Default::default() }, move |_| toggle());
+    let scratchpad = button("Scratchpad", "Show or hide scratchpad (Space)", toggle)
+        .hide_if(move || displays() == 0);
     view().absolute().top(px(12.)).left(px(MARGIN)).right(px(MARGIN)).h(px(36.))
-        .child(scroll().horizontal().child(view().flex_row().items_center().gap(px(14.)).child(back).child(group).child(windows)))
+        .child(scroll().horizontal().child(view().flex_row().items_center().gap(px(14.))
+            .child(back).child(group).child(windows).child(scratchpad)))
 }

@@ -12,6 +12,7 @@ vijver ipc settings toggle|close|open [welcome|appearance|sidebar|system|informa
 vijver ipc launcher toggle|show|hide
 vijver ipc overview toggle|show|hide
 vijver ipc workspace previous
+vijver ipc scratchpad stash|toggle
 vijver ipc volume increase|decrease|muteOutput|muteInput
 vijver ipc media playPause|next|previous
 vijver ipc feedback volume|brightness|keyboard
@@ -31,6 +32,7 @@ vijver ipc app quit
 | `panel` | open or close a panel beside that sidebar |
 | `settings` | open Settings, optionally on a page |
 | `launcher` | the launcher (Alt+Space by default) |
+| `scratchpad` | stash the foreground window or toggle the [LeopardWM scratchpad](/use/window-managers/#scratchpad) |
 | `workspace previous` | return to the last workspace on the focused display, if known |
 | `overview` | workspace rows from all screens ([the overview](/use/window-managers/#the-overview), Win+Shift+Tab by default) |
 | `volume`, `media` | the default output and input, and whatever is playing |
