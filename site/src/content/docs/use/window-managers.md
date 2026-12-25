@@ -55,7 +55,7 @@ With LeopardWM, right-click a window in the overview or select it with the arrow
 |---|---|---|
 | **Float / tile** | **F** | Switch between floating and tiled placement. |
 | **Pin / unpin** | **P** | Keep the window visible across workspaces or release it. |
-| **Fullscreen** | **F11** | Enter or leave fullscreen. |
+| **Fullscreen** | **Shift+F** | Enter or leave fullscreen. |
 
 The overview closes after an action. Vijver checks that Windows and LeopardWM agree on the focused window before sending the command.
 

@@ -2,6 +2,13 @@
 use super::*;
 use wm::actions::{self, Direction, WindowAction};
 
+const WINDOW_ACTIONS: [(WindowAction, &str, &str, &str); 4] = [
+    (WindowAction::Floating, "Float / tile", "Toggle floating (F)", "f"),
+    (WindowAction::Sticky, "Pin / unpin", "Pin across workspaces (P)", "p"),
+    (WindowAction::Fullscreen, "Fullscreen", "Toggle fullscreen (Shift+F)", "shift+f"),
+    (WindowAction::Stash, "Stash", "Hide this window in the scratchpad (S)", "s"),
+];
+
 fn button(label: &'static str, tip: &'static str, press: impl Fn() + 'static) -> View {
     view().role(AccessibilityRole::Button).label(tip)
         .h(px(32.)).px(px(11.)).rounded(px(9.)).justify_center()
@@ -51,12 +58,7 @@ pub(super) fn toolbar(ctx: Ctx, workspaces: ReadSignal<Option<WorkspacesState>>,
     }
     let mut windows = view().flex_row().items_center().gap(px(5.))
         .hide_if(move || displays() == 0 || selected().is_none());
-    for (action, label, tip, key) in [
-        (WindowAction::Floating, "Float / tile", "Toggle floating (F)", "f"),
-        (WindowAction::Sticky, "Pin / unpin", "Pin across workspaces (P)", "p"),
-        (WindowAction::Fullscreen, "Fullscreen", "Toggle fullscreen (F11)", "f11"),
-        (WindowAction::Stash, "Stash", "Hide this window in the scratchpad (S)", "s"),
-    ] {
+    for (action, label, tip, key) in WINDOW_ACTIONS {
         let press = move || {
             if displays() > 0 { run(action); }
         };
@@ -73,4 +75,15 @@ pub(super) fn toolbar(ctx: Ctx, workspaces: ReadSignal<Option<WorkspacesState>>,
     view().absolute().top(px(12.)).left(px(MARGIN)).right(px(MARGIN)).h(px(36.))
         .child(scroll().horizontal().child(view().flex_row().items_center().gap(px(14.))
             .child(back).child(group).child(windows).child(scratchpad)))
+}
+
+#[test]
+fn window_shortcuts_are_bindable_in_the_windows_overview() {
+    use nsh_core::{keymap::Keystroke, platform::Os};
+    let mut keys = std::collections::HashSet::new();
+    for (_, _, _, key) in WINDOW_ACTIONS {
+        let shortcut = Keystroke::parse(key, Os::Windows).unwrap();
+        assert_eq!(shortcut.reserved(Os::Windows), None, "NSH rejects {key} when opening the overview");
+        assert!(keys.insert(key), "duplicate overview shortcut {key}");
+    }
 }
