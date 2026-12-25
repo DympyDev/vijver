@@ -15,6 +15,7 @@ pub(crate) mod diagnostics;
 mod derive;
 mod editor;
 mod pages;
+mod displays;
 mod palette;
 mod recovery;
 #[cfg(test)]
@@ -111,6 +112,7 @@ pub fn sidebar_removed(cx: SidebarCx) {
 /// Public routes shared by IPC, the launcher and the Settings page headings.
 pub(crate) const PAGES: &[(&str, Msg, &str)] = &[
     ("", Msg::Settings, "settings preferences vijver"),
+    ("displays", Msg::Displays, "displays screens monitors sidebar position brightness wallpaper"),
     ("appearance", Msg::Appearance, "appearance themes colours colors wallpaper"),
     ("sidebar", Msg::Sidebar, "sidebar widgets layout profiles"),
     ("system", Msg::System, "system shortcuts hotkeys language notifications launcher startup"),
@@ -177,7 +179,7 @@ fn edit_theme(id: Option<String>, base: String) {
 /// A page that changes the sidebar is open (Appearance, Sidebar and their sub-pages):
 /// the sidebar shows above Settings, as a preview.
 fn previewing() -> bool {
-    matches!(pages().get().last().copied(), Some("appearance" | "theme-editor" | "sidebar" | "widget"))
+    matches!(pages().get().last().copied(), Some("displays" | "appearance" | "theme-editor" | "sidebar" | "widget"))
 }
 
 fn open_page(page: &'static str) {
@@ -318,8 +320,8 @@ pub fn settings_window() -> impl IntoElement {
 }
 
 /// Pond: cards appear one by one in a random order, 28 ms apart.
-fn shuffled() -> [usize; 9] {
-    let mut order = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+fn shuffled() -> [usize; 10] {
+    let mut order = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
     let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() as u64).unwrap_or(7) | 1;
     for i in (1..order.len()).rev() {
         seed ^= seed << 13;
@@ -697,6 +699,7 @@ fn modal(page: &'static str, height: f32, cx: SidebarCx) -> View {
     };
     let full_height = (height - 70.0).max(200.0);
     let content: AnyElement = match page {
+        "displays" => displays::page(cx.display).into_element(),
         "appearance" => pages::appearance(navigate, edit_theme).into_element(),
         "theme-editor" => {
             let (id, base) = EDITING.with(|e| e.borrow().clone());
@@ -842,10 +845,11 @@ fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
         // Appearance and Sidebar share the first square, one above the other.
         .child(view().absolute().left(px(0.0)).top(px(0.0)).child(category(Msg::Appearance.text(), "session-appearance", (48.0, 48.0), true, shown(0), || open_page("appearance"))))
         .child(view().absolute().left(px(0.0)).top(px(137.0)).child(category(Msg::Sidebar.text(), "session-sidebar", (48.0, 48.0), true, shown(8), || open_page("sidebar"))))
-        .child(view().absolute().left(px(274.0)).top(px(0.0)).child(category("Bluetooth", "settings-bluetooth", (30.0, 48.0), false, shown(1), move || {
+        .child(view().absolute().left(px(274.0)).top(px(0.0)).child(category("Bluetooth", "settings-bluetooth", (30.0, 48.0), true, shown(1), move || {
             close(false);
             crate::popup::toggle("bluetooth", cx);
         })))
+        .child(view().absolute().left(px(274.0)).top(px(137.0)).child(category(Msg::Displays.text(), "session-system", (42.0, 36.0), true, shown(9), || open_page("displays"))))
         .child(view().absolute().left(px(0.0)).top(px(274.0)).child(category(Msg::System.text(), "session-system", (42.0, 36.0), false, shown(2), || open_page("system"))))
         .child(view().absolute().left(px(274.0)).top(px(274.0)).child(category(Msg::Information.text(), "settings-information", (48.0, 48.0), false, shown(3), || open_page("information"))))
         .child(view().absolute().left(px(548.0)).top(px(0.0)).child(session_button("Lock screen", "session-lock", |t| t.el.session_lock, false, shown(4), "lock")))
@@ -856,7 +860,7 @@ fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
     // On the pages that change the sidebar (Appearance, Sidebar and theirs) the sidebar
     // shows above this window, over the blur (settings_window): the pages centre in the
     // rest of the screen.
-    let strip = move || px(if previewing() { crate::app::reserved_width(progress() > 0.5) } else { 0.0 });
+    let strip = move || px(if previewing() { cx.reserved.get() } else { 0.0 });
 
     view()
         .w(size.width)
@@ -880,9 +884,9 @@ fn overlay(cx: SidebarCx, size: Size<Points>) -> impl IntoElement {
             view()
                 .absolute()
                 .top(px(0.0))
-                .right(px(0.0))
+                .right(move || if cx.right.get() { strip() } else { px(0.) })
                 .bottom(px(0.0))
-                .left(strip)
+                .left(move || if cx.right.get() { px(0.) } else { strip() })
                 .items_center()
                 .justify_center()
                 .pointer_events(PointerEvents::BoxNone)

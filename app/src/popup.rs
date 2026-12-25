@@ -58,6 +58,7 @@ pub struct Open {
     /// The window that had the focus before, to give it back on Escape / toggle.
     pub previous: isize,
     pub anchor: Anchor,
+    pub right: bool,
 }
 
 /// The open popup's name, for the services (any thread).
@@ -118,12 +119,12 @@ pub fn strip_origin(cx: SidebarCx) -> (Point<Points>, f32) {
     (o, height)
 }
 
-/// Pond: panels open 10 px right of the cards, level with the top or bottom margin, or
+/// Pond: panels open 10 px beside the cards, level with the top or bottom margin, or
 /// centred on `center` (a y in the sidebar window, points). Returns the top left corner
 /// and how it keeps its place.
-fn position(name: &str, cx: SidebarCx, center: Option<f32>, expected_h: f32) -> (Point<Points>, Anchor) {
+fn position(name: &str, cx: SidebarCx, center: Option<f32>, expected_h: f32, width: f32) -> (Point<Points>, Anchor) {
     let (o, height) = strip_origin(cx);
-    let x = px(o.x.0 + OUTER_MARGIN + card_width() + 10.0);
+    let x = px(crate::displays::beside(cx.right.get(), o.x.0, cx.reserved.get(), width, 10.0));
     let (top, bottom) = (o.y.0 + OUTER_MARGIN, o.y.0 + height - OUTER_MARGIN);
     let anchor = match center {
         Some(y) if height > 0.0 => Anchor::Center { y: o.y.0 + y, top, bottom },
@@ -147,8 +148,8 @@ pub fn toggle_at(name: &'static str, cx: SidebarCx, center: Option<f32>) {
         open => {
             // Switching popups keeps the window the first one took the focus from.
             let previous = open.map(|o| o.previous).unwrap_or_else(crate::win::foreground);
-            let (at, anchor) = position(name, cx, center, expected_height(name));
-            s.set(Some(Open { name, widget: None, display: cx.display, at, previous, anchor }));
+            let (at, anchor) = position(name, cx, center, expected_height(name), 264.0);
+            s.set(Some(Open { name, widget: None, display: cx.display, right: cx.right.get_untracked(), at, previous, anchor }));
             *OPEN_NAME.lock().unwrap() = Some(name);
             take_focus(0);
         }
@@ -168,11 +169,11 @@ pub fn toggle_widget(name: String, width: f32, height: f32, cx: SidebarCx, cente
 pub fn open_widget(name: String, width: f32, height: f32, cx: SidebarCx, center: Option<f32>) {
     let s = state();
     let previous = s.get_untracked().map(|o| o.previous).unwrap_or_else(crate::win::foreground);
-    let (at, anchor) = position("widget", cx, center, height + 2.0);
+    let (at, anchor) = position("widget", cx, center, height + 2.0, width + 2.0);
     s.set(Some(Open {
         name: "widget",
         widget: Some(WidgetPanel { name, width, height }),
-        display: cx.display,
+        display: cx.display, right: cx.right.get_untracked(),
         at,
         previous,
         anchor,
@@ -263,14 +264,14 @@ pub fn popups() -> impl IntoElement {
                 .default_size(size)
                 .attributes(attributes())
                 .on_open_change(|e| close(e.reason != WindowCloseCause::Blur))
-                .content(move || panel(open.name, widget.clone(), open.anchor))
+                .content(move || panel(open.name, widget.clone(), open.anchor, open.right.then_some(open.at.x.0 + size.width.0)))
         },
     )
 }
 
 /// Pond's PanelBackground: the theme's panel gradient or fill, a 1 px outline, the
 /// panel radius; the system blur behind it on glass themes.
-fn panel(name: &'static str, widget: Option<WidgetPanel>, anchor: Anchor) -> impl IntoElement {
+fn panel(name: &'static str, widget: Option<WidgetPanel>, anchor: Anchor, right: Option<f32>) -> impl IntoElement {
     let is_widget = widget.is_some();
     let content = match widget {
         Some(w) => crate::widgets::widget_panel(w.name, w.width, w.height),
@@ -294,8 +295,10 @@ fn panel(name: &'static str, widget: Option<WidgetPanel>, anchor: Anchor) -> imp
         .on_layout({
             let win = current_window();
             move |b: &Bounds<Points>| {
-                if let Some(y) = anchor.top_for(b.size.height.0) {
-                    win.set_bounds(WindowFrame { y: Some(px(y)), ..Default::default() });
+                let y = anchor.top_for(b.size.height.0).map(px);
+                let x = right.map(|r| px(r - b.size.width.0));
+                if x.is_some() || y.is_some() {
+                    win.set_bounds(WindowFrame { x, y, ..Default::default() });
                 }
             }
         })

@@ -212,10 +212,13 @@ fn place(f: &Feedback) -> Option<Point<Points>> {
     let (b, h) = (d.bounds, height(f.kind));
     let bottom = b.origin.y.0 + b.size.height.0;
     Some(if f.kind == "volume" && !f.fullscreen {
-        Point { x: px(strip.x.0 + OUTER_MARGIN + CARD_COLLAPSED + 4.0), y: px(bottom - 96.0 - h) }
+        Point { x: px(crate::displays::beside(cx.right.get(), strip.x.0, cx.reserved.get(), WIDTH, 4.0)), y: px(bottom - 96.0 - h) }
     } else {
-        let left = strip.x.0 + OUTER_MARGIN + CARD_COLLAPSED;
-        let right = b.origin.x.0 + b.size.width.0;
+        let (left, right) = if cx.right.get() {
+            (b.origin.x.0, strip.x.0)
+        } else {
+            (strip.x.0 + cx.reserved.get(), b.origin.x.0 + b.size.width.0)
+        };
         Point { x: px(left + (right - left - WIDTH) / 2.0), y: px(bottom - 40.0 - h) }
     })
 }

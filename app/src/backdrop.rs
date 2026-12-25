@@ -48,7 +48,7 @@ fn placement(hwnd: isize) -> Option<((i32, i32), i32, i32, i32, f32)> {
 }
 
 /// Build and keep the strip for the sidebar window `hwnd` (in the sidebar's content).
-pub fn follow(hwnd: Signal<Option<isize>>) -> Backdrop {
+pub fn follow(hwnd: Signal<Option<isize>>, placement_revision: Signal<u64>) -> Backdrop {
     let strip = signal(None::<Strip>);
     let wallpaper_state = hub::subscribe::<WallpaperState>("wallpaper");
     let last: Rc<RefCell<Option<(String, u32, Spec)>>> = Rc::default();
@@ -56,6 +56,7 @@ pub fn follow(hwnd: Signal<Option<isize>>) -> Backdrop {
     effect(move || {
         let t = theme();
         let wp = wallpaper_state.get().unwrap_or_default();
+        let _ = placement_revision.get();
         let placed = hwnd.get().and_then(placement);
         let (Some(((mw, mh), x, y, h, scale)), true, false) = (placed, t.glass && t.card_backdrop, wp.path.is_empty()) else {
             *last.borrow_mut() = None;

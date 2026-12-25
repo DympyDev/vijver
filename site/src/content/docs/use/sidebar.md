@@ -3,7 +3,7 @@ title: Sidebar and panels
 description: The sidebar, its panels, notifications and the settings overlay.
 ---
 
-The sidebar reserves the left edge of every screen (or only the main one: `[sidebar] screens = "primary"`). Maximised windows end where it begins, and while it's collapsed to a slim column, windows scroll in behind it. The arrow at the bottom collapses and expands it; `vijver ipc sidebar toggle` does the same from a hotkey tool.
+The sidebar reserves the left edge by default. [Displays](/use/displays/) lets you choose either edge on each monitor. You can show the sidebar on every screen (or only the main one: `[sidebar] screens = "primary"`). Maximised windows end where it begins, and while it's collapsed to a slim column, windows scroll in behind it. The arrow at the bottom collapses and expands it; `vijver ipc sidebar toggle` does the same from a hotkey tool.
 
 It holds widgets in two stacks, one at the top and one at the bottom, above the controls ([Widgets](/use/widgets/)), and a strip of controls at the very bottom: network, sound, Settings and collapse.
 

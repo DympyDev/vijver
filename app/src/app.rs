@@ -57,7 +57,9 @@ pub fn App() -> impl IntoElement {
     crate::settings::follow_path(config);
     let screens = move || {
         let all = displays();
-        if cfg().sidebar.screens == "primary" { all.into_iter().filter(|d| d.primary).collect() } else { all }
+        let screens: Vec<_> = all.iter().map(|d| (d.id.0, d.primary)).collect();
+        let visible = crate::displays::visible_ids(&screens, &cfg());
+        all.into_iter().filter(|d| visible.contains(&d.id.0)).collect::<Vec<_>>()
     };
     view()
         .child(each(screens, screen_key, move |d, _| sidebar(d.get_untracked(), config)))
@@ -116,7 +118,25 @@ fn sidebar_attributes() -> WindowAttributes {
 }
 
 fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u64, origin: Point<Points>) -> impl IntoElement {
-    let cx = SidebarCx { monitor: signal(None), hwnd: signal(None), display, origin: signal(origin) };
+    let right = signal(false);
+    let reserved = signal(reserved_width(progress() > 0.5));
+    let cx = SidebarCx { monitor: signal(None), hwnd: signal(None), display, origin: signal(origin), right, reserved };
+    let placement = signal(0u64);
+    effect(move || {
+        right.set(config.with(|c| c.as_ref().is_some_and(|c| c.displays.right(display))));
+    });
+    let folded = computed(|| progress() >= 1.0);
+    effect(move || reserved.set(reserved_width(folded.get())));
+    effect(move || {
+        let Some(hwnd) = cx.hwnd.get() else { return };
+        let (width, edge) = (reserved.get(), right.get());
+        spawn(async move {
+            let _ = run_on_main_thread(move || {
+                crate::appbar::configure(windows::Win32::Foundation::HWND(hwnd as *mut _), width as f64, edge);
+            }).await;
+            placement.update(|n| *n += 1);
+        });
+    });
     let removed = Rc::new(Cell::new(false));
     let disposed = removed.clone();
     cleanup(move || {
@@ -124,7 +144,7 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
         crate::ipc::unregister(cx);
     });
     // The wallpaper strip glass cards in this sidebar show (`card-backdrop: "wallpaper"`).
-    provide_context(crate::backdrop::follow(cx.hwnd));
+    provide_context(crate::backdrop::follow(cx.hwnd, placement));
     // Reserve the strip as an AppBar once the window is on screen, and learn which
     // screen it is in LeopardWM's terms.
     let attached = Rc::new(Cell::new(false));
@@ -134,11 +154,11 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
         if visible && !attached.replace(true) {
             let removed = removed.clone();
             let title = title.clone();
-            let width = reserved_width(progress() > 0.5);
+            let (width, edge) = (reserved.get_untracked(), right.get_untracked());
             spawn(async move {
                 let device = run_on_main_thread(move || {
                     let hwnd = crate::win::find_own_window(&title)?;
-                    crate::appbar::attach(hwnd, width as f64);
+                    crate::appbar::attach(hwnd, width as f64, edge);
                     Some((crate::win::monitor_device(hwnd), hwnd.0 as isize))
                 })
                 .await
@@ -234,7 +254,8 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
     view()
         .pointer_events(PointerEvents::BoxNone)
         .flex_1()
-        .pl(px(OUTER_MARGIN))
+        .pl(move || px(if right.get() { 0.0 } else { OUTER_MARGIN }))
+        .pr(move || px(if right.get() { OUTER_MARGIN } else { 0.0 }))
         .py(px(OUTER_MARGIN))
         .child(scroll().flex_1().min_h(px(0.0)).pointer_events(PointerEvents::BoxNone)
             .on_layout(move |b: &Bounds<Points>| viewport.set(b.size.height.0))
@@ -380,7 +401,7 @@ fn controls(cx: crate::cards::SidebarCx) -> impl IntoElement {
             3,
             Box::new(|| false),
             Box::new(toggle_collapse),
-            view().child(glyph(Box::new(|| "collapse")).rotate(move || nsh_core::geometry::deg(if collapsed() { -90.0 } else { 90.0 }))),
+            view().child(glyph(Box::new(|| "collapse")).rotate(move || nsh_core::geometry::deg(if collapsed() != cx.right.get() { -90.0 } else { 90.0 }))),
         ))
 }
 
@@ -397,20 +418,7 @@ pub fn set_collapsed(to: Option<bool>) {
     if collapse == (p.get_untracked() >= 0.5) {
         return;
     }
-    let set_width = move |collapsed: bool| {
-        let w = reserved_width(collapsed) as f64;
-        spawn(async move {
-            let _ = run_on_main_thread(move || crate::appbar::set_width_all(w)).await;
-        });
-    };
-    if collapse {
-        animate_progress(p, 1.0);
-        // The strip shrinks once the cards have (Pond's order).
-        set_timeout(std::time::Duration::from_millis(320), move || set_width(true));
-    } else {
-        set_width(false);
-        animate_progress(p, 0.0);
-    }
+    animate_progress(p, if collapse { 1.0 } else { 0.0 });
 }
 
 #[cfg(test)]

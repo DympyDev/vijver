@@ -65,8 +65,7 @@ pub fn row_enter(cx: SidebarCx, device: String, index: usize, row_top: f32) {
     ON_ROW.with(|r| r.set(true));
     let generation = bump();
     let (origin, _) = crate::popup::strip_origin(cx);
-    let collapsed = progress() > 0.5;
-    let at = Point { x: px(origin.x.0 + crate::app::reserved_width(collapsed) + 10.0), y: px(origin.y.0 + row_top - 8.0) };
+    let at = Point { x: px(crate::displays::beside(cx.right.get(), origin.x.0, cx.reserved.get(), WIDTH, 10.0)), y: px(origin.y.0 + row_top - 8.0) };
     let peek = Peek { device, index, at };
     let s = state();
     if s.get_untracked().is_some() {

@@ -67,9 +67,7 @@ pub fn toasts() -> impl IntoElement {
         }
         let cx = crate::ipc::sidebar_on(&device)?;
         let (o, _) = crate::popup::strip_origin(cx);
-        // Pond: x = outer margin + collapsed card + 10, y = 10; past the expanded sidebar
-        // the same way.
-        let x = if collapsed { o.x.0 + OUTER_MARGIN + CARD_COLLAPSED + 10.0 } else { o.x.0 + crate::app::reserved_width(false) + 10.0 };
+        let x = crate::displays::beside(cx.right.get(), o.x.0, cx.reserved.get(), WIDTH, 10.0);
         Some(Toast { item, at: Point { x: px(x), y: px(o.y.0 + OUTER_MARGIN) } })
     };
     each(

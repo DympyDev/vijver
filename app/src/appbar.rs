@@ -1,4 +1,4 @@
-//! Left-edge AppBar: the Windows equivalent of a layer-shell exclusive zone.
+//! Side AppBar: the Windows equivalent of a layer-shell exclusive zone.
 //!
 //! NSH makes the window (a `Popup`, not focusable: WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE);
 //! this adds what it has no API for, and one thing it can't do in time:
@@ -20,7 +20,7 @@ use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{
-    DefSubclassProc, RemoveWindowSubclass, SHAppBarMessage, SetWindowSubclass, ABE_LEFT, ABM_NEW,
+    DefSubclassProc, RemoveWindowSubclass, SHAppBarMessage, SetWindowSubclass, ABE_LEFT, ABE_RIGHT, ABM_NEW,
     ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABM_WINDOWPOSCHANGED, ABN_FULLSCREENAPP, ABN_POSCHANGED,
     APPBARDATA,
 };
@@ -43,6 +43,7 @@ pub enum Notice {
 }
 
 struct Bar {
+    right: bool,
     reflow: Reflow,
     logical_width: f64,
     fullscreen: bool,
@@ -112,8 +113,8 @@ fn needs_recovery(msg: u32, event: usize, created: u32) -> bool {
     (created != 0 && msg == created) || (msg == WM_POWERBROADCAST && matches!(event, 18 | 7))
 }
 
-/// Register `hwnd` as a left AppBar of `logical_width` px on the monitor it's on.
-pub fn attach(hwnd: HWND, logical_width: f64) {
+/// Register `hwnd` as an AppBar of `logical_width` px on the monitor it's on.
+pub fn attach(hwnd: HWND, logical_width: f64, right: bool) {
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, pinned_ex_style(ex, false) as isize);
@@ -121,17 +122,18 @@ pub fn attach(hwnd: HWND, logical_width: f64) {
         let mut abd = data(hwnd);
         SHAppBarMessage(ABM_NEW, &mut abd);
     }
-    BARS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key(hwnd), Bar { reflow: Reflow::default(), logical_width, fullscreen: false, typing: false, settings: None });
+    BARS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key(hwnd), Bar { reflow: Reflow::default(), logical_width, right, fullscreen: false, typing: false, settings: None });
     reposition(hwnd);
 }
 
 /// Change the reserved width (logical px). Windows re-flows the work area; LeopardWM follows.
-pub fn set_width(hwnd: HWND, logical_width: f64) {
+pub fn configure(hwnd: HWND, logical_width: f64, right: bool) {
     if let Some(bar) = BARS.lock().unwrap().as_mut().and_then(|b| b.get_mut(&key(hwnd))) {
-        if (bar.logical_width - logical_width).abs() < f64::EPSILON {
+        if bar.right == right && (bar.logical_width - logical_width).abs() < f64::EPSILON {
             return;
         }
         bar.logical_width = logical_width;
+        bar.right = right;
     }
     reposition(hwnd);
 }
@@ -158,9 +160,9 @@ pub fn set_covered(hwnd: HWND, settings: Option<bool>) {
     reposition(hwnd);
 }
 
-fn reservation(monitor: RECT, logical: f64, dpi: u32) -> RECT {
+fn reservation(monitor: RECT, logical: f64, dpi: u32, right: bool) -> RECT {
     let width = (logical * dpi.max(96) as f64 / 96.0).round() as i32;
-    RECT { right: monitor.left + width, ..monitor }
+    if right { RECT { left: monitor.right - width, ..monitor } } else { RECT { right: monitor.left + width, ..monitor } }
 }
 
 /// Explorer broadcasts ABN_POSCHANGED to other bars after ABM_SETPOS.
@@ -230,13 +232,14 @@ fn window_update(actual: Option<RECT>, target: RECT, topmost: bool, want_topmost
 fn reposition(hwnd: HWND) {
     // Drop the lock before querying Explorer or moving the window. Both can
     // deliver more window messages before returning.
-    let Some((logical, last)) = with_bar(hwnd, |b| (b.logical_width, b.reflow.last)) else { return };
+    let Some((logical, right, last)) = with_bar(hwnd, |b| (b.logical_width, b.right, b.reflow.last)) else { return };
     unsafe {
         let mut abd = data(hwnd);
-        abd.rc = reservation(crate::win::monitor_rect(hwnd), logical, GetDpiForWindow(hwnd));
+        abd.uEdge = if right { ABE_RIGHT } else { ABE_LEFT };
+        abd.rc = reservation(crate::win::monitor_rect(hwnd), logical, GetDpiForWindow(hwnd), right);
         let width = abd.rc.right - abd.rc.left;
         if SHAppBarMessage(ABM_QUERYPOS, &mut abd) == 0 { return; }
-        abd.rc.right = abd.rc.left + width;
+        if right { abd.rc.left = abd.rc.right - width; } else { abd.rc.right = abd.rc.left + width; }
         let Some(next) = negotiate(last, abd.uEdge, abd.rc, || {
             (SHAppBarMessage(ABM_SETPOS, &mut abd) != 0).then_some(abd.rc)
         }) else { return };
@@ -262,14 +265,6 @@ pub fn detach(hwnd: HWND) {
         let _ = KillTimer(Some(hwnd), REFLOW_TIMER);
         SHAppBarMessage(ABM_REMOVE, &mut abd);
         let _ = RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID);
-    }
-}
-
-/// Change every sidebar's reserved width (collapse / expand).
-pub fn set_width_all(logical_width: f64) {
-    let keys: Vec<isize> = BARS.lock().unwrap().as_ref().map(|b| b.keys().copied().collect()).unwrap_or_default();
-    for k in keys {
-        set_width(HWND(k as *mut _), logical_width);
     }
 }
 
@@ -452,7 +447,10 @@ mod tests {
         for collapsed in [false, true] {
             let width = crate::app::reserved_width(collapsed) as f64;
             for (screen, dpi, scale) in [(left, 144, 1.5), (primary, 96, 1.0), (primary, 0, 1.0), (left, 192, 2.0)] {
-                let r = reservation(screen, width, dpi);
+                let r = reservation(screen, width, dpi, false);
+                let other = reservation(screen, width, dpi, true);
+                assert_eq!(other.right, screen.right);
+                assert_eq!(other.left, screen.right - (width * scale).round() as i32);
                 assert_eq!((r.left, r.top, r.bottom), (screen.left, screen.top, screen.bottom));
                 assert_eq!(r.right - r.left, (width * scale).round() as i32);
             }

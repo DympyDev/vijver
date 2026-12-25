@@ -445,6 +445,8 @@ mod tests {
                 monitor: signal(Some("screen".to_string())),
                 hwnd: signal(None),
                 display: 17,
+                right: signal(false),
+                reserved: signal(166.0),
                 origin: signal(Default::default()),
             };
             let old = bar();

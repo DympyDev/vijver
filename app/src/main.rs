@@ -8,6 +8,7 @@ mod backdrop;
 mod appbar;
 mod cards;
 mod config;
+mod displays;
 mod hub;
 mod icons;
 mod ipc;
