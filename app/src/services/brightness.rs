@@ -117,43 +117,96 @@ fn raw_level(min: u32, max: u32, value: f32) -> Option<u32> {
     Some(min + ((max-min) as f64 * value.clamp(0.,1.) as f64).round() as u32)
 }
 
+const UNAVAILABLE: &str = "DDC/CI unavailable. Check the monitor menu and cable.";
+
+fn brightness_request(
+    level: Option<f32>,
+    reading: Option<(u32, u32, u32)>,
+    write: impl FnOnce(u32) -> bool,
+) -> Result<f32, String> {
+    let (min, mut current, max) = reading.ok_or(UNAVAILABLE)?;
+    if max <= min || !(min..=max).contains(&current) {
+        return Err(UNAVAILABLE.into());
+    }
+    if let Some(value) = level {
+        current = raw_level(min, max, value).ok_or(UNAVAILABLE)?;
+        if !write(current) { return Err("Monitor rejected the brightness change.".into()); }
+    }
+    Ok((current - min) as f32 / (max - min) as f32)
+}
+
 fn transaction(id: u64, level: Option<f32>) -> Result<f32, String> {
     use windows::Win32::Devices::Display::*;
     struct Physical(PHYSICAL_MONITOR);
     impl Drop for Physical {
         fn drop(&mut self) { unsafe { let _ = DestroyPhysicalMonitor(self.0.hPhysicalMonitor); } }
     }
-    let unavailable = "DDC/CI unavailable. Check the monitor menu and cable.";
     let (screen, _) = crate::displays::native(id).ok_or("Display disconnected")?;
     // SAFETY: Only target an unambiguous single physical monitor. All
     // output buffers live through their calls and the handle is owned here.
     unsafe {
         let mut count = 0;
-        GetNumberOfPhysicalMonitorsFromHMONITOR(screen, &mut count).map_err(|_| unavailable)?;
+        GetNumberOfPhysicalMonitorsFromHMONITOR(screen, &mut count).map_err(|_| UNAVAILABLE)?;
         if count != 1 { return Err("Cannot target a mirrored or grouped display.".into()); }
         let mut physical = [PHYSICAL_MONITOR::default()];
-        GetPhysicalMonitorsFromHMONITOR(screen, &mut physical).map_err(|_| unavailable)?;
+        GetPhysicalMonitorsFromHMONITOR(screen, &mut physical).map_err(|_| UNAVAILABLE)?;
         let owner = Physical(physical[0]);
         let h = owner.0.hPhysicalMonitor;
-        let (mut caps, mut temperatures) = (0,0);
-        if GetMonitorCapabilities(h, &mut caps, &mut temperatures) == 0 || caps & MC_CAPS_BRIGHTNESS == 0 {
-            return Err(unavailable.into());
-        }
-        let (mut min,mut current,mut max) = (0,0,0);
-        if GetMonitorBrightness(h, &mut min, &mut current, &mut max) == 0 || !(min..=max).contains(&current) || min == max {
-            return Err(unavailable.into());
-        }
-        if let Some(value) = level {
-            current = raw_level(min,max,value).ok_or(unavailable)?;
-            if SetMonitorBrightness(h, current) == 0 { return Err("Monitor rejected the brightness change.".into()); }
-        }
-        Ok((current-min) as f32 / (max-min) as f32)
+        // Some USB-C monitors support brightness but fail GetMonitorCapabilities
+        // or omit its brightness flag. Probe the actual range on every request.
+        let (mut min, mut current, mut max) = (0, 0, 0);
+        let ok = GetMonitorBrightness(h, &mut min, &mut current, &mut max);
+        brightness_request(level, (ok != 0).then_some((min, current, max)), |raw| {
+            SetMonitorBrightness(h, raw) != 0
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "read-only check requiring VIJVER_TEST_DDC_DISPLAY set to a compatible monitor's hex ID"]
+    fn live_ddc_detection() {
+        let key = std::env::var("VIJVER_TEST_DDC_DISPLAY").expect("Set VIJVER_TEST_DDC_DISPLAY");
+        let id = u64::from_str_radix(&key, 16).expect("Expected a hexadecimal display ID");
+        let (reply, mut results) = tokio::sync::mpsc::unbounded_channel();
+        let worker = external(id, reply);
+        worker.send(None).unwrap();
+        let level = results.blocking_recv().unwrap().expect("DDC/CI detection failed");
+        assert!((0.0..=1.0).contains(&level));
+        println!("Detected brightness: {:.1}%", level * 100.0);
+    }
+
+    #[test]
+    fn detect_and_refresh_need_only_a_valid_brightness_read() {
+        for (reading, expected) in [((0, 100, 100), 1.), ((15, 15, 215), 0.), ((15, 115, 215), 0.5)] {
+            let result = brightness_request(None, Some(reading), |_| panic!("detection must be read-only"));
+            assert_eq!(result, Ok(expected));
+        }
+    }
+
+    #[test]
+    fn failed_or_inconsistent_reads_never_enable_writes() {
+        for reading in [None, Some((5, 5, 5)), Some((10, 5, 0)), Some((5, 4, 10)), Some((5, 11, 10))] {
+            for level in [None, Some(0.5)] {
+                let result = brightness_request(level, reading, |_| panic!("invalid range must block writes"));
+                assert_eq!(result.unwrap_err(), UNAVAILABLE);
+            }
+        }
+    }
+
+    #[test]
+    fn writes_use_the_read_range_and_report_monitor_rejection() {
+        let reading = Some((15, 215, 215));
+        let mut written = None;
+        let result = brightness_request(Some(0.97), reading, |raw| { written = Some(raw); true });
+        assert_eq!(written, Some(209));
+        assert_eq!(result, Ok(0.97));
+        assert_eq!(brightness_request(Some(0.5), reading, |_| false).unwrap_err(), "Monitor rejected the brightness change.");
+    }
+
     #[test]
     fn brightness_respects_monitor_range_and_rejects_bad_readings() {
         assert_eq!(raw_level(15, 215, 0.5), Some(115));
