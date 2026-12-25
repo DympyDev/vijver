@@ -75,7 +75,78 @@ fn internal_brightness() -> View {
         .hide_if(move || !internal.get().is_some_and(|s| s.available))
 }
 
-fn controls(id: u64, config: ConfigSignal) -> View {
+thread_local! {
+    static RETURN_TO: std::cell::Cell<Option<(u64, String)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Settings closes on blur. Return to the same selection after the native dialog,
+/// even if its sidebar disappeared while the dialog was open.
+fn choose_image(id: u64) {
+    let owner = super::LAST.with(|l| l.get()).map(|bar| bar.display);
+    super::close(false);
+    let task = std::thread::spawn(move || {
+        let Some(file) = crate::services::widget_install::pick_image()? else { return Ok(String::new()) };
+        crate::services::wallpaper::apply_to(id, &crate::services::wallpaper::Suggestion::File(file))?;
+        Ok::<_, String>("Wallpaper applied".into())
+    });
+    detached_run(move || spawn(async move {
+        let result = blocking(move || task.join()).await;
+        let msg = match result {
+            Ok(Ok(Ok(msg))) | Ok(Ok(Err(msg))) => msg,
+            _ => "Could not choose an image".into(),
+        };
+        let bars = crate::ipc::sidebars();
+        if let Some(cx) = bars.iter().find(|cx| Some(cx.display) == owner).or(bars.first()) {
+            RETURN_TO.with(|r| r.set(Some((id, msg))));
+            super::open(*cx, "displays");
+        }
+    }));
+}
+
+fn wallpaper(id: u64, config: ConfigSignal, message: Signal<String>) -> View {
+    use crate::services::wallpaper::{self, Suggestion, WallpaperState};
+    let current = hub::subscribe::<WallpaperState>("wallpaper");
+    let revision = hub::subscribe::<u64>("themes-revision");
+    let offered = computed(move || {
+        let _ = revision.get();
+        let name = config.get().unwrap_or_default().displays.monitor(id).theme.unwrap_or_else(|| theme().id);
+        crate::theme::wallpaper(&name)
+    });
+    let busy = signal(false);
+    let apply = move |s: Suggestion| {
+        if busy.get() { return; }
+        busy.set(true);
+        message.set("Applying…".into());
+        spawn(async move {
+            let result = blocking(move || wallpaper::apply_to(id, &s)).await;
+            message.set(match result {
+                Ok(Ok(())) => "Wallpaper applied".into(),
+                Ok(Err(e)) => e,
+                Err(e) => e.to_string(),
+            });
+            busy.set(false);
+        });
+    };
+    view().gap(px(5.))
+        .child(heading("Desktop wallpaper"))
+        .child(ui(move || {
+            let path = current.get().unwrap_or_default().for_display(id);
+            SharedString::from(std::path::Path::new(&path).file_name().map_or_else(|| "No image".into(), |n| n.to_string_lossy().into_owned()))
+        }, 13.).number_of_lines(1))
+        .child(view().flex_row().flex_wrap().gap(px(6.))
+            .child(pill("Choose image…", false, move || if !busy.get() { choose_image(id); }))
+            .child(pill(move || SharedString::from(match offered.get() {
+                Some(Suggestion::Url(url)) => format!("Use theme image from {}", wallpaper::host_of(&url)),
+                _ => "Use theme wallpaper".into(),
+            }), false, move || if let Some(s) = offered.get() { apply(s); }).hide_if(move || offered.get().is_none())))
+        .child(field(String::new, "linear-gradient(135deg, #163057, #759BA4) · Enter to apply", move |text| {
+            if wallpaper::parse_gradient(&text).is_some() { apply(Suggestion::Gradient(text)); }
+            else { message.set("Enter a linear-gradient with at least two colours.".into()); }
+        }))
+        .child(ui(move || SharedString::from(message.get()), 13.).hide_if(move || message.get().is_empty()))
+}
+
+fn controls(id: u64, config: ConfigSignal, message: Signal<String>) -> View {
     let monitor = move || config.with(|c| c.as_ref().map(|c| c.displays.monitor(id)).unwrap_or_default());
     let revision = hub::subscribe::<u64>("themes-revision");
     let themes = computed(move || {
@@ -100,6 +171,7 @@ fn controls(id: u64, config: ConfigSignal) -> View {
             .child(stepper(move || monitor().width() as f64, 156., 240., 4., Some("px".into()), None,
                 move |v| save(id, "width", toml_edit::value(v as i64)))))))
         .child(brightness(id))
+        .child(wallpaper(id, config, message))
         .child(heading("Sidebar theme"))
         .child(picker(move || themes.get(), move || monitor().theme.unwrap_or_default(),
             move |v| save(id, "theme", if v.is_empty() { toml_edit::Item::None } else { toml_edit::value(v) })))
@@ -119,6 +191,8 @@ fn controls(id: u64, config: ConfigSignal) -> View {
 
 pub fn page(initial: u64) -> View {
     let config = hub::subscribe::<Config>("config");
+    let (initial, status) = RETURN_TO.with(|r| r.take()).unwrap_or((initial, String::new()));
+    let message = signal(status);
     let selected = signal(initial);
     let monitors = move || {
         let screens = displays();
@@ -153,11 +227,11 @@ pub fn page(initial: u64) -> View {
                 .role(AccessibilityRole::Button).label(m.get_untracked().3).focusable(true)
                 .focus_visible(|s| s.border_2().border_color(tok(|t| t.text)))
                 .bg(move || if active() { theme().accent } else { fade(theme().text, 0.12) })
-                .on_press(move || selected.set(id))
+                .on_press(move || { selected.set(id); message.set(String::new()); })
                 .child(ui(move || SharedString::from(m.get().1.to_string()), 20.)
                     .text_color(move || if active() { theme().on_accent } else { theme().text }))
         })))
         .child(ui(move || SharedString::from(current().map(|m| m.3).unwrap_or_default()), 15.))
-        .child(each(move || current().map(|m| m.0).into_iter().collect::<Vec<_>>(), |id| *id, move |id, _| controls(id.get_untracked(), config)))
+        .child(each(move || current().map(|m| m.0).into_iter().collect::<Vec<_>>(), |id| *id, move |id, _| controls(id.get_untracked(), config, message)))
         .child(ui("If every sidebar is hidden, the main display keeps one available.", 12.).opacity(0.7))
 }

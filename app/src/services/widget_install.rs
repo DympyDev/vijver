@@ -482,14 +482,20 @@ pub fn cancel_offer() {
 
 /// Windows' file dialog for a .zip; None when cancelled. Blocking (its own thread: COM).
 pub fn pick_zip() -> Result<Option<PathBuf>, String> {
-    pick_file(false)
+    pick_file(FileKind::Widget)
 }
 
 pub fn pick_settings() -> Result<Option<PathBuf>, String> {
-    pick_file(true)
+    pick_file(FileKind::Settings)
 }
 
-fn pick_file(settings: bool) -> Result<Option<PathBuf>, String> {
+pub fn pick_image() -> Result<Option<PathBuf>, String> {
+    pick_file(FileKind::Image)
+}
+
+enum FileKind { Widget, Settings, Image }
+
+fn pick_file(kind: FileKind) -> Result<Option<PathBuf>, String> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
@@ -500,10 +506,10 @@ fn pick_file(settings: bool) -> Result<Option<PathBuf>, String> {
         let inited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let result = (|| -> windows::core::Result<Option<PathBuf>> {
             let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-            let (label, pattern, title) = if settings {
-                (w!("Vijver settings (*.vijver)"), w!("*.vijver"), w!("Import Vijver settings"))
-            } else {
-                (w!("Widget (*.zip)"), w!("*.zip"), w!("Install a widget"))
+            let (label, pattern, title) = match kind {
+                FileKind::Image => (w!("Desktop image"), w!("*.jpg;*.jpeg;*.png;*.bmp"), w!("Choose a wallpaper")),
+                FileKind::Settings => (w!("Vijver settings (*.vijver)"), w!("*.vijver"), w!("Import Vijver settings")),
+                FileKind::Widget => (w!("Widget (*.zip)"), w!("*.zip"), w!("Install a widget")),
             };
             dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: label, pszSpec: pattern }])?;
             dialog.SetTitle(title)?;

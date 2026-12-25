@@ -24,3 +24,9 @@ Choose a **Sidebar profile** to pin its widget stacks here. **Follow active** re
 The built-in slider controls the laptop panel when Windows exposes it through WMI. For an external monitor, select its rectangle, enable DDC/CI in the monitor menu and click **Detect**. The slider appears only when the monitor reports a usable brightness range. **Refresh** reads changes made with the monitor buttons.
 
 DDC/CI depends on the monitor, cable and dock. Try a direct connection if detection fails. Vijver skips ambiguous groups with more than one physical target. Brightness changes go straight to the hardware and are never replayed on startup.
+
+## Wallpaper
+
+Select a display and choose **Choose image…** for a local JPG, PNG or BMP. You can also enter a gradient such as `linear-gradient(135deg, #163057, #759BA4)` and press Enter. Gradients follow the target monitor’s aspect ratio.
+
+If the selected sidebar theme suggests a wallpaper, **Use theme wallpaper** applies it to that display. For an online image the button shows the download host first. Windows keeps the result. Wallpaper-backed glass cards sample that monitor’s image. The wallpaper action in **Appearance** still applies to the whole desktop.

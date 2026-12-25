@@ -48,7 +48,7 @@ fn placement(hwnd: isize) -> Option<((i32, i32), i32, i32, i32, f32)> {
 }
 
 /// Build and keep the strip for the sidebar window `hwnd` (in the sidebar's content).
-pub fn follow(hwnd: Signal<Option<isize>>, placement_revision: Signal<u64>) -> Backdrop {
+pub fn follow(hwnd: Signal<Option<isize>>, placement_revision: Signal<u64>, display: u64) -> Backdrop {
     let strip = signal(None::<Strip>);
     let wallpaper_state = hub::subscribe::<WallpaperState>("wallpaper");
     let last: Rc<RefCell<Option<(String, u32, Spec)>>> = Rc::default();
@@ -56,15 +56,17 @@ pub fn follow(hwnd: Signal<Option<isize>>, placement_revision: Signal<u64>) -> B
     effect(move || {
         let t = theme();
         let wp = wallpaper_state.get().unwrap_or_default();
+        let path = wp.for_display(display);
         let _ = placement_revision.get();
         let placed = hwnd.get().and_then(placement);
-        let (Some(((mw, mh), x, y, h, scale)), true, false) = (placed, t.glass && t.card_backdrop, wp.path.is_empty()) else {
+        let (Some(((mw, mh), x, y, h, scale)), true, false) = (placed, t.glass && t.card_backdrop, path.is_empty()) else {
+            seq.set(seq.get() + 1);
             *last.borrow_mut() = None;
             strip.set(None);
             return;
         };
         let spec = Spec { monitor: (mw, mh), x, y, w: (STRIP_WIDTH * scale).ceil() as i32, h, blur: t.card_blur * scale, scale, saturation: t.card_saturation };
-        let key = (wp.path.clone(), wp.revision, spec);
+        let key = (path.clone(), wp.revision, spec);
         if last.borrow().as_ref() == Some(&key) {
             return;
         }
@@ -72,7 +74,6 @@ pub fn follow(hwnd: Signal<Option<isize>>, placement_revision: Signal<u64>) -> B
         let n = seq.get() + 1;
         seq.set(n);
         let seq = seq.clone();
-        let path = wp.path;
         set_timeout(Duration::from_millis(60), move || {
             if seq.get() != n {
                 return; // superseded (a slider still moving)

@@ -167,7 +167,7 @@ fn sidebar_content(title: String, config: ReadSignal<Option<Config>>, display: u
         crate::ipc::unregister(cx);
     });
     // The wallpaper strip glass cards in this sidebar show (`card-backdrop: "wallpaper"`).
-    provide_context(crate::backdrop::follow(cx.hwnd, placement));
+    provide_context(crate::backdrop::follow(cx.hwnd, placement, display));
     // Reserve the strip as an AppBar once the window is on screen, and learn which
     // screen it is in LeopardWM's terms.
     let attached = Rc::new(Cell::new(false));

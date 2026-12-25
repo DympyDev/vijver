@@ -12,6 +12,36 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use crate::hub as state;
 use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
 
+use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
+
+/// The shell allocates monitor paths and wallpaper paths with the COM allocator.
+unsafe fn take_string(s: windows::core::PWSTR) -> String {
+    if s.is_null() { return String::new(); }
+    unsafe {
+        let value = s.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(s.0.cast()));
+        value
+    }
+}
+
+fn monitor_paths() -> std::collections::BTreeMap<u64, String> {
+    let _com = super::win::ComGuard::sta();
+    let mut result = std::collections::BTreeMap::new();
+    unsafe {
+        let Ok(shell): windows::core::Result<IDesktopWallpaper> = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL) else { return result };
+        for index in 0..shell.GetMonitorDevicePathCount().unwrap_or(0) {
+            let Ok(path) = shell.GetMonitorDevicePathAt(index) else { continue };
+            let wallpaper = shell.GetWallpaper(windows::core::PCWSTR(path.0));
+            let monitor = take_string(path);
+            if let Ok(value) = wallpaper {
+                result.insert(nsh_core::desktop::DisplayId::from_name(monitor.as_bytes()).0, take_string(value));
+            }
+        }
+    }
+    result
+}
+
 static REVISION: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -19,6 +49,13 @@ pub struct WallpaperState {
     /// Empty for a solid-colour desktop.
     pub path: String,
     pub revision: u32,
+    pub monitors: std::collections::BTreeMap<u64, String>,
+}
+
+impl WallpaperState {
+    pub fn for_display(&self, id: u64) -> String {
+        self.monitors.get(&id).unwrap_or(&self.path).clone()
+    }
 }
 
 fn path() -> String {
@@ -34,7 +71,10 @@ fn path() -> String {
 
 pub fn refresh() {
     let revision = REVISION.fetch_add(1, Ordering::SeqCst) + 1;
-    state::publish("wallpaper", &WallpaperState { path: path(), revision });
+    let monitors = monitor_paths();
+    if revision == REVISION.load(Ordering::SeqCst) {
+        state::publish("wallpaper", &WallpaperState { path: path(), monitors, revision });
+    }
 }
 
 /// Refresh once things settle: a dock, undock or resolution change sends several notices
@@ -461,29 +501,60 @@ pub fn in_use(s: &Suggestion, current: &str) -> bool {
     file_of(s).to_string_lossy().eq_ignore_ascii_case(current)
 }
 
+fn gradient_size(w: i32, h: i32) -> Result<(u32, u32), String> {
+    if w <= 0 || h <= 0 { return Err("Display disconnected".into()); }
+    let scale = (4096. / w.max(h) as f64).min(1.);
+    Ok(((w as f64 * scale).round().max(1.) as u32, (h as f64 * scale).round().max(1.) as u32))
+}
+
+fn prepare(s: &Suggestion, size: Option<(u32, u32)>) -> Result<std::path::PathBuf, String> {
+    let path = match s {
+        Suggestion::Url(u) => match downloaded(u) { Some(p) => p, None => download(u)? },
+        Suggestion::Gradient(g) if size.is_some() => {
+            let (w,h) = size.unwrap();
+            rendered_path(&format!("{w}x{h}:{g}"))
+        }
+        _ => file_of(s),
+    };
+    if let Suggestion::Gradient(g) = s {
+        if !path.is_file() {
+            use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+            let (w, h) = size.unwrap_or_else(|| unsafe {
+                (GetSystemMetrics(SM_CXSCREEN).max(640) as u32, GetSystemMetrics(SM_CYSCREEN).max(480) as u32)
+            });
+            let px = render_gradient(g, w, h).ok_or("The gradient doesn't parse")?;
+            let png = crate::services::icons::encode_png(w, h, &px)?;
+            std::fs::create_dir_all(path.parent().ok_or("No folder")?).map_err(|e| e.to_string())?;
+            crate::paths::write_atomic(&path, &png, false).map_err(|e| e.to_string())?;
+        }
+    }
+    if !path.is_file() { return Err("Wallpaper file unavailable".into()); }
+    Ok(path)
+}
+
+/// Never fall back to the system-wide setter if the chosen monitor disappears.
+pub fn apply_to(id: u64, suggestion: &Suggestion) -> Result<(), String> {
+    let _com = super::win::ComGuard::sta();
+    let (_, path) = crate::displays::native(id).ok_or("Display disconnected")?;
+    let target = windows::core::HSTRING::from(path);
+    let shell: IDesktopWallpaper = unsafe { CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL) }.map_err(|e| e.to_string())?;
+    let rect = unsafe { shell.GetMonitorRECT(&target) }.map_err(|e| e.to_string())?;
+    let size = gradient_size(rect.right - rect.left, rect.bottom - rect.top)?;
+    let image = prepare(suggestion, Some(size))?;
+    let file = windows::core::HSTRING::from(image.as_os_str());
+    if crate::displays::native(id).is_none() { return Err("Display disconnected".into()); }
+    unsafe { shell.SetWallpaper(&target, &file) }.map_err(|e| e.to_string())?;
+    refresh();
+    Ok(())
+}
+
 /// Make the suggestion the desktop wallpaper (rendering a gradient first, at the
 /// primary screen's size; downloading a link's image the first time). Blocks: call it
 /// off the UI thread.
 pub fn apply(s: &Suggestion) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
-    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE};
-    let path = match s {
-        Suggestion::Url(u) => match downloaded(u) {
-            Some(p) => p,
-            None => download(u)?,
-        },
-        _ => file_of(s),
-    };
-    if let Suggestion::Gradient(g) = s {
-        if !path.is_file() {
-            // SAFETY: plain metric queries.
-            let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN).max(640) as u32, GetSystemMetrics(SM_CYSCREEN).max(480) as u32) };
-            let px = render_gradient(g, w, h).ok_or("the gradient doesn't parse")?;
-            let png = crate::services::icons::encode_png(w, h, &px)?;
-            std::fs::create_dir_all(path.parent().ok_or("no folder")?).map_err(|e| e.to_string())?;
-            std::fs::write(&path, png).map_err(|e| e.to_string())?;
-        }
-    }
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE};
+    let path = prepare(s, None)?;
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
     // SAFETY: `wide` is a NUL-terminated path that outlives the call.
     unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(wide.as_ptr() as *mut _), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) }.map_err(|e| e.to_string())?;
@@ -495,6 +566,17 @@ pub fn apply(s: &Suggestion) -> Result<(), String> {
 #[cfg(test)]
 mod suggestion_tests {
     use super::*;
+
+    #[test]
+    fn per_monitor_wallpaper_falls_back_only_for_missing_screens() {
+        let state = WallpaperState { path: "global".into(), monitors: [(1, "left".into()), (2, String::new())].into(), revision: 1 };
+        assert_eq!(state.for_display(1), "left");
+        assert_eq!(state.for_display(2), "");
+        assert_eq!(state.for_display(3), "global");
+        assert_eq!(gradient_size(1440,2560).unwrap(), (1440,2560));
+        assert_eq!(gradient_size(7680,4320).unwrap(), (4096,2304));
+        assert!(gradient_size(0,0).is_err());
+    }
 
     #[test]
     fn parses_gradients_and_paths() {
